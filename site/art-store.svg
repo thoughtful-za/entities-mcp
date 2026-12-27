@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 180" role="img" aria-hidden="true">
+  <defs>
+    <linearGradient id="storeBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#071522"/>
+      <stop offset="100%" stop-color="#03070d"/>
+    </linearGradient>
+    <radialGradient id="storeGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#3ee0ff" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#3ee0ff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="storeBlur"><feGaussianBlur stdDeviation="3"/></filter>
+  </defs>
+  <rect width="360" height="180" fill="url(#storeBg)"/>
+  <g fill="none" stroke="#1d4f73" stroke-width="0.7" opacity="0.55">
+    <path d="M16 28 H70 V52 H110"/>
+    <path d="M344 30 V68 H300"/>
+    <path d="M20 150 H78 V124"/>
+    <path d="M340 148 H286 V120"/>
+  </g>
+  <circle cx="180" cy="92" r="78" fill="url(#storeGlow)"/>
+  <g fill="#0a1c2c" stroke="#3ee0ff" stroke-width="1.1">
+    <rect x="22" y="28" width="86" height="46" rx="5"/>
+    <rect x="34" y="104" width="78" height="42" rx="5"/>
+    <rect x="252" y="26" width="86" height="46" rx="5"/>
+    <rect x="246" y="106" width="90" height="42" rx="5"/>
+  </g>
+  <g fill="#9af3ff" opacity="0.8">
+    <rect x="32" y="40" width="48" height="3"/>
+    <rect x="32" y="48" width="30" height="3"/>
+    <rect x="32" y="56" width="40" height="3"/>
+    <rect x="44" y="116" width="46" height="3"/>
+    <rect x="44" y="124" width="28" height="3"/>
+    <rect x="262" y="38" width="52" height="3"/>
+    <rect x="262" y="46" width="34" height="3"/>
+    <rect x="258" y="118" width="56" height="3"/>
+    <rect x="258" y="126" width="36" height="3"/>
+  </g>
+  <g fill="none" stroke="#3ee0ff" stroke-width="1.5">
+    <path d="M108 50 C138 50 148 74 162 86"/>
+    <path d="M112 124 C140 124 150 108 162 98"/>
+    <path d="M252 48 C222 48 212 74 198 86"/>
+    <path d="M246 126 C216 126 208 108 198 98"/>
+  </g>
+  <circle cx="180" cy="92" r="34" fill="#041018" stroke="#3ee0ff" stroke-width="1.8" filter="url(#storeBlur)" opacity="0.7"/>
+  <circle cx="180" cy="92" r="30" fill="#041018" stroke="#9af3ff" stroke-width="1.4"/>
+  <circle cx="180" cy="92" r="18" fill="none" stroke="#3ee0ff"/>
+  <circle cx="180" cy="92" r="8" fill="#010306"/>
+  <g fill="#e8fbff">
+    <circle cx="126" cy="64" r="2.2"/>
+    <circle cx="234" cy="62" r="2.2"/>
+    <circle cx="132" cy="116" r="2.2"/>
+    <circle cx="228" cy="118" r="2.2"/>
+  </g>
+</svg>

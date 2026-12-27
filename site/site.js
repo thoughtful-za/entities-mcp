@@ -23,7 +23,10 @@
     motionToggle.addEventListener("click", () => {
       state.paused = !state.paused;
       document.body.classList.toggle("motion-paused", state.paused);
-      motionToggle.textContent = state.paused ? "Play motion" : "Pause motion";
+      const full = motionToggle.querySelector(".motion-label-full");
+      const short = motionToggle.querySelector(".motion-label-short");
+      if (full) full.textContent = state.paused ? "Play motion" : "Pause motion";
+      if (short) short.textContent = state.paused ? "Play" : "Pause";
     });
   }
 
@@ -55,44 +58,44 @@
 
   function createIris(canvas) {
     const rng = rand(90421);
-    const ringCount = state.mobile ? 14 : 22;
+    const ringCount = state.mobile ? 18 : 28;
     const rings = [];
     for (let r = 0; r < ringCount; r += 1) {
       const t = r / (ringCount - 1);
-      const radius = 0.09 + t * 0.38;
-      const count = Math.round((state.mobile ? 46 : 90) + t * (state.mobile ? 90 : 210));
+      const radius = 0.075 + t * 0.4;
+      const count = Math.round((state.mobile ? 70 : 140) + t * (state.mobile ? 120 : 280));
       const particles = [];
       for (let i = 0; i < count; i += 1) {
         particles.push({
-          angle: (Math.PI * 2 * i) / count + rng() * 0.05,
-          jitter: (rng() - 0.5) * 0.012,
-          size: 0.55 + rng() * (t < 0.35 ? 1.5 : 1.15),
+          angle: (Math.PI * 2 * i) / count + rng() * 0.04,
+          jitter: (rng() - 0.5) * 0.01,
+          size: 0.5 + rng() * (t < 0.32 ? 1.7 : 1.2),
           heat: rng(),
         });
       }
       rings.push({
         radius,
-        speed: (r % 2 === 0 ? 1 : -1) * (0.028 + (1 - t) * 0.07),
-        swirl: 0.18 + t * 0.55,
+        speed: (r % 2 === 0 ? 1 : -1) * (0.03 + (1 - t) * 0.08),
+        swirl: 0.28 + t * 0.7,
         particles,
-        code: r === 4 || r === 9 || r === ringCount - 3,
+        code: r === 5 || r === 11 || r === ringCount - 3,
       });
     }
 
-    const fibers = Array.from({ length: state.mobile ? 70 : 140 }, (_, i) => ({
-      angle: (Math.PI * 2 * i) / (state.mobile ? 70 : 140),
-      inner: 0.038 + rng() * 0.012,
-      outer: 0.2 + rng() * 0.16,
-      bend: (rng() - 0.5) * 0.35,
-      beads: 8 + Math.floor(rng() * 10),
+    const fibers = Array.from({ length: state.mobile ? 110 : 220 }, (_, i) => ({
+      angle: (Math.PI * 2 * i) / (state.mobile ? 110 : 220),
+      inner: 0.034 + rng() * 0.01,
+      outer: 0.24 + rng() * 0.18,
+      bend: (rng() - 0.5) * 0.55,
+      beads: 12 + Math.floor(rng() * 12),
     }));
 
-    const dust = Array.from({ length: state.mobile ? 260 : 780 }, () => ({
+    const dust = Array.from({ length: state.mobile ? 340 : 1100 }, () => ({
       angle: rng() * Math.PI * 2,
-      radius: 0.18 + rng() * 0.34,
-      size: 0.45 + rng() * 1.5,
-      speed: (rng() - 0.5) * 0.04,
-      alpha: 0.12 + rng() * 0.5,
+      radius: 0.16 + rng() * 0.36,
+      size: 0.4 + rng() * 1.6,
+      speed: (rng() - 0.5) * 0.045,
+      alpha: 0.16 + rng() * 0.55,
     }));
 
     const blocks = Array.from({ length: state.mobile ? 8 : 16 }, () => ({
@@ -165,15 +168,38 @@
         context.fillRect(x + 4, y + 9, block.w * 0.45, 1.1);
       });
 
-      const haze = context.createRadialGradient(cx, cy, unit * 0.04, cx, cy, unit * 0.5);
-      haze.addColorStop(0, "rgba(244, 254, 255, 0.42)");
-      haze.addColorStop(0.16, "rgba(62, 224, 255, 0.28)");
-      haze.addColorStop(0.48, "rgba(43, 127, 255, 0.1)");
+      const haze = context.createRadialGradient(cx, cy, unit * 0.03, cx, cy, unit * 0.52);
+      haze.addColorStop(0, "rgba(244, 254, 255, 0.72)");
+      haze.addColorStop(0.12, "rgba(140, 236, 255, 0.48)");
+      haze.addColorStop(0.42, "rgba(43, 127, 255, 0.18)");
       haze.addColorStop(1, "rgba(3, 6, 12, 0)");
       context.fillStyle = haze;
       context.beginPath();
       context.arc(cx, cy, unit * 0.52, 0, Math.PI * 2);
       context.fill();
+
+      context.save();
+      context.translate(cx, cy);
+      context.globalCompositeOperation = "lighter";
+      const irisFiberCount = state.mobile ? 190 : 340;
+      for (let i = 0; i < irisFiberCount; i += 1) {
+        const angle = (Math.PI * 2 * i) / irisFiberCount + time * 0.018;
+        const inner = unit * 0.04;
+        const outer = unit * (0.145 + (i % 9) * 0.007);
+        const mid = angle + Math.sin(i * 1.7 + time * 0.6) * 0.035;
+        context.beginPath();
+        context.moveTo(Math.cos(angle) * inner, Math.sin(angle) * inner);
+        context.quadraticCurveTo(
+          Math.cos(mid) * unit * 0.09,
+          Math.sin(mid) * unit * 0.09,
+          Math.cos(angle + 0.045) * outer,
+          Math.sin(angle + 0.045) * outer,
+        );
+        context.strokeStyle = i % 4 === 0 ? "rgba(244, 254, 255, 0.58)" : "rgba(126, 220, 255, 0.34)";
+        context.lineWidth = i % 5 === 0 ? 1.2 : 0.7;
+        context.stroke();
+      }
+      context.restore();
 
       context.save();
       context.translate(cx, cy);
@@ -200,12 +226,12 @@
           const y = Math.sin(angle) * radius;
           if (b === 0) context.moveTo(x, y);
           else context.lineTo(x, y);
-          const hot = t < 0.28;
-          context.fillStyle = hot ? "rgba(244, 254, 255, 0.92)" : "rgba(126, 220, 255, 0.58)";
-          context.fillRect(x, y, hot ? 1.55 : 1.1, hot ? 1.55 : 1.1);
+          const hot = t < 0.34;
+          context.fillStyle = hot ? "rgba(244, 254, 255, 0.96)" : "rgba(126, 220, 255, 0.7)";
+          context.fillRect(x, y, hot ? 1.7 : 1.15, hot ? 1.7 : 1.15);
         }
-        context.strokeStyle = "rgba(154, 243, 255, 0.16)";
-        context.lineWidth = 0.7;
+        context.strokeStyle = "rgba(184, 246, 255, 0.28)";
+        context.lineWidth = 0.85;
         context.stroke();
       });
 
@@ -249,9 +275,9 @@
       context.restore();
 
       context.globalCompositeOperation = "source-over";
-      const corona = context.createRadialGradient(cx, cy, unit * 0.02, cx, cy, unit * 0.16);
-      corona.addColorStop(0, "rgba(244, 254, 255, 0.55)");
-      corona.addColorStop(0.35, "rgba(62, 224, 255, 0.28)");
+      const corona = context.createRadialGradient(cx, cy, unit * 0.018, cx, cy, unit * 0.2);
+      corona.addColorStop(0, "rgba(244, 254, 255, 0.88)");
+      corona.addColorStop(0.22, "rgba(180, 244, 255, 0.5)");
       corona.addColorStop(1, "rgba(62, 224, 255, 0)");
       context.save();
       context.globalCompositeOperation = "lighter";
@@ -267,12 +293,18 @@
       pupil.addColorStop(1, "rgba(62, 224, 255, 0)");
       context.fillStyle = pupil;
       context.beginPath();
-      context.arc(cx, cy, unit * 0.078 * breath, 0, Math.PI * 2);
+      context.arc(cx, cy, unit * 0.07 * breath, 0, Math.PI * 2);
       context.fill();
 
       context.beginPath();
-      context.arc(cx, cy, unit * 0.016, 0, Math.PI * 2);
-      context.fillStyle = "rgba(244, 254, 255, 0.96)";
+      context.arc(cx, cy, unit * 0.078 * breath, 0, Math.PI * 2);
+      context.strokeStyle = "rgba(184, 246, 255, 0.55)";
+      context.lineWidth = 1.4;
+      context.stroke();
+
+      context.beginPath();
+      context.arc(cx, cy, unit * 0.028, 0, Math.PI * 2);
+      context.fillStyle = "rgba(1, 3, 6, 0.98)";
       context.fill();
 
       if (bloomCtx && !state.mobile) {
@@ -282,7 +314,7 @@
         bloomCtx.filter = "none";
         context.save();
         context.globalCompositeOperation = "lighter";
-          context.globalAlpha = 0.5;
+        context.globalAlpha = 0.62;
         context.drawImage(bloom, 0, 0, width, height);
         context.restore();
       }
@@ -409,16 +441,22 @@
       const { context, width, height } = view;
       context.fillStyle = "#031018";
       context.fillRect(0, 0, width, height);
-      context.font = "11px ui-monospace, SFMono-Regular, Consolas, monospace";
-      const cols = [12, width * 0.28, width * 0.58, width * 0.84];
+      context.font = `${width < 220 ? 9 : 11}px ui-monospace, SFMono-Regular, Consolas, monospace`;
+      const cols = [8, width * 0.3, width * 0.62, width * 0.84];
+      context.fillStyle = "rgba(3, 16, 24, 0.96)";
+      context.fillRect(0, 0, width, 22);
       ["id", "type", "stat", "n"].forEach((label, i) => {
-        context.fillStyle = "rgba(224, 161, 74, 0.88)";
+        context.fillStyle = "rgba(224, 161, 74, 0.92)";
         context.fillText(label, cols[i], 14);
       });
+      context.save();
+      context.beginPath();
+      context.rect(0, 22, width, height - 22);
+      context.clip();
       const offset = animate ? (time * 16) % 14 : 0;
-      for (let r = 0; r < 9; r += 1) {
-        const y = 30 + r * 14 - offset;
-        if (y < 20 || y > height) continue;
+      for (let r = 0; r < 10; r += 1) {
+        const y = 36 + r * 14 - offset;
+        if (y < 24 || y > height) continue;
         const vals = [
           rows[(r + Math.floor(time * 0.7)) % rows.length],
           ["people", "org", "product"][r % 3],
@@ -430,6 +468,7 @@
           context.fillText(text, cols[c], y);
         });
       }
+      context.restore();
       context.fillStyle = "rgba(62, 224, 255, 0.07)";
       for (let y = 0; y < height; y += 3) context.fillRect(0, y, width, 1);
     };

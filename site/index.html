@@ -34,7 +34,10 @@
           <a href="#ai">For AI</a>
           <a href="https://github.com/thoughtful-za/entities-mcp">GitHub</a>
         </nav>
-        <button class="motion-toggle" type="button" hidden>Pause motion</button>
+        <button class="motion-toggle" type="button" hidden>
+          <span class="motion-label-full">Pause motion</span>
+          <span class="motion-label-short" aria-hidden="true">Pause</span>
+        </button>
       </div>
     </header>
 
@@ -101,8 +104,8 @@
                 <line x1="62" y1="62" x2="338" y2="338"/>
                 <line x1="338" y1="62" x2="62" y2="338"/>
               </g>
-              <circle cx="200" cy="200" r="22" fill="#041018"/>
-              <circle cx="200" cy="200" r="8" fill="#e8fbff"/>
+              <circle cx="200" cy="200" r="26" fill="#041018"/>
+              <circle cx="200" cy="200" r="11" fill="#010306"/>
             </svg>
             <p class="iris-caption">Index iris</p>
           </div>
@@ -117,31 +120,37 @@
           </header>
           <div class="human-grid">
             <article class="hud-card reveal">
+              <img class="card-art" src="/art-store.svg" width="360" height="180" alt="" loading="lazy" decoding="async">
               <p class="hud-index">01 / Store</p>
               <h3>Free-form entities</h3>
               <p>Entities MCP stores large collections of records for AI agents. Each record is an entity: it has an id, a type, and content. The content can be a sentence, a note, or any JSON object. There is no fixed schema, so you do not have to design tables before you start.</p>
             </article>
             <article class="hud-card reveal">
+              <img class="card-art" src="/art-types.svg" width="360" height="180" alt="" loading="lazy" decoding="async">
               <p class="hud-index">02 / Types</p>
               <h3>Grouped collections</h3>
               <p>Records are grouped by type. Typical types are people, organization and product. A type can have a short description and other names, called aliases. The server starts empty unless the operator chooses the first types.</p>
             </article>
             <article class="hud-card reveal">
+              <img class="card-art" src="/art-negotiate.svg" width="360" height="180" alt="" loading="lazy" decoding="async">
               <p class="hud-index">03 / Agree</p>
               <h3>Negotiated writes</h3>
               <p>When an AI wants to save records, it and the server agree on a type first. If the AI says it has notes about a human, and the server knows people, nothing is saved until the AI resubmits with people, or deliberately asks to create a new type. The original word can be remembered as an alias, so later writes of human land on people.</p>
             </article>
             <article class="hud-card reveal">
+              <img class="card-art" src="/art-search.svg" width="360" height="180" alt="" loading="lazy" decoding="async">
               <p class="hud-index">04 / Find</p>
               <h3>Search with shape</h3>
               <p>Searches look through the content of records. Every search and every fetch also shows which types exist and how many records each type has. That helps a person or an AI see the shape of the store without guessing.</p>
             </article>
             <article class="hud-card reveal">
+              <img class="card-art" src="/art-keys.svg" width="360" height="180" alt="" loading="lazy" decoding="async">
               <p class="hud-index">05 / Keys</p>
               <h3>Shared, keyed access</h3>
               <p>Access is only with a key. Each client can have its own named key. A key can be revoked on its own. Without a valid key, the server returns an unauthorised response and reveals nothing about the stored data. All authorized clients share one database. A key never creates a private partition.</p>
             </article>
             <article class="hud-card reveal">
+              <img class="card-art" src="/art-organizer.svg" width="360" height="180" alt="" loading="lazy" decoding="async">
               <p class="hud-index">06 / Organise</p>
               <h3>Background organizer</h3>
               <p>Agents feed in raw, messy data. When the organizer is on, the server organizes that data with AI in the background, without people sorting, summarizing or linking the records by hand. The original content is kept. Get and search return a summary, key facts and related records when they are ready, and mark a record as pending until then.</p>
@@ -166,25 +175,20 @@
 
       <section class="chamber" aria-hidden="true">
         <div class="chamber-shell">
+          <img class="chamber-art" src="/art-core.svg" width="1200" height="640" alt="" loading="lazy" decoding="async">
           <div class="chamber-wall"></div>
-          <div class="chamber-core">
-            <div class="machine">
-              <div class="machine-stack"></div>
-              <div class="machine-body">
-                <div class="terminal">
-                  <div class="terminal-bar">
-                    <span>CORE BUS</span>
-                    <span>SYNC</span>
-                  </div>
-                  <canvas class="terminal-canvas"></canvas>
-                  <pre class="terminal-fallback">id        type        status
+          <div class="chamber-screen">
+            <div class="terminal">
+              <div class="terminal-bar">
+                <span>CORE BUS</span>
+                <span>SYNC</span>
+              </div>
+              <canvas class="terminal-canvas"></canvas>
+              <pre class="terminal-fallback">id        type        status
 e_19a2    people      ready
 e_19a3    product     pending
 e_19a4    org         ready
 count     1284        live</pre>
-                </div>
-              </div>
-              <div class="machine-base"></div>
             </div>
           </div>
           <p class="chamber-caption">Organizer core</p>
@@ -414,8 +418,8 @@ count     1284        live</pre>
                   <line x1="34" y1="34" x2="186" y2="186"/>
                   <line x1="186" y1="34" x2="34" y2="186"/>
                 </g>
-                <circle cx="110" cy="110" r="14" fill="#041018"/>
-                <circle cx="110" cy="110" r="5" fill="#e8fbff"/>
+                <circle cx="110" cy="110" r="16" fill="#041018"/>
+                <circle cx="110" cy="110" r="6" fill="#010306"/>
               </svg>
             </a>
           </div>
