@@ -50,7 +50,7 @@
             <h1>Entities MCP</h1>
             <p class="tagline">The AI server that organizes your data, with zero human involvement.</p>
             <p class="lede">From the outside, Entities MCP looks like a database. AI agents store free-form records and look them up. There is no fixed schema.</p>
-            <p class="lede">The real work happens out of sight. When the organizer is on, it turns that messy input into organized data, with no person sorting the records. Anyone can run their own server from the open-source GitHub project.</p>
+            <p class="lede">The real work happens out of sight. The organizer turns that messy input into organized data, and nobody has to sort the records by hand. Anyone can run their own server from the open-source GitHub project.</p>
             <div class="actions">
               <a class="button" href="https://github.com/thoughtful-za/entities-mcp">View the project on GitHub</a>
               <a class="button secondary" href="#ai">Read the AI instructions</a>
@@ -121,18 +121,67 @@
             <h2>A database on the outside. An organizer inside.</h2>
           </header>
           <div class="explain reveal">
-            <p>Real data has no reliable format. Records about the same thing often only partly overlap, and deciding what an overlap means is the hard part. A shared personal mobile number likely means the same person. A shared company landline suggests a connection between people. The same birthday alone means nothing.</p>
-            <p>Agents only see the store and the search. The organizer works out of their sight. It extracts key facts, recognizes records about the same thing, combines them, links related records, checks types, and writes summaries. It records a type check. It does not invent a new type on its own.</p>
-            <p>Every original record is kept. When organized values conflict, the newer observation wins and the older value stays in history. All agents share one database, and access needs a key.</p>
+            <p>Real data rarely arrives in a reliable format. Two records about the same thing often share only part of what they say, and the hard part is deciding what that overlap means.</p>
+          </div>
+          <div class="overlap reveal" aria-label="Three examples of overlapping records">
+            <article class="overlap-card overlap-same">
+              <p class="overlap-kicker">Shared personal mobile</p>
+              <div class="overlap-pair" aria-hidden="true">
+                <div class="slip">
+                  <span>Record A</span>
+                  <strong>Same mobile</strong>
+                </div>
+                <div class="slip">
+                  <span>Record B</span>
+                  <strong>Same mobile</strong>
+                </div>
+              </div>
+              <h3>Likely the same person</h3>
+              <p>If two records carry the same personal mobile number, they are probably about one person.</p>
+            </article>
+            <article class="overlap-card overlap-link">
+              <p class="overlap-kicker">Shared company landline</p>
+              <div class="overlap-pair" aria-hidden="true">
+                <div class="slip">
+                  <span>Person A</span>
+                  <strong>Same office line</strong>
+                </div>
+                <div class="slip">
+                  <span>Person B</span>
+                  <strong>Same office line</strong>
+                </div>
+              </div>
+              <h3>A connection, not a match</h3>
+              <p>A shared office number suggests the people are connected. It does not mean they are the same person.</p>
+            </article>
+            <article class="overlap-card overlap-weak">
+              <p class="overlap-kicker">Same birthday alone</p>
+              <div class="overlap-pair" aria-hidden="true">
+                <div class="slip">
+                  <span>Record A</span>
+                  <strong>Same birthday</strong>
+                </div>
+                <div class="slip">
+                  <span>Record B</span>
+                  <strong>Same birthday</strong>
+                </div>
+              </div>
+              <h3>Means nothing</h3>
+              <p>A birthday on its own is too common to say that two records belong together.</p>
+            </article>
+          </div>
+          <div class="explain reveal">
+            <p>The real magic stays out of sight. Agents only see what they store and what they search. Behind that, the organizer pulls out the key facts, notices when records describe the same thing, combines them, links related records, checks whether the type looks right, and writes a short summary. It never creates a new type by itself.</p>
+            <p>Every original record is kept. If two organized values disagree, the newer observation is the one that counts, and the older value stays in the history. Every agent uses the same database, and each one needs a key.</p>
           </div>
           <div class="flow reveal" aria-label="Messy records go in. Organized data comes out.">
-            <figure>
-              <img src="card-store.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
+            <figure class="flow-side">
+              <img src="flow-messy.webp" width="640" height="720" alt="Scattered, overlapping record plates arriving in no order." loading="lazy" decoding="async">
               <figcaption>Messy records go in</figcaption>
             </figure>
             <p class="flow-mid">Organized out of sight</p>
-            <figure>
-              <img src="card-organizer.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
+            <figure class="flow-side">
+              <img src="flow-ordered.webp" width="640" height="720" alt="The same kind of record plates standing in neat, evenly spaced rows." loading="lazy" decoding="async">
               <figcaption>Organized data comes out</figcaption>
             </figure>
           </div>
@@ -171,12 +220,12 @@
               <img class="card-art" src="card-organizer.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
               <p class="hud-index">06 / Organize</p>
               <h3>Hidden organizer</h3>
-              <p>When the organizer is on, get and search return a summary, key facts, and related records when they are ready. Until then the record is marked pending. The original content stays.</p>
+              <p>Once a record has been organized, a later lookup can return its summary, key facts, and related records. Until then it is marked pending. The original content stays.</p>
             </article>
           </div>
-          <div class="explain direction reveal">
+          <div class="direction reveal">
             <h3>Where this is heading</h3>
-            <p>These ideas are planned. They are not features that work today. The direction is matching methods kept as versioned skills for each type, several AIs that judge independently and vote, and reprocessing saved originals when a better method arrives.</p>
+            <p>Coming next, the plan is to keep matching methods as versioned skills for each type, and to let several AIs judge the same records on their own and vote. That should reduce bias and mistakes. When a better method arrives, the saved originals can be organized again.</p>
           </div>
         </div>
       </section>

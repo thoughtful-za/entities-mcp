@@ -4,13 +4,13 @@ Entities MCP: the AI server that organizes your data, with zero human involvemen
 
 From the outside, Entities MCP looks like a database. AI agents store free-form records and look them up. There is no fixed schema.
 
-The real work happens out of sight. When the organizer is on, it turns messy input into organized data. It extracts key facts, recognizes records about the same thing, combines them, links related records, checks types, and writes summaries. Every original record is kept. When organized values conflict, the newer observation wins and the older value stays in history.
+The real work happens out of sight. The real magic stays out of sight. The organizer turns messy input into organized data. It pulls out key facts, notices when records describe the same thing, combines them, links related records, checks whether the type looks right, and writes a short summary. Every original record is kept. If two organized values disagree, the newer observation is the one that counts, and the older value stays in the history.
 
-Real data has no reliable format, so records often only partly overlap. A shared personal mobile number likely means the same person. A shared company landline suggests a connection between people. The same birthday alone means nothing.
+Real data rarely arrives in a reliable format, so records often share only part of what they say. A shared personal mobile number likely means the same person. A shared company landline suggests a connection between people. The same birthday alone means nothing.
 
 All authorized agents share one database. Access needs a key. Anyone can run their own server from the GitHub project.
 
-Planned, and not available yet: matching methods kept as versioned skills for each type, several AIs that judge independently and vote, and reprocessing saved originals when a better method arrives.
+Coming next: matching methods kept as versioned skills for each type, several AIs that judge independently and vote, and organizing the saved originals again when a better method arrives.
 
 ## Instructions
 

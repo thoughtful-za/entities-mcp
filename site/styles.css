@@ -641,13 +641,102 @@
     margin-bottom: var(--space-4);
   }
 
-  .explain p {
+  .explain p,
+  .overlap-card p,
+  .direction p {
     text-wrap: pretty;
+  }
+
+  .overlap {
+    display: grid;
+    gap: var(--space-3);
+    margin-bottom: var(--space-4);
+  }
+
+  .overlap-card {
+    min-width: 0;
+    padding: var(--space-3);
+    border: 1px solid var(--line);
+    background:
+      linear-gradient(180deg, rgb(62 224 255 / 0.06), transparent 40%),
+      rgb(8 16 26 / 0.86);
+  }
+
+  .overlap-kicker {
+    color: var(--cyan-soft);
+    font-size: 0.78rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .overlap-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+    margin-top: 0.85rem;
+  }
+
+  .slip {
+    min-width: 0;
+    padding: 0.7rem 0.65rem;
+    border: 1px solid rgb(62 224 255 / 0.22);
+    background: rgb(4 10 18 / 0.72);
+  }
+
+  .slip span {
+    display: block;
+    color: var(--muted);
+    font-size: 0.72rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .slip strong {
+    display: block;
+    margin-top: 0.28rem;
+    color: var(--cyan-soft);
+    font-size: 0.92rem;
+    font-weight: 600;
+  }
+
+  .overlap-card h3 {
+    margin-top: 0.85rem;
+    color: var(--ink);
+  }
+
+  .overlap-link {
+    border-color: rgb(224 161 74 / 0.35);
+  }
+
+  .overlap-link .slip {
+    border-color: rgb(224 161 74 / 0.35);
+  }
+
+  .overlap-link .slip strong,
+  .overlap-link h3 {
+    color: var(--amber-soft);
+  }
+
+  .overlap-weak {
+    border-color: var(--amber-line);
+    background:
+      linear-gradient(180deg, rgb(224 161 74 / 0.05), transparent 40%),
+      rgb(12 10 8 / 0.86);
+  }
+
+  .overlap-weak .overlap-kicker,
+  .overlap-weak h3,
+  .overlap-weak .slip strong {
+    color: var(--amber-soft);
+  }
+
+  .overlap-weak .slip {
+    border-color: rgb(224 161 74 / 0.22);
+    opacity: 0.78;
   }
 
   .direction {
     margin-top: var(--space-4);
-    margin-bottom: 0;
     padding: var(--space-3);
     border: 1px solid var(--amber-line);
     background: rgb(18 12 6 / 0.55);
@@ -665,21 +754,22 @@
     margin-bottom: var(--space-4);
   }
 
-  .flow figure {
-    margin: 0;
+  .flow-side {
     min-width: 0;
+    margin: 0;
   }
 
-  .flow img {
+  .flow-side img {
+    display: block;
     width: 100%;
     height: auto;
-    aspect-ratio: 16 / 9;
+    aspect-ratio: 8 / 9;
     object-fit: cover;
     border: 1px solid rgb(62 224 255 / 0.18);
     background: #04080e;
   }
 
-  .flow figcaption,
+  .flow-side figcaption,
   .flow-mid {
     margin-top: 0.55rem;
     color: var(--cyan-soft);
@@ -694,6 +784,10 @@
   }
 
   @media (min-width: 760px) {
+    .overlap {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
     .flow {
       grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     }
