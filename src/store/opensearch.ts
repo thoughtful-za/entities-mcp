@@ -9,6 +9,13 @@ import { recordTime } from "../time.js";
 import type { EntityRecord, SearchQuery } from "../types.js";
 import type { SearchHit, SearchHitResult, SearchIndex } from "./interfaces.js";
 import { typeIndexName } from "./names.js";
+import {
+  attemptTimeoutMs,
+  DEFAULT_API_DEADLINE_MS,
+  DEFAULT_COLD_START_MS,
+  remainingSearchMs,
+  searchWarmingError,
+} from "./opensearch-deadline.js";
 import { normalizeOpenSearchEndpoint, resolveOpenSearchRegion } from "./opensearch-endpoint.js";
 
 export interface OpenSearchConfig {
@@ -17,10 +24,37 @@ export interface OpenSearchConfig {
   prefix: string;
   timeoutMs: number;
   retries: number;
+  deadlineMs?: number;
+  coldStartMs?: number;
+  credentials?: ConstructorParameters<typeof SignatureV4>[0]["credentials"];
+  fetchImpl?: typeof fetch;
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export function bulkActionChunks(lines: string[]): string[][] {
+  const chunks: string[][] = [];
+  for (let i = 0; i < lines.length; ) {
+    const actionLine = lines[i];
+    if (!actionLine) break;
+    let actionName = "";
+    try {
+      actionName = Object.keys(JSON.parse(actionLine) as Record<string, unknown>)[0] ?? "";
+    } catch {
+      actionName = "";
+    }
+    if (actionName === "delete") {
+      chunks.push([actionLine]);
+      i += 1;
+      continue;
+    }
+    const docLine = lines[i + 1];
+    chunks.push(docLine ? [actionLine, docLine] : [actionLine]);
+    i += 2;
+  }
+  return chunks;
 }
 
 export function bulkFailures(
@@ -30,14 +64,15 @@ export function bulkFailures(
   const retryable: string[] = [];
   const fatal: string[] = [];
   const items = json.items ?? [];
+  const chunks = bulkActionChunks(lines);
   for (let i = 0; i < items.length; i += 1) {
     const action = Object.values(items[i] ?? {})[0];
     const status = action?.status ?? 200;
     if (status < 300) continue;
-    const line = lines[i];
-    if (!line) continue;
-    if (status === 403 || status === 429 || status >= 500) retryable.push(line);
-    else fatal.push(line);
+    const chunk = chunks[i];
+    if (!chunk) continue;
+    if (status === 403 || status === 429 || status >= 500) retryable.push(...chunk);
+    else fatal.push(...chunk);
   }
   return { retryable, fatal };
 }
@@ -45,32 +80,58 @@ export function bulkFailures(
 export class OpenSearchIndex implements SearchIndex {
   private signer: SignatureV4;
   private endpoint: string;
+  private knownIndexes = new Set<string>();
+  private fetchImpl: typeof fetch;
 
   constructor(private config: OpenSearchConfig) {
     this.endpoint = normalizeOpenSearchEndpoint(config.endpoint);
     const region = resolveOpenSearchRegion(config.region, config.endpoint);
     this.signer = new SignatureV4({
-      credentials: defaultProvider(),
+      credentials: config.credentials ?? defaultProvider(),
       region,
       service: "aoss",
       sha256: Sha256,
     });
+    this.fetchImpl = config.fetchImpl ?? fetch;
   }
 
   private index(storageId: string): string {
     return typeIndexName(this.config.prefix, storageId);
   }
 
+  private remainingMs(): number {
+    return remainingSearchMs(this.config.deadlineMs ?? DEFAULT_API_DEADLINE_MS);
+  }
+
+  private async waitForRetry(attempt: number): Promise<void> {
+    const delay = 1000 * (attempt + 1);
+    const remaining = this.remainingMs();
+    if (remaining <= delay) throw searchWarmingError();
+    await sleep(delay);
+  }
+
+  private timeoutForAttempt(attempt: number): number {
+    const remaining = this.remainingMs();
+    const timeout = attemptTimeoutMs(
+      attempt,
+      remaining,
+      this.config.timeoutMs,
+      this.config.coldStartMs ?? DEFAULT_COLD_START_MS,
+    );
+    if (timeout <= 0) throw searchWarmingError();
+    return timeout;
+  }
+
   private async request(method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
     const url = new URL(path, this.endpoint);
-    let lastError: unknown;
     for (let attempt = 0; attempt <= this.config.retries; attempt += 1) {
+      const timeout = this.timeoutForAttempt(attempt);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+      const timer = setTimeout(() => controller.abort(), timeout);
       try {
         const payload = body === undefined ? undefined : JSON.stringify(body);
         const signed = await this.sign(method, url, payload, "application/json");
-        const response = await fetch(url, {
+        const response = await this.fetchImpl(url, {
           method,
           headers: signed,
           body: payload,
@@ -87,24 +148,30 @@ export class OpenSearchIndex implements SearchIndex {
         }
         return { status: response.status, json };
       } catch (error) {
-        lastError = error;
-        if (attempt < this.config.retries) await sleep(1000 * (attempt + 1));
+        if (error instanceof AppError && error.code === "search_failed") throw error;
+        if (attempt < this.config.retries) {
+          try {
+            await this.waitForRetry(attempt);
+            continue;
+          } catch (deadlineError) {
+            if (deadlineError instanceof AppError) throw deadlineError;
+          }
+        }
       } finally {
         clearTimeout(timer);
       }
     }
-    throw new AppError(
-      "search_unavailable",
-      "Search is waking up or temporarily unavailable. Retry in 10 to 30 seconds.",
-      503,
-      true,
-    );
+    throw searchWarmingError();
   }
 
   async ensureIndex(storageId: string): Promise<void> {
     const index = this.index(storageId);
+    if (this.knownIndexes.has(index)) return;
     const existing = await this.request("HEAD", `/${index}`);
-    if (existing.status !== 404) return;
+    if (existing.status !== 404) {
+      this.knownIndexes.add(index);
+      return;
+    }
     await this.request("PUT", `/${index}`, {
       mappings: {
         dynamic: false,
@@ -118,10 +185,13 @@ export class OpenSearchIndex implements SearchIndex {
         },
       },
     });
+    this.knownIndexes.add(index);
   }
 
   async dropIndex(storageId: string): Promise<void> {
-    await this.request("DELETE", `/${this.index(storageId)}`);
+    const index = this.index(storageId);
+    this.knownIndexes.delete(index);
+    await this.request("DELETE", `/${index}`);
   }
 
   async indexMany(storageId: string, records: EntityRecord[]): Promise<void> {
@@ -190,13 +260,14 @@ export class OpenSearchIndex implements SearchIndex {
   private async bulk(lines: string[]): Promise<void> {
     let pending = lines;
     for (let attempt = 0; attempt <= this.config.retries; attempt += 1) {
+      const timeout = this.timeoutForAttempt(attempt);
       const body = `${pending.join("\n")}\n`;
       const url = new URL("/_bulk", this.endpoint);
       const signed = await this.sign("POST", url, body, "application/x-ndjson");
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+      const timer = setTimeout(() => controller.abort(), timeout);
       try {
-        const response = await fetch(url, {
+        const response = await this.fetchImpl(url, {
           method: "POST",
           headers: signed,
           body,
@@ -207,7 +278,7 @@ export class OpenSearchIndex implements SearchIndex {
           throw new Error(`OpenSearch returned ${response.status}`);
         }
         if (!response.ok) {
-          throw new AppError("search_unavailable", "Search indexing failed. Retry shortly.", 503, true);
+          throw searchWarmingError();
         }
         const json = text ? JSON.parse(text) as { errors?: boolean; items?: Array<Record<string, { status?: number; error?: unknown }>> } : {};
         const failed = bulkFailures(json, pending);
@@ -216,19 +287,22 @@ export class OpenSearchIndex implements SearchIndex {
         }
         if (failed.retryable.length === 0) return;
         pending = failed.retryable;
-        if (attempt < this.config.retries) await sleep(1000 * (attempt + 1));
+        if (attempt < this.config.retries) await this.waitForRetry(attempt);
       } catch (error) {
-        if (error instanceof AppError && error.code === "search_failed") throw error;
-        if (attempt >= this.config.retries) {
-          if (error instanceof AppError) throw error;
-          throw new AppError("search_unavailable", "Search indexing failed. Retry shortly.", 503, true);
+        if (error instanceof AppError && (error.code === "search_failed" || error.code === "search_unavailable")) {
+          if (error.code === "search_unavailable" && attempt < this.config.retries && this.remainingMs() > 1000) {
+            await this.waitForRetry(attempt);
+            continue;
+          }
+          throw error;
         }
-        await sleep(1000 * (attempt + 1));
+        if (attempt >= this.config.retries) throw searchWarmingError();
+        await this.waitForRetry(attempt);
       } finally {
         clearTimeout(timer);
       }
     }
-    throw new AppError("search_unavailable", "Search indexing failed. Retry shortly.", 503, true);
+    throw searchWarmingError();
   }
 
   private async sign(method: string, url: URL, body: string | undefined, contentType: string): Promise<Record<string, string>> {

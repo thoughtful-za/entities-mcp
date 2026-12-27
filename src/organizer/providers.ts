@@ -27,7 +27,7 @@ class FakeProvider implements OrganizerProvider {
     };
     if (payload.task === "answer_from_records") {
       const bits = (payload.records ?? []).map((record) => record.summary).join(" ");
-      return JSON.stringify({ answer: bits || "No organised records matched." });
+      return JSON.stringify({ answer: bits || "No organized records matched." });
     }
     const content = typeof payload.record?.content === "string" ? payload.record.content : JSON.stringify(payload.record?.content ?? "");
     const head = content.toLowerCase().split(/\s+/).slice(0, 2).join(" ");

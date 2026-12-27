@@ -18,6 +18,9 @@ export interface AppConfig {
   opensearchEndpoint: string;
   opensearchTimeoutMs: number;
   opensearchRetries: number;
+  opensearchDeadlineMs: number;
+  opensearchWorkerDeadlineMs: number;
+  opensearchColdStartMs: number;
   awsRegion: string | undefined;
   host: string;
   port: number;
@@ -128,6 +131,9 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     opensearchEndpoint: process.env.OPENSEARCH_ENDPOINT || process.env.OPENSEARCH_COLLECTION_ENDPOINT || "",
     opensearchTimeoutMs: readInt("OPENSEARCH_TIMEOUT_MS", 20000),
     opensearchRetries: readInt("OPENSEARCH_RETRIES", 2),
+    opensearchDeadlineMs: readInt("OPENSEARCH_DEADLINE_MS", 45000),
+    opensearchWorkerDeadlineMs: readInt("OPENSEARCH_WORKER_DEADLINE_MS", 120000),
+    opensearchColdStartMs: readInt("OPENSEARCH_COLD_START_MS", 35000),
     awsRegion: process.env.AWS_REGION,
     host: process.env.HOST ?? "127.0.0.1",
     port: readInt("PORT", 3000),

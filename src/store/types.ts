@@ -26,10 +26,11 @@ export interface Store {
   revokeKey(name: string): Promise<boolean>;
   consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean>;
   consumeOrganizerBudget(day: string, limit: number): Promise<boolean>;
-  setIndexRetry?(handler: (records: EntityRecord[]) => Promise<void>): void;
+  setIndexRetry?(handler: (jobs: Array<{ id: string; storageId: string }>) => Promise<void>): void;
   seedTypes(types: Array<{ name: string; description?: string; aliases?: string[] }>): Promise<void>;
   rebuildIndex?(typeName?: string): Promise<{ rebuilt: string[] }>;
   listTypeRecords?(typeName: string): Promise<EntityRecord[]>;
   saveRecord?(record: EntityRecord): Promise<void>;
+  syncIndex?(id: string, storageId?: string): Promise<void>;
   close(): Promise<void>;
 }

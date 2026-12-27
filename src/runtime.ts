@@ -2,6 +2,7 @@ import { loadConfig, type AppConfig } from "./config.js";
 import { setLogLevel, log } from "./log.js";
 import { createHttpApp, resolveOriginSecret, type HttpApp } from "./http.js";
 import { createStore } from "./store/index.js";
+import { runWithSearchDeadline } from "./store/opensearch-deadline.js";
 import type { Store } from "./store/types.js";
 import { isValidTypeName, normalizeTypeName } from "./normalize.js";
 import { createOrganizer, startLocalOrganizer, type OrganizerEngine } from "./organizer/index.js";
@@ -35,15 +36,17 @@ export async function createRuntime(overrides: Partial<AppConfig> = {}, storeOve
     );
   }
   const originSecret = await resolveOriginSecret(config);
-  store.setIndexRetry?.(async (records) => {
+  store.setIndexRetry?.(async (jobs) => {
     if (config.organizerQueueUrl) {
       const queue = createOrganizerQueue({ ...config, organizerProvider: config.organizerProvider === "off" ? "fake" : config.organizerProvider });
       if (queue) {
-        for (const record of records) await queue.enqueue({ id: record.id, attempt: 0, kind: "index" });
+        for (const job of jobs) {
+          await queue.enqueue({ id: job.id, attempt: 0, kind: "index", storageId: job.storageId });
+        }
         return;
       }
     }
-    for (const record of records) await store.saveRecord?.(record);
+    for (const job of jobs) await store.syncIndex?.(job.id, job.storageId);
   });
   const organizer = createOrganizer(store, config);
   const app = createHttpApp(store, config, originSecret, organizer);

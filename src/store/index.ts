@@ -34,6 +34,8 @@ export async function createStore(config: AppConfig): Promise<Store> {
         prefix: config.resourcePrefix,
         timeoutMs: config.opensearchTimeoutMs,
         retries: config.opensearchRetries,
+        deadlineMs: config.opensearchDeadlineMs,
+        coldStartMs: config.opensearchColdStartMs,
       }),
     );
   }

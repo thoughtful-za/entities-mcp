@@ -38,6 +38,7 @@ describe("public site", () => {
   });
 
   it("keeps both reader sections in the HTML and avoids dash punctuation", () => {
+    assert.match(html, /class="table-wrap"/);
     assert.match(html, /id="humans"/);
     assert.match(html, /id="ai"/);
     assert.match(html, /rel="canonical" href="https:\/\/entitiesmcp.com\/"/);

@@ -235,18 +235,20 @@
 
           <h3>Errors and limits</h3>
           <div class="panel">
-            <table>
-              <thead>
-                <tr><th>Status</th><th>Body</th><th>When</th></tr>
-              </thead>
-              <tbody>
-                <tr><td>401</td><td><code>unauthorized</code></td><td>Missing, invalid or revoked key, or no keys configured</td></tr>
-                <tr><td>403</td><td><code>forbidden</code></td><td>Origin secret required and missing or wrong</td></tr>
-                <tr><td>413</td><td><code>request_too_large</code></td><td>Request body exceeds the limit</td></tr>
-                <tr><td>429</td><td><code>rate_limited</code></td><td>Client key exceeds the per-minute limit</td></tr>
-                <tr><td>404</td><td><code>not_found</code></td><td>Unknown path</td></tr>
-              </tbody>
-            </table>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Status</th><th>Body</th><th>When</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td>401</td><td><code>unauthorized</code></td><td>Missing, invalid or revoked key, or no keys configured</td></tr>
+                  <tr><td>403</td><td><code>forbidden</code></td><td>Origin secret required and missing or wrong</td></tr>
+                  <tr><td>413</td><td><code>request_too_large</code></td><td>Request body exceeds the limit</td></tr>
+                  <tr><td>429</td><td><code>rate_limited</code></td><td>Client key exceeds the per-minute limit</td></tr>
+                  <tr><td>404</td><td><code>not_found</code></td><td>Unknown path</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
           <p>Default limits, unless the operator changed them: record size 65536 bytes, batch size 50 records with a hard cap of 90, or 40 records on DynamoDB, request size 1048576 bytes, 120 requests per client key per minute, search page size default 20 and maximum 100.</p>
           <p>Tool error codes include <code>invalid_type</code>, <code>empty_batch</code>, <code>batch_too_large</code>, <code>record_too_large</code>, <code>duplicate_id</code>, <code>id_exists</code>, <code>type_exists</code>, <code>alias_exists</code>, <code>type_not_found</code>, <code>not_found</code> and <code>search_unavailable</code>. A <code>search_unavailable</code> error is retryable.</p>

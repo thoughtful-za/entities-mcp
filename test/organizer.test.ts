@@ -10,7 +10,7 @@ async function waitForOrganized(server: TestServer, id: string) {
     if (record?.organization_status === "organized" || record?.organization_status === "merged") return got;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  throw new Error(`Record ${id} was not organised`);
+  throw new Error(`Record ${id} was not organized`);
 }
 
 describe("organizer", () => {
@@ -33,7 +33,7 @@ describe("organizer", () => {
     assert.equal((got.parsed as { record: { content: string } }).record.content, "Messy note about Ada");
   });
 
-  it("organises records in the background and keeps the original content", async () => {
+  it("organizes records in the background and keeps the original content", async () => {
     server = await startTestServer({ organizer: true });
     await callTool(server.url, server.token, "store_entities", {
       type: "organization",
@@ -47,22 +47,22 @@ describe("organizer", () => {
     const pendingStatus = (pending.parsed as { record: { organization_status: string } }).record.organization_status;
     assert.ok(pendingStatus === "pending" || pendingStatus === "organized");
 
-    const organised = await waitForOrganized(server, "ada-1");
-    const record = (organised.parsed as { record: { content: string; original_content: string; summary: string; organization_status: string; model: string } }).record;
+    const organized = await waitForOrganized(server, "ada-1");
+    const record = (organized.parsed as { record: { content: string; original_content: string; summary: string; organization_status: string; model: string } }).record;
     assert.equal(record.organization_status, "organized");
     assert.equal(record.content, "Ada Lovelace works with Analytical Engine Co");
     assert.equal(record.original_content, "Ada Lovelace works with Analytical Engine Co");
     assert.ok(record.summary);
     assert.equal(record.model, "fake-organizer");
-    assert.ok((organised.parsed as { record: { fed_at: string } }).record.fed_at);
-    const facts = (organised.parsed as { record: { facts: Array<{ source_id: string; observed_at: string }> } }).record.facts;
+    assert.ok((organized.parsed as { record: { fed_at: string } }).record.fed_at);
+    const facts = (organized.parsed as { record: { facts: Array<{ source_id: string; observed_at: string }> } }).record.facts;
     assert.ok(facts.every((fact) => fact.source_id === "ada-1" && fact.observed_at));
 
     const search = await callTool(server.url, server.token, "search_entities", { query: "Lovelace", type: "people" });
     assert.equal((search.parsed as { results: Array<{ id: string }> }).results[0]?.id, "ada-1");
   });
 
-  it("rejects unsafe organiser output and cannot invent types", () => {
+  it("rejects unsafe organizer output and cannot invent types", () => {
     assert.throws(() =>
       validateOrganizerOutput(
         { summary: "", facts: [], related: [], type_check: { ok: true } },

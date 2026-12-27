@@ -5,6 +5,7 @@ export interface OrganizeJob {
   id: string;
   attempt: number;
   kind?: "organize" | "index";
+  storageId?: string;
 }
 
 export interface OrganizerQueue {

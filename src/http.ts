@@ -6,6 +6,7 @@ import type { AppConfig } from "./config.js";
 import { log } from "./log.js";
 import { createEntitiesMcpHandler } from "./mcp.js";
 import type { OrganizerEngine } from "./organizer/engine.js";
+import { runWithSearchDeadline } from "./store/opensearch-deadline.js";
 import type { Store } from "./store/types.js";
 
 export interface HttpApp {
@@ -65,7 +66,7 @@ export async function resolveOriginSecret(config: AppConfig): Promise<string | u
 export function createHttpApp(store: Store, config: AppConfig, originSecret?: string, organizer: OrganizerEngine | null = null): HttpApp {
   const mcp = createEntitiesMcpHandler(store, config, organizer);
 
-  const fetchHandler = async (request: Request): Promise<Response> => {
+  const fetchHandler = async (request: Request): Promise<Response> => runWithSearchDeadline(config.opensearchDeadlineMs, async () => {
     const started = Date.now();
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -132,7 +133,7 @@ export function createHttpApp(store: Store, config: AppConfig, originSecret?: st
       log.error("request_failed", { status, ms: Date.now() - started });
       return jsonResponse(500, { error: "internal_error" });
     }
-  };
+  });
 
   return {
     fetch: fetchHandler,

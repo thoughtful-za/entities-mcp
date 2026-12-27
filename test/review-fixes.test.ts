@@ -44,6 +44,14 @@ describe("review fixes", () => {
   });
 
   it("separates retryable and fatal OpenSearch bulk item failures", () => {
+    const lines = [
+      JSON.stringify({ index: { _id: "one" } }),
+      JSON.stringify({ id: "one" }),
+      JSON.stringify({ index: { _id: "two" } }),
+      JSON.stringify({ id: "two" }),
+      JSON.stringify({ index: { _id: "three" } }),
+      JSON.stringify({ id: "three" }),
+    ];
     const result = bulkFailures(
       {
         items: [
@@ -52,10 +60,10 @@ describe("review fixes", () => {
           { index: { status: 400 } },
         ],
       },
-      ["a", "b", "c"],
+      lines,
     );
-    assert.deepEqual(result.retryable, ["b"]);
-    assert.deepEqual(result.fatal, ["c"]);
+    assert.deepEqual(result.retryable, [lines[2], lines[3]]);
+    assert.deepEqual(result.fatal, [lines[4], lines[5]]);
   });
 
   it("enforces the organizer daily limit with an atomic counter", async () => {

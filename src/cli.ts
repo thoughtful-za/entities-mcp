@@ -5,6 +5,7 @@ import { loadConfig } from "./config.js";
 import { isValidTypeName, normalizeTypeName } from "./normalize.js";
 import { createStore } from "./store/index.js";
 import { createOrganizer } from "./organizer/index.js";
+import { runWithSearchDeadline } from "./store/opensearch-deadline.js";
 
 function usage(): never {
   console.error(`Usage:
@@ -43,6 +44,20 @@ async function main() {
   const store = await createStore(config);
 
   try {
+    await runWithSearchDeadline(config.opensearchWorkerDeadlineMs, async () => {
+      await runCli(store, config, group, action);
+    });
+  } finally {
+    await store.close();
+  }
+}
+
+async function runCli(
+  store: Awaited<ReturnType<typeof createStore>>,
+  config: ReturnType<typeof loadConfig>,
+  group: string,
+  action: string,
+): Promise<void> {
     if (group === "keys" && action === "issue") {
       const name = arg("--name");
       if (!name) usage();
@@ -113,7 +128,7 @@ async function main() {
       if (!organizer) throw new Error("Organizer is off");
       const count = await organizer.rerun(arg("--id"));
       if (!config.organizerQueueUrl) await organizer.processQueue();
-      console.log(`Queued ${count} record(s) for organisation`);
+      console.log(`Queued ${count} record(s) for organization`);
       return;
     }
 
@@ -162,9 +177,6 @@ async function main() {
     }
 
     usage();
-  } finally {
-    await store.close();
-  }
 }
 
 main().catch((error) => {

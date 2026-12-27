@@ -247,7 +247,7 @@ aws opensearchserverless batch-get-collection --names entities
 
 Set `OPENSEARCH_ENDPOINT` to `collectionEndpoint`. `OPENSEARCH_COLLECTION_ENDPOINT` is accepted as an alias. NextGen endpoints look like `https://collection-id.aoss.REGION.on.aws`. Older endpoints look like `https://collection-id.REGION.aoss.amazonaws.com`. The server accepts any configured endpoint and does not require a particular hostname pattern. It signs requests with SigV4, service `aoss`, and includes `x-amz-content-sha256`. The signing region comes from `AWS_REGION`, or from either hostname form when the region is not set.
 
-The first search or index request after idle can take 10 to 30 seconds. The server waits, retries, and returns a retryable `search_unavailable` error if the collection is still waking.
+The first search or index request after idle can take 10 to 30 seconds. The API path gives the first OpenSearch attempt enough time for that cold start, and every call and retry stays inside `OPENSEARCH_DEADLINE_MS` (default 45 seconds). If search cannot finish before that deadline, the server returns a retryable `search_unavailable` error saying search is warming up. The worker uses the longer `OPENSEARCH_WORKER_DEADLINE_MS` budget. A warm Lambda caches that an index exists so later requests skip `ensureIndex`.
 
 ### IAM permissions
 
@@ -373,8 +373,11 @@ This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`.
 | `MONGODB_URI` | empty | Required when `STORE=mongodb`. |
 | `MONGODB_DB` | `entities` | MongoDB database name. |
 | `OPENSEARCH_ENDPOINT` | empty | Required when `STORE=dynamodb`. Set this to the pre-created collection endpoint, including NextGen hosts such as `https://collection-id.aoss.REGION.on.aws`. `OPENSEARCH_COLLECTION_ENDPOINT` is accepted as an alias. |
-| `OPENSEARCH_TIMEOUT_MS` | `20000` | Timeout for one OpenSearch request. |
+| `OPENSEARCH_TIMEOUT_MS` | `20000` | Timeout for OpenSearch retry attempts after the first try. |
 | `OPENSEARCH_RETRIES` | `2` | Retry count for waking or temporary OpenSearch failures, including transient 403, 429 and 5xx responses. |
+| `OPENSEARCH_DEADLINE_MS` | `45000` | Overall OpenSearch budget for one API request. Every call and retry stays inside this deadline. |
+| `OPENSEARCH_WORKER_DEADLINE_MS` | `120000` | Longer OpenSearch budget for the worker and CLI. |
+| `OPENSEARCH_COLD_START_MS` | `35000` | Time given to the first OpenSearch attempt so a scale to zero collection can wake, still capped by the request deadline. |
 | `AWS_REGION` | from the runtime | AWS region for DynamoDB, OpenSearch and Secrets Manager. |
 | `HOST` | `127.0.0.1` | Local bind address. |
 | `PORT` | `3000` | Local port. |
@@ -396,7 +399,7 @@ This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`.
 | `OPENAI_API_KEY` | empty | Key for an OpenAI-compatible provider. |
 | `ORGANIZER_QUEUE_URL` | empty | SQS queue URL. If empty, a local in-process queue is used. |
 | `ORGANIZER_DLQ_URL` | empty | SQS dead-letter queue URL. |
-| `ORGANIZER_CONCURRENCY` | `2` | How many records to organise at once. |
+| `ORGANIZER_CONCURRENCY` | `2` | How many records to organize at once. |
 | `ORGANIZER_DAILY_LIMIT` | `500` | Maximum records organized per day. |
 | `ORGANIZER_MAX_ATTEMPTS` | `3` | Attempts before a job is dead-lettered. |
 | `ORGANIZER_POLL_MS` | `250` | Local worker poll interval. |
@@ -416,7 +419,7 @@ STORE=dynamodb AWS_REGION=REGION RESOURCE_PREFIX=entities OPENSEARCH_ENDPOINT=ht
 
 ### CloudFront notes
 
-Disable caching for the MCP path. Forward all viewer headers except `Host`. Set the CloudFront origin response timeout to 60 seconds. The API request path is kept within about 50 seconds. If indexing cannot finish in that window, the record stays in DynamoDB and the index update is handed to the async queue. If you set an origin secret, configure CloudFront to add that header on origin requests. The Lambda function then rejects requests that did not come through CloudFront. Set the Lambda timeout to at least 60 seconds.
+Disable caching for the MCP path. Forward all viewer headers except `Host`. Set the CloudFront origin response timeout to 60 seconds. The API request path is kept within about 45 seconds by `OPENSEARCH_DEADLINE_MS`. If indexing cannot finish in that window, the record stays in DynamoDB and the index update is handed to the async queue. If you set an origin secret, configure CloudFront to add that header on origin requests. The Lambda function then rejects requests that did not come through CloudFront. Set the API Lambda timeout to at least 60 seconds. Set the worker Lambda timeout above `OPENSEARCH_WORKER_DEADLINE_MS`.
 
 ## Limits
 
@@ -426,7 +429,7 @@ Record size, batch size, request size, and per-key rate limits are configurable 
 
 The organizer is off unless `ORGANIZER_PROVIDER` is set. Agents feed in raw data. Writes stay fast. After a record is stored or updated, the server organizes it with AI in the background, without people doing that work.
 
-For each record the organizer writes a summary, key facts, links to related records, and a type check. It can mark duplicates and merge them into one organized entity. Original records are kept. Original content is never overwritten. Organised output sits beside the original, with the model name and the time it was organized. If the source content changes, the record is organized again. Merges can be reversed with `unmerge_entity`.
+For each record the organizer writes a summary, key facts, links to related records, and a type check. It can mark duplicates and merge them into one organized entity. Original records are kept. Original content is never overwritten. Organized output sits beside the original, with the model name and the time it was organized. If the source content changes, the record is organized again. Merges can be reversed with `unmerge_entity`.
 
 Get and search return the organized view by default, and still include the original content. Search uses both the raw content and the organized text. Records that are not organized yet are still returned and marked `pending`.
 

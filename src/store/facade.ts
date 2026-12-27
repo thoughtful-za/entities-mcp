@@ -22,7 +22,45 @@ export class CompositeStore implements Store {
     private searchIndex: SearchIndex,
   ) {}
 
-  private indexRetry?: (records: EntityRecord[]) => Promise<void>;
+  private indexRetry?: (jobs: Array<{ id: string; storageId: string }>) => Promise<void>;
+
+  private indexFailure(error: unknown): never {
+    if (error instanceof AppError) throw error;
+    throw new AppError(
+      "search_unavailable",
+      "Records were stored, but the search index could not be updated. Retry the search later or rebuild the index.",
+      503,
+      true,
+    );
+  }
+
+  private async queueIndex(jobs: Array<{ id: string; storageId: string }>, error: unknown): Promise<void> {
+    if (this.indexRetry) {
+      await this.indexRetry(jobs);
+      return;
+    }
+    this.indexFailure(error);
+  }
+
+  private async indexRecords(storageId: string, records: EntityRecord[]): Promise<void> {
+    try {
+      await this.searchIndex.ensureIndex(storageId);
+      await this.searchIndex.indexMany(storageId, records);
+    } catch (error) {
+      await this.queueIndex(
+        records.map((record) => ({ id: record.id, storageId })),
+        error,
+      );
+    }
+  }
+
+  private async deleteIndexed(storageId: string, id: string): Promise<void> {
+    try {
+      await this.searchIndex.deleteDoc(storageId, id);
+    } catch (error) {
+      await this.queueIndex([{ id, storageId }], error);
+    }
+  }
 
   private async toTypeRecord(info: TypeStorageInfo): Promise<TypeRecord> {
     return {
@@ -57,7 +95,11 @@ export class CompositeStore implements Store {
     }
     const storageId = newStorageId();
     await this.records.ensureUnit(storageId);
-    await this.searchIndex.ensureIndex(storageId);
+    try {
+      await this.searchIndex.ensureIndex(storageId);
+    } catch {
+      // A cold collection must not block type creation. The next index write recreates the index.
+    }
     const created = await this.registry.createType({ ...input, storageId });
     return this.toTypeRecord(created);
   }
@@ -122,25 +164,10 @@ export class CompositeStore implements Store {
 
     const records = input.records.map((record) => withType(record, type!.name));
     await this.records.ensureUnit(type.storageId);
-    await this.searchIndex.ensureIndex(type.storageId);
     await this.records.putMany(type.storageId, records);
     await this.registry.putIds(records.map((record) => ({ id: record.id, typeName: type!.name, storageId: type!.storageId })));
     await this.registry.adjustCount(type.storageId, records.length);
-    try {
-      await this.searchIndex.indexMany(type.storageId, records);
-    } catch (error) {
-      if (this.indexRetry) {
-        await this.indexRetry(records);
-        return;
-      }
-      if (error instanceof AppError) throw error;
-      throw new AppError(
-        "search_unavailable",
-        "Records were stored, but the search index could not be updated. Retry the search later or rebuild the index.",
-        503,
-        true,
-      );
-    }
+    await this.indexRecords(type.storageId, records);
   }
 
   async getEntity(id: string): Promise<EntityRecord | null> {
@@ -161,17 +188,17 @@ export class CompositeStore implements Store {
 
     if (previous.storageId === next.storageId) {
       await this.records.putMany(next.storageId, [withType(record, next.name)]);
-      await this.searchIndex.indexMany(next.storageId, [withType(record, next.name)]);
+      await this.indexRecords(next.storageId, [withType(record, next.name)]);
       return;
     }
 
     await this.records.putMany(next.storageId, [withType(record, next.name)]);
-    await this.searchIndex.indexMany(next.storageId, [withType(record, next.name)]);
     await this.records.delete(previous.storageId, record.id);
-    await this.searchIndex.deleteDoc(previous.storageId, record.id);
     await this.registry.putIds([{ id: record.id, typeName: next.name, storageId: next.storageId }]);
     await this.registry.adjustCount(previous.storageId, -1);
     await this.registry.adjustCount(next.storageId, 1);
+    await this.indexRecords(next.storageId, [withType(record, next.name)]);
+    await this.deleteIndexed(previous.storageId, record.id);
   }
 
   async deleteEntity(id: string): Promise<EntityRecord | null> {
@@ -179,9 +206,9 @@ export class CompositeStore implements Store {
     if (!location) return null;
     const deleted = await this.records.delete(location.storageId, id);
     if (!deleted) return null;
-    await this.searchIndex.deleteDoc(location.storageId, id);
     await this.registry.deleteId(id);
     await this.registry.adjustCount(location.storageId, -1);
+    await this.deleteIndexed(location.storageId, id);
     const type = await this.registry.resolveType(deleted.type);
     return withType(deleted, type?.name ?? deleted.type);
   }
@@ -223,7 +250,25 @@ export class CompositeStore implements Store {
     const location = await this.registry.lookupId(record.id);
     if (!location) throw new AppError("not_found", `Record "${record.id}" was not found`, 404);
     await this.records.putMany(location.storageId, [record]);
-    await this.searchIndex.indexMany(location.storageId, [record]);
+    await this.indexRecords(location.storageId, [record]);
+  }
+
+  async syncIndex(id: string, storageId?: string): Promise<void> {
+    const location = await this.registry.lookupId(id);
+    if (location) {
+      const record = await this.records.get(location.storageId, id);
+      if (record) {
+        const type = await this.registry.resolveType(record.type);
+        await this.searchIndex.ensureIndex(location.storageId);
+        await this.searchIndex.indexMany(location.storageId, [withType(record, type?.name ?? record.type)]);
+        if (storageId && storageId !== location.storageId) {
+          await this.searchIndex.deleteDoc(storageId, id);
+        }
+        return;
+      }
+    }
+    const dropFrom = storageId ?? location?.storageId;
+    if (dropFrom) await this.searchIndex.deleteDoc(dropFrom, id);
   }
 
   async rebuildIndex(typeName?: string): Promise<{ rebuilt: string[] }> {
@@ -269,7 +314,7 @@ export class CompositeStore implements Store {
     return this.registry.consumeOrganizerBudget(day, limit);
   }
 
-  setIndexRetry(handler: (records: EntityRecord[]) => Promise<void>): void {
+  setIndexRetry(handler: (jobs: Array<{ id: string; storageId: string }>) => Promise<void>): void {
     this.indexRetry = handler;
   }
 

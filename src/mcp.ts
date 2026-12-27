@@ -246,7 +246,7 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
       server.registerTool(
         "get_related_entities",
         {
-          description: "Follow organised links from one record to related records.",
+          description: "Follow organized links from one record to related records.",
           inputSchema: z.object({
             id: z.string(),
           }),
@@ -263,7 +263,7 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
       server.registerTool(
         "ask_entities",
         {
-          description: "Ask for an organised answer across records that match a search.",
+          description: "Ask for an organized answer across records that match a search.",
           inputSchema: z.object({
             question: z.string(),
             query: z.string(),
