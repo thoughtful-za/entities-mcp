@@ -429,7 +429,7 @@
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
-      view = setupCanvas(canvas, Math.max(160, rect.width || 240), Math.max(110, rect.height || 134));
+      view = setupCanvas(canvas, Math.max(120, rect.width || 240), Math.max(88, rect.height || 118));
     };
 
     const draw = (now, animate) => {
@@ -439,7 +439,7 @@
       last = now;
       if (animate) time += dt;
       const { context, width, height } = view;
-      context.fillStyle = "#031018";
+      context.fillStyle = "rgba(3, 16, 24, 0.38)";
       context.fillRect(0, 0, width, height);
       context.font = `${width < 220 ? 9 : 11}px ui-monospace, SFMono-Regular, Consolas, monospace`;
       const cols = [8, width * 0.3, width * 0.62, width * 0.84];
@@ -513,6 +513,19 @@
   if (ambientCanvas instanceof HTMLCanvasElement) engines.push(createAmbient(ambientCanvas));
   if (terminalCanvas instanceof HTMLCanvasElement) engines.push(createTerminal(terminalCanvas));
 
+  const setParallax = () => {
+    if (!canAnimate() || state.mobile) {
+      root.style.setProperty("--parallax-far", "0px");
+      root.style.setProperty("--parallax-near", "0px");
+      return;
+    }
+    const y = window.scrollY;
+    root.style.setProperty("--parallax-far", `${Math.round(y * -0.04)}px`);
+    root.style.setProperty("--parallax-near", `${Math.round(y * -0.09)}px`);
+  };
+  window.addEventListener("scroll", setParallax, { passive: true });
+  setParallax();
+
   const syncMotion = () => {
     state.reduced = reduceMotion.matches;
     if (motionToggle instanceof HTMLButtonElement) motionToggle.hidden = state.reduced;
@@ -523,6 +536,7 @@
         if (engine.redraw) engine.redraw();
       }
     });
+    setParallax();
   };
 
   reduceMotion.addEventListener("change", syncMotion);

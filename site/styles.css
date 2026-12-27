@@ -205,10 +205,12 @@
     overflow: clip;
     padding-block: 1.4rem 2.4rem;
     background:
-      radial-gradient(circle at 78% 42%, rgb(62 224 255 / 0.22), transparent 36%),
-      radial-gradient(circle at 18% 20%, rgb(43 127 255 / 0.16), transparent 30%),
-      url("/bg-circuit.svg");
-    background-size: auto, auto, 280px 280px;
+      radial-gradient(circle at 78% 42%, rgb(62 224 255 / 0.18), transparent 38%),
+      radial-gradient(circle at 16% 78%, rgb(224 161 74 / 0.1), transparent 32%),
+      linear-gradient(180deg, rgb(3 6 12 / 0.28), rgb(3 6 12 / 0.55)),
+      url("bg-depth.webp");
+    background-size: auto, auto, auto, cover;
+    background-position: center, center, center, 70% 30%;
   }
 
   .hero::before {
@@ -216,7 +218,9 @@
     position: absolute;
     inset: 0;
     pointer-events: none;
-    background: linear-gradient(90deg, rgb(3 6 12 / 0.78), rgb(3 6 12 / 0.34) 48%, transparent 72%);
+    background:
+      linear-gradient(90deg, rgb(3 6 12 / 0.82), rgb(3 6 12 / 0.42) 46%, transparent 74%),
+      linear-gradient(180deg, transparent 62%, rgb(3 6 12 / 0.55));
   }
 
   .hero-grid {
@@ -234,21 +238,21 @@
 
   .humans {
     background:
-      radial-gradient(circle at 12% 8%, rgb(62 224 255 / 0.12), transparent 28%),
-      radial-gradient(circle at 88% 70%, rgb(43 127 255 / 0.1), transparent 32%),
-      linear-gradient(180deg, rgb(3 6 12 / 0.2), rgb(7 18 30 / 0.78) 22%, rgb(3 6 12 / 0.28)),
-      url("/bg-circuit.svg");
-    background-size: auto, auto, auto, 220px 220px;
+      radial-gradient(circle at 18% 88%, rgb(224 161 74 / 0.12), transparent 30%),
+      linear-gradient(180deg, rgb(3 6 12 / 0.72), rgb(3 6 12 / 0.58) 40%, rgb(3 6 12 / 0.78)),
+      url("bg-humans.webp");
+    background-size: auto, auto, cover;
+    background-position: center, center, center;
   }
 
   .ai-section {
     padding-block: 2.4rem 4.2rem;
     background:
-      radial-gradient(circle at 80% 0%, rgb(62 224 255 / 0.16), transparent 30%),
-      radial-gradient(circle at 12% 80%, rgb(43 127 255 / 0.1), transparent 28%),
-      linear-gradient(180deg, rgb(4 10 16 / 0.28), rgb(3 8 14 / 0.62)),
-      url("/bg-circuit.svg");
-    background-size: auto, auto, auto, 260px 260px;
+      radial-gradient(circle at 80% 0%, rgb(62 224 255 / 0.14), transparent 32%),
+      linear-gradient(180deg, rgb(3 6 12 / 0.7), rgb(3 8 14 / 0.82)),
+      url("bg-depth.webp");
+    background-size: auto, auto, cover;
+    background-position: center, center, 40% 20%;
   }
 
   @media (min-width: 880px) {
@@ -306,7 +310,7 @@
   }
 
   .ambient-canvas,
-  .ambient-grid,
+  .depth-layer,
   .ambient-vignette {
     position: absolute;
     inset: 0;
@@ -314,12 +318,27 @@
     height: 100%;
   }
 
-  .ambient-grid {
-    background-image:
-      linear-gradient(rgb(62 224 255 / 0.035) 1px, transparent 1px),
-      linear-gradient(90deg, rgb(62 224 255 / 0.035) 1px, transparent 1px);
-    background-size: 48px 48px;
-    mask-image: radial-gradient(circle at 50% 20%, black, transparent 78%);
+  .depth-layer {
+    background-repeat: no-repeat;
+    background-size: cover;
+    will-change: transform;
+  }
+
+  .depth-far {
+    inset: -8%;
+    background-image: url("bg-depth.webp");
+    background-position: 70% 20%;
+    opacity: 0.55;
+    transform: translate3d(0, var(--parallax-far, 0px), 0) scale(1.08);
+  }
+
+  .depth-near {
+    inset: -12%;
+    background-image: url("bg-humans.webp");
+    background-position: 20% 80%;
+    opacity: 0.22;
+    mix-blend-mode: screen;
+    transform: translate3d(0, var(--parallax-near, 0px), 0) scale(1.12);
   }
 
   .ambient-vignette {
@@ -632,9 +651,12 @@
   .card-art {
     width: 100%;
     height: auto;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
     margin-bottom: 0.75rem;
-    border: 1px solid rgb(62 224 255 / 0.16);
+    border: 1px solid rgb(62 224 255 / 0.18);
     background: #04080e;
+    box-shadow: 0 12px 28px rgb(0 0 0 / 0.35);
   }
 
   .hud-card h3,
@@ -684,6 +706,11 @@
   .chamber {
     position: relative;
     padding: 1.5rem 0 0.5rem;
+    background:
+      linear-gradient(180deg, rgb(3 6 12 / 0.35), rgb(18 8 3 / 0.2) 30%, rgb(3 6 12 / 0.55)),
+      url("bg-amber.webp");
+    background-size: auto, cover;
+    background-position: center, center;
   }
 
   .chamber-shell {
@@ -693,6 +720,7 @@
     overflow: clip;
     border-block: 1px solid var(--amber-line);
     background: #120804;
+    box-shadow: 0 30px 80px rgb(0 0 0 / 0.45);
   }
 
   .chamber-art {
@@ -706,24 +734,25 @@
     inset: 0;
     pointer-events: none;
     background:
-      radial-gradient(ellipse at 50% 42%, transparent 34%, rgb(18 8 3 / 0.18) 68%, rgb(8 4 2 / 0.55) 100%),
-      radial-gradient(circle at 18% 40%, rgb(240 194 122 / 0.16), transparent 24%),
-      radial-gradient(circle at 82% 40%, rgb(240 194 122 / 0.16), transparent 24%);
+      radial-gradient(ellipse at 48% 48%, transparent 28%, rgb(18 8 3 / 0.12) 62%, rgb(8 4 2 / 0.42) 100%),
+      linear-gradient(180deg, rgb(8 4 2 / 0.08), transparent 24%, transparent 78%, rgb(8 4 2 / 0.35));
   }
 
   .chamber-screen {
     position: absolute;
-    left: 50%;
-    top: 36.8%;
-    width: min(22%, 16.4rem);
+    left: 47.4%;
+    top: 48.2%;
+    width: min(31%, 22rem);
     transform: translate(-50%, -50%);
   }
 
   .terminal {
     overflow: hidden;
-    border: 1px solid rgb(62 224 255 / 0.45);
-    background: #031018;
-    box-shadow: 0 0 24px rgb(62 224 255 / 0.22), inset 0 0 24px rgb(62 224 255 / 0.08);
+    border: 1px solid rgb(154 243 255 / 0.28);
+    border-radius: 0.45rem;
+    background: rgb(3 16 24 / 0.42);
+    box-shadow: 0 0 28px rgb(62 224 255 / 0.18), inset 0 0 30px rgb(62 224 255 / 0.12);
+    backdrop-filter: blur(1.5px);
   }
 
   .terminal-bar {
@@ -744,21 +773,21 @@
   .terminal-canvas,
   .terminal-fallback {
     width: 100%;
-    min-height: 9.2rem;
+    min-height: 7.4rem;
   }
 
   .terminal-canvas {
-    height: 9.2rem;
-    background: #031018;
+    height: 7.4rem;
+    background: transparent;
   }
 
   .terminal-fallback {
     margin: 0;
     border: 0;
     border-radius: 0;
-    min-height: 8.4rem;
+    min-height: 6.6rem;
     color: #9af3ff;
-    background: #031018;
+    background: rgb(3 16 24 / 0.55);
     font-size: 0.68rem;
   }
 
@@ -1158,22 +1187,32 @@
     }
 
     .chamber-shell {
-      height: 24rem;
+      height: 26rem;
     }
 
     .chamber-art {
       position: absolute;
-      left: 50%;
-      top: 46%;
+      left: 47%;
+      top: 48%;
       width: auto;
-      height: 118%;
+      height: 148%;
       max-width: none;
       transform: translate(-50%, -50%);
     }
 
     .chamber-screen {
-      width: min(62%, 14rem);
-      top: 38.5%;
+      left: 50%;
+      top: 46%;
+      width: min(72%, 16.5rem);
+    }
+
+    .terminal-canvas,
+    .terminal-fallback {
+      min-height: 6.4rem;
+    }
+
+    .terminal-canvas {
+      height: 6.4rem;
     }
 
     .chamber-caption {
@@ -1282,10 +1321,20 @@
     .console-body::after {
       opacity: 0.2;
     }
+
+    .depth-far,
+    .depth-near {
+      transform: none;
+    }
   }
 
   body.motion-paused .iris-halo {
     animation: none;
+  }
+
+  body.motion-paused .depth-far,
+  body.motion-paused .depth-near {
+    transform: none;
   }
 }
 

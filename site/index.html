@@ -6,8 +6,8 @@
     <title>Entities MCP: the AI server that organizes your data, with zero human involvement.</title>
     <meta name="description" content="Entities MCP: the AI server that organizes your data, with zero human involvement.">
     <link rel="canonical" href="https://entitiesmcp.com/">
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/styles.css">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="styles.css">
     <meta property="og:type" content="website">
     <meta property="og:title" content="Entities MCP: the AI server that organizes your data, with zero human involvement.">
     <meta property="og:description" content="Entities MCP: the AI server that organizes your data, with zero human involvement.">
@@ -18,15 +18,16 @@
   <body>
     <a class="skip" href="#main">Skip to content</a>
     <div class="ambient" aria-hidden="true">
+      <div class="depth-layer depth-far"></div>
+      <div class="depth-layer depth-near"></div>
       <canvas class="ambient-canvas"></canvas>
-      <div class="ambient-grid"></div>
       <div class="ambient-vignette"></div>
     </div>
 
     <header class="site-header">
       <div class="wrap header-bar">
         <a class="brand" href="/">
-          <img src="/favicon.svg" width="32" height="32" alt="">
+          <img src="favicon.svg" width="32" height="32" alt="">
           <span>Entities MCP</span>
         </a>
         <nav class="nav" aria-label="Primary">
@@ -120,37 +121,37 @@
           </header>
           <div class="human-grid">
             <article class="hud-card reveal">
-              <img class="card-art" src="/art-store.svg" width="360" height="180" alt="" loading="lazy" decoding="async">
+              <img class="card-art" src="card-store.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
               <p class="hud-index">01 / Store</p>
               <h3>Free-form entities</h3>
               <p>Entities MCP stores large collections of records for AI agents. Each record is an entity: it has an id, a type, and content. The content can be a sentence, a note, or any JSON object. There is no fixed schema, so you do not have to design tables before you start.</p>
             </article>
             <article class="hud-card reveal">
-              <img class="card-art" src="/art-types.svg" width="360" height="180" alt="" loading="lazy" decoding="async">
+              <img class="card-art" src="card-types.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
               <p class="hud-index">02 / Types</p>
               <h3>Grouped collections</h3>
               <p>Records are grouped by type. Typical types are people, organization and product. A type can have a short description and other names, called aliases. The server starts empty unless the operator chooses the first types.</p>
             </article>
             <article class="hud-card reveal">
-              <img class="card-art" src="/art-negotiate.svg" width="360" height="180" alt="" loading="lazy" decoding="async">
+              <img class="card-art" src="card-negotiate.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
               <p class="hud-index">03 / Agree</p>
               <h3>Negotiated writes</h3>
               <p>When an AI wants to save records, it and the server agree on a type first. If the AI says it has notes about a human, and the server knows people, nothing is saved until the AI resubmits with people, or deliberately asks to create a new type. The original word can be remembered as an alias, so later writes of human land on people.</p>
             </article>
             <article class="hud-card reveal">
-              <img class="card-art" src="/art-search.svg" width="360" height="180" alt="" loading="lazy" decoding="async">
+              <img class="card-art" src="card-search.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
               <p class="hud-index">04 / Find</p>
               <h3>Search with shape</h3>
               <p>Searches look through the content of records. Every search and every fetch also shows which types exist and how many records each type has. That helps a person or an AI see the shape of the store without guessing.</p>
             </article>
             <article class="hud-card reveal">
-              <img class="card-art" src="/art-keys.svg" width="360" height="180" alt="" loading="lazy" decoding="async">
+              <img class="card-art" src="card-keys.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
               <p class="hud-index">05 / Keys</p>
               <h3>Shared, keyed access</h3>
               <p>Access is only with a key. Each client can have its own named key. A key can be revoked on its own. Without a valid key, the server returns an unauthorised response and reveals nothing about the stored data. All authorized clients share one database. A key never creates a private partition.</p>
             </article>
             <article class="hud-card reveal">
-              <img class="card-art" src="/art-organizer.svg" width="360" height="180" alt="" loading="lazy" decoding="async">
+              <img class="card-art" src="card-organizer.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
               <p class="hud-index">06 / Organise</p>
               <h3>Background organizer</h3>
               <p>Agents feed in raw, messy data. When the organizer is on, the server organizes that data with AI in the background, without people sorting, summarizing or linking the records by hand. The original content is kept. Get and search return a summary, key facts and related records when they are ready, and mark a record as pending until then.</p>
@@ -175,7 +176,7 @@
 
       <section class="chamber" aria-hidden="true">
         <div class="chamber-shell">
-          <img class="chamber-art" src="/art-core.svg" width="1200" height="640" alt="" loading="lazy" decoding="async">
+          <img class="chamber-art" src="core-chamber.webp" width="1280" height="720" alt="" loading="lazy" decoding="async">
           <div class="chamber-wall"></div>
           <div class="chamber-screen">
             <div class="terminal">
@@ -209,7 +210,7 @@ count     1284        live</pre>
               <p class="label">For AI</p>
               <h2>Instructions an agent can follow</h2>
               <p>Entities MCP: the AI server that organizes your data, with zero human involvement. Agents feed in raw data. The server organizes it with AI, without people doing that work.</p>
-              <p>The same instructions are published as Markdown at <a href="/ai-instructions.md">/ai-instructions.md</a>. Example host: <code>https://mcp.example.com</code>. Placeholder key: <code>ent_replace_with_issued_key</code>.</p>
+              <p>The same instructions are published as Markdown at <a href="ai-instructions.md">/ai-instructions.md</a>. Example host: <code>https://mcp.example.com</code>. Placeholder key: <code>ent_replace_with_issued_key</code>.</p>
 
               <div class="console-readouts" aria-hidden="true">
                 <span>PATH /mcp</span>
@@ -387,7 +388,7 @@ count     1284        live</pre>
             <h2>Resources</h2>
             <ul>
               <li><a href="https://github.com/thoughtful-za/entities-mcp" rel="noopener">Source code on GitHub</a></li>
-              <li><a href="/ai-instructions.md">AI instructions (Markdown)</a></li>
+              <li><a href="ai-instructions.md">AI instructions (Markdown)</a></li>
               <li><a href="https://github.com/thoughtful-za/entities-mcp/blob/main/LICENSE" rel="noopener">MIT licence</a></li>
             </ul>
           </nav>
@@ -436,6 +437,6 @@ count     1284        live</pre>
         </div>
       </div>
     </footer>
-    <script src="/site.js" defer></script>
+    <script src="site.js" defer></script>
   </body>
 </html>
