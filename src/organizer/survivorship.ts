@@ -2,6 +2,63 @@ import type { EntityRecord, FactHistoryEntry, OrganizedFact, OrganizedView, Rela
 import type { ExtractedRecord, LoadedSkill } from "./skill-types.js";
 import { isPlaceholder } from "./text.js";
 
+export const ORGANIZED_SUMMARY_MAX = 500;
+export const ORGANIZED_FACT_VALUE_MAX = 2000;
+export const ORGANIZED_FACTS_MAX = 200;
+export const ORGANIZED_HISTORY_PER_KEY = 8;
+export const ORGANIZED_HISTORY_MAX = 80;
+export const ORGANIZED_RELATED_MAX = 50;
+export const ORGANIZED_VIEW_MAX_BYTES = 80 * 1024;
+
+function clip(value: string, max: number): string {
+  return value.length <= max ? value : value.slice(0, max);
+}
+
+function viewBytes(view: OrganizedView): number {
+  return Buffer.byteLength(JSON.stringify(view), "utf8");
+}
+
+export function boundOrganizedView(view: OrganizedView): OrganizedView {
+  const facts = view.facts.slice(0, ORGANIZED_FACTS_MAX).map((fact) => ({
+    ...fact,
+    value: clip(fact.value, ORGANIZED_FACT_VALUE_MAX),
+  }));
+  const historyByKey = new Map<string, FactHistoryEntry[]>();
+  for (const entry of view.factHistory) {
+    const list = historyByKey.get(entry.key) ?? [];
+    list.push({ ...entry, value: clip(entry.value, ORGANIZED_FACT_VALUE_MAX) });
+    historyByKey.set(entry.key, list);
+  }
+  const factHistory: FactHistoryEntry[] = [];
+  for (const entries of historyByKey.values()) {
+    const newest = [...entries].sort((a, b) => b.observedAt.localeCompare(a.observedAt) || b.sourceId.localeCompare(a.sourceId));
+    factHistory.push(...newest.slice(0, ORGANIZED_HISTORY_PER_KEY));
+  }
+  factHistory.sort((a, b) => b.observedAt.localeCompare(a.observedAt) || a.key.localeCompare(b.key));
+  const bounded: OrganizedView = {
+    ...view,
+    summary: clip(view.summary, ORGANIZED_SUMMARY_MAX),
+    facts,
+    factHistory: factHistory.slice(0, ORGANIZED_HISTORY_MAX),
+    related: view.related.slice(0, ORGANIZED_RELATED_MAX).map((item) => ({
+      ...item,
+      reason: clip(item.reason, 240),
+    })),
+    typeCheck: {
+      ...view.typeCheck,
+      reason: clip(view.typeCheck.reason, 500),
+    },
+  };
+  if (viewBytes(bounded) <= ORGANIZED_VIEW_MAX_BYTES) return bounded;
+  bounded.factHistory = [];
+  if (viewBytes(bounded) <= ORGANIZED_VIEW_MAX_BYTES) return bounded;
+  bounded.related = bounded.related.slice(0, 10);
+  if (viewBytes(bounded) <= ORGANIZED_VIEW_MAX_BYTES) return bounded;
+  bounded.facts = bounded.facts.slice(0, 50);
+  if (viewBytes(bounded) <= ORGANIZED_VIEW_MAX_BYTES) return bounded;
+  throw new Error("Organized view cannot be stored intact within the DynamoDB item limit");
+}
+
 function newer(a: { observedAt: string; sourceId: string }, b: { observedAt: string; sourceId: string }): boolean {
   return a.observedAt > b.observedAt || (a.observedAt === b.observedAt && a.sourceId > b.sourceId);
 }
@@ -84,7 +141,7 @@ export function rebuildOrganizedView(input: {
   });
 
   const typeCheck = newest?.extracted.typeCheck ?? { ok: true, reason: "Current type is acceptable" };
-  return {
+  return boundOrganizedView({
     summary,
     facts,
     factHistory: history,
@@ -102,5 +159,5 @@ export function rebuildOrganizedView(input: {
     specVersion: input.specVersion,
     skillSha256: input.skill.sha256,
     organizedType: newest?.extracted.organizedType,
-  };
+  });
 }

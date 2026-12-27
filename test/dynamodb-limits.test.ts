@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { loadConfig } from "../src/config.ts";
+import { extractCacheKey } from "../src/organizer/cache-key.ts";
+import { extractRecord } from "../src/organizer/extract.ts";
+import { hashContent } from "../src/organizer/hash.ts";
 import { createOrganizer } from "../src/organizer/index.ts";
 import { identicalContentKey } from "../src/organizer/text.ts";
 import { CompositeStore } from "../src/store/facade.ts";
@@ -10,6 +17,7 @@ import { DynamoRecords, DynamoRegistry } from "../src/store/dynamodb.ts";
 import { DynamoOrganizerStorage } from "../src/store/organizer-dynamodb.ts";
 import { boundDynamoKey, organizerPk } from "../src/store/dynamo-keys.ts";
 import type { SearchIndex } from "../src/store/interfaces.ts";
+import { SqliteStore } from "../src/store/sqlite.ts";
 import type { EntityRecord, SearchQuery } from "../src/types.ts";
 
 class MemorySearch implements SearchIndex {
@@ -52,6 +60,10 @@ class LimitDynamo {
 
   asDoc(): DynamoDBDocumentClient {
     return { send: (command: { constructor: { name: string }; input: Record<string, unknown> }) => this.send(command) } as unknown as DynamoDBDocumentClient;
+  }
+
+  dump(tableName: string): Record<string, unknown>[] {
+    return [...this.table(tableName).values()].map((item) => ({ ...item }));
   }
 
   private table(name: string): Map<string, Record<string, unknown>> {
@@ -237,6 +249,221 @@ describe("dynamodb organizer limits", () => {
     assert.ok(fake.queries.every((query) => query.Limit === 1 && query.Select === "COUNT"));
     assert.ok((await store.organizerStore?.backlogCount()) >= 1);
     assert.ok(countQueries.length >= 0);
+    await store.close();
+  });
+
+  it("round-trips a >400KB snapshot and shadow plan without truncation", async () => {
+    const fake = new LimitDynamo();
+    const organizerStore = new DynamoOrganizerStorage(fake.asDoc(), "wise-entities-organizer");
+    const snapshot = {
+      organized: { summary: "rollback", facts: [], factHistory: [], related: [] },
+      organizationStatus: "organized",
+      mergedInto: null,
+      mergedFrom: ["member-1"],
+      membership: { originalId: "snap-1", entityId: "snap-1" },
+      contentHash: "abc",
+      blob: randomBytes(450_000).toString("base64"),
+    };
+    const shadow = {
+      mergeTarget: "keep-1",
+      related: [{ id: "rel-1", type: "people", reason: "shared landline" }],
+      extracted: { id: "shadow-1", facts: [{ key: "name", value: "Ada" }], identicalKey: "fresh" },
+      pairLogs: [{ note: randomBytes(450_000).toString("base64") }],
+    };
+    assert.ok(Buffer.byteLength(JSON.stringify(snapshot), "utf8") > 400 * 1024);
+    assert.ok(Buffer.byteLength(JSON.stringify(shadow), "utf8") > 400 * 1024);
+
+    await organizerStore.putCache("snap:run-1:snap-1", snapshot);
+    await organizerStore.putCache("shadow:run-1:shadow-1", shadow);
+    assert.deepEqual(await organizerStore.getCache("snap:run-1:snap-1"), snapshot);
+    assert.deepEqual(await organizerStore.getCache("shadow:run-1:shadow-1"), shadow);
+
+    const stored = fake.dump("wise-entities-organizer");
+    assert.ok(stored.some((item) => item.chunked === true || item.chunk === true));
+    assert.ok(stored.every((item) => Buffer.byteLength(JSON.stringify(item), "utf8") <= 400 * 1024));
+    assert.equal(stored.some((item) => item.truncated === true), false);
+
+    const replacement = { ...snapshot, blob: randomBytes(450_000).toString("base64"), contentHash: "def" };
+    await organizerStore.putCache("snap:run-1:snap-1", replacement);
+    assert.deepEqual(await organizerStore.getCache("snap:run-1:snap-1"), replacement);
+    await organizerStore.putCache("snap:run-1:snap-1", { contentHash: "small" });
+    assert.deepEqual(await organizerStore.getCache("snap:run-1:snap-1"), { contentHash: "small" });
+    const afterOverwrite = fake.dump("wise-entities-organizer").filter((item) => String(item.pk).includes("snap:run-1:snap-1") || String(item.pk) === organizerPk("CACHE", "snap:run-1:snap-1"));
+    assert.equal(afterOverwrite.some((item) => item.chunk === true), false);
+
+    const versionNotes = randomBytes(450_000).toString("base64");
+    await organizerStore.putVersion({
+      id: "ver-1",
+      versionAt: "2026-01-01T00:00:00.000Z",
+      type: "people",
+      content: { notes: versionNotes },
+      contentKind: "json",
+      fedAt: "2026-01-01T00:00:00.000Z",
+      updatedBy: "tester",
+    });
+    const versions = await organizerStore.listVersions("ver-1");
+    assert.equal((versions[0]?.content as { notes: string }).notes, versionNotes);
+
+    const evidenceNote = randomBytes(450_000).toString("base64");
+    await organizerStore.appendEvidence({
+      id: "evd-1",
+      recordId: "ver-1",
+      runId: "live",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      skillId: "people",
+      skillVersion: "1.0.0",
+      specVersion: "1.0.0",
+      decision: "same",
+      payload: { note: evidenceNote },
+    });
+    const evidence = await organizerStore.listEvidence("ver-1");
+    assert.equal(String((evidence[0]?.payload as { note: string }).note), evidenceNote);
+    await organizerStore.close();
+  });
+
+  it("recomputes identicalKey from a stale cached extraction and matches a fresh identical record", async () => {
+    const fake = new LimitDynamo();
+    const store = new CompositeStore(
+      new DynamoRegistry(fake.asDoc(), "entities-registry"),
+      new DynamoRecords(fake.asClient(), fake.asDoc(), "entities"),
+      new MemorySearch(),
+    );
+    store.organizerStore = new DynamoOrganizerStorage(fake.asDoc(), "wise-entities-organizer");
+    await store.createType({ name: "people", description: "A person" });
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 20 }))!;
+    const content = { name: "Thandi Mokoena", mobile: "082 555 0142", notes: `stale-${"n".repeat(3000)}` };
+    const now = new Date().toISOString();
+    const records = ["stale-1", "stale-2"].map((id) => ({
+      id,
+      type: "people",
+      content,
+      contentKind: "json" as const,
+      searchText: "thandi mokoena",
+      createdAt: now,
+      updatedAt: now,
+      fedAt: now,
+      createdBy: "tester",
+      updatedBy: "tester",
+    }));
+    await store.storeBatch({ typeName: "people", records });
+
+    const extracted = extractRecord({
+      id: "stale-1",
+      type: "people",
+      content,
+      source: "tester",
+      recordTime: now,
+      fedAt: now,
+      skillId: "people",
+    });
+    const stale = { ...extracted, identicalKey: JSON.stringify(content) };
+    await store.organizerStore.putCache(`${hashContent(content)}:people@1.0.0`, stale);
+    await store.organizerStore.putCache(extractCacheKey(content, { id: "people", version: "1.0.0" }), stale);
+
+    await organizer.organizeOne("stale-1");
+    await organizer.organizeOne("stale-2");
+    const first = await store.getEntity("stale-1");
+    const second = await store.getEntity("stale-2");
+    const merged = first?.organizationStatus === "merged" || second?.organizationStatus === "merged";
+    assert.equal(merged, true);
+    const hits = await store.organizerStore.lookupIdentifier("content", identicalContentKey(content));
+    assert.ok(hits.length >= 1);
+    assert.equal(identicalContentKey(content).length, 64);
+    await store.close();
+  });
+
+  it("matches a stale sqlite cached extraction with a freshly extracted identical record", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "entities-mcp-"));
+    const store = new SqliteStore(join(dir, "test.db"));
+    await store.createType({ name: "people", description: "A person" });
+    const organizer = createOrganizer(store, loadConfig({ store: "sqlite", organizerProvider: "fake", organizerDailyLimit: 20 }))!;
+    const content = { name: "Ada Lovelace", mobile: "082 555 0199", notes: "same person" };
+    const now = new Date().toISOString();
+    await store.storeBatch({
+      typeName: "people",
+      records: ["cache-1", "cache-2"].map((id) => ({
+        id,
+        type: "people",
+        content,
+        contentKind: "json" as const,
+        searchText: "ada lovelace",
+        createdAt: now,
+        updatedAt: now,
+        fedAt: now,
+        createdBy: "tester",
+        updatedBy: "tester",
+      })),
+    });
+    const extracted = extractRecord({
+      id: "cache-1",
+      type: "people",
+      content,
+      source: "tester",
+      recordTime: now,
+      fedAt: now,
+      skillId: "people",
+    });
+    await store.organizerStore.putCache(extractCacheKey(content, { id: "people", version: "1.0.0" }), {
+      ...extracted,
+      identicalKey: JSON.stringify(content),
+    });
+    await organizer.organizeOne("cache-1");
+    await organizer.organizeOne("cache-2");
+    const first = await store.getEntity("cache-1");
+    const second = await store.getEntity("cache-2");
+    assert.equal(first?.organizationStatus === "merged" || second?.organizationStatus === "merged", true);
+    await store.close();
+  });
+
+  it("keeps a large merged cluster entity record under the DynamoDB 400KB limit", async () => {
+    const fake = new LimitDynamo();
+    const store = new CompositeStore(
+      new DynamoRegistry(fake.asDoc(), "entities-registry"),
+      new DynamoRecords(fake.asClient(), fake.asDoc(), "entities"),
+      new MemorySearch(),
+    );
+    store.organizerStore = new DynamoOrganizerStorage(fake.asDoc(), "wise-entities-organizer");
+    await store.createType({ name: "people", description: "A person" });
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 80 }))!;
+    const now = Date.now();
+    const records = Array.from({ length: 24 }, (_, index) => {
+      const stamp = new Date(now + index * 1000).toISOString();
+      return {
+        id: `cluster-${index}`,
+        type: "people",
+        content: {
+          name: "Lebo Dlamini",
+          passport: "P99887766",
+          nickname: `Lebo-${index}-${"n".repeat(80)}`,
+          employer: `Employer ${index} ${"e".repeat(120)}`,
+          job_title: `Role ${index} ${"t".repeat(80)}`,
+          notes: `member-${index}-${"x".repeat(400)}`,
+        },
+        contentKind: "json" as const,
+        searchText: "lebo dlamini",
+        createdAt: stamp,
+        updatedAt: stamp,
+        fedAt: stamp,
+        observedAt: stamp,
+        createdBy: "tester",
+        updatedBy: "tester",
+      };
+    });
+    await store.storeBatch({ typeName: "people", records });
+    for (const record of records) await organizer.organizeOne(record.id);
+
+    const loaded = await Promise.all(records.map((record) => store.getEntity(record.id)));
+    const canonical = loaded.find((record) => record && !record.mergedInto);
+    assert.ok(canonical);
+    assert.ok((canonical?.mergedFrom?.length ?? 0) >= 1);
+    assert.ok(Buffer.byteLength(JSON.stringify(canonical), "utf8") <= 400 * 1024);
+    assert.ok((canonical?.organized?.factHistory.length ?? 0) <= 80);
+    for (const record of loaded) {
+      assert.ok(record);
+      assert.equal((record?.content as { name: string }).name, "Lebo Dlamini");
+      assert.ok(String((record?.content as { notes: string }).notes).includes("member-"));
+      assert.ok(Buffer.byteLength(JSON.stringify(record), "utf8") <= 400 * 1024);
+    }
     await store.close();
   });
 });

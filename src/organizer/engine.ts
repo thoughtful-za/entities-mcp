@@ -6,6 +6,7 @@ import type { Store } from "../store/types.js";
 import { organizerTime } from "../time.js";
 import type { EntityRecord, RelatedRecord } from "../types.js";
 import { extractRecord, identifierEntries } from "./extract.js";
+import { extractCacheKey } from "./cache-key.js";
 import { hashContent, organizedSearchText } from "./hash.js";
 import { scorePair } from "./match.js";
 import { needsPanel, runPanel } from "./panel.js";
@@ -17,7 +18,7 @@ import { loadSkillMarkdown, pickSkill, rulesFor, sharedSpec } from "./skills.js"
 import type { ExtractedRecord, LoadedSkill, PairScore } from "./skill-types.js";
 import { rebuildOrganizedView } from "./survivorship.js";
 import { extractJsonObject } from "./validate.js";
-import { contentText } from "./text.js";
+import { contentText, identicalContentKey } from "./text.js";
 
 const EXTRACT_SYSTEM = [
   "You extract facts from one stored record.",
@@ -177,9 +178,17 @@ export class OrganizerEngine {
     consume: () => Promise<boolean>,
     options: { allowModel?: boolean } = {},
   ): Promise<ExtractedRecord> {
-    const cacheKey = `${hashContent(record.content)}:${skill.id}@${skill.version}`;
+    const cacheKey = extractCacheKey(record.content, skill);
     const cached = (await this.internals().getCache(cacheKey)) as ExtractedRecord | null;
-    if (cached?.facts) return { ...cached, id: record.id, recordTime: organizerTime(record), fedAt: record.fedAt ?? record.createdAt };
+    if (cached?.facts) {
+      return {
+        ...cached,
+        id: record.id,
+        recordTime: organizerTime(record),
+        fedAt: record.fedAt ?? record.createdAt,
+        identicalKey: identicalContentKey(record.content),
+      };
+    }
     if (options.allowModel === false) return this.codeExtract(record, skill);
 
     let modelFacts: Array<{ key: string; value: string }> = [];
@@ -341,7 +350,7 @@ export class OrganizerEngine {
 
     const skill = this.skillFor(record.type);
     const spec = sharedSpec();
-    const cacheKey = `${hashContent(record.content)}:${skill.id}@${skill.version}`;
+    const cacheKey = extractCacheKey(record.content, skill);
     const cached = await this.internals().getCache(cacheKey);
     if (!cached && !(await consume())) {
       if (!options.shadowRunId) {
