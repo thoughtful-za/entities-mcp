@@ -16,11 +16,9 @@ export function recordTime(record: { observedAt?: string | null; fedAt?: string;
 export function organizerTime(record: {
   observedAt?: string | null;
   fedAt?: string;
-  updatedAt?: string;
   createdAt: string;
 }): string {
-  const values = [record.observedAt, record.fedAt, record.updatedAt, record.createdAt].filter((value): value is string => Boolean(value));
-  return values.sort().at(-1) ?? record.createdAt;
+  return recordTime(record);
 }
 
 export function inTimeRange(timestamp: string, from?: string, to?: string): boolean {

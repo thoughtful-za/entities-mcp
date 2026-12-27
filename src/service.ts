@@ -260,6 +260,9 @@ export class EntityService {
       throw new AppError("record_too_large", `Each record must be at most ${this.config.maxRecordBytes} bytes`);
     }
     const now = new Date().toISOString();
+    const contentChanged =
+      input.content !== undefined &&
+      (serialized.kind !== existing.contentKind || JSON.stringify(serialized.stored) !== JSON.stringify(existing.content));
     await this.store.organizerStore?.putVersion({
       id: existing.id,
       versionAt: existing.updatedAt || existing.fedAt || existing.createdAt,
@@ -270,6 +273,7 @@ export class EntityService {
       observedAt: existing.observedAt ?? null,
       updatedBy: existing.updatedBy,
     });
+    const suppliedObserved = input.observedAt === undefined ? undefined : parseTimestamp(input.observedAt, "observed_at");
     const updated: EntityRecord = {
       ...existing,
       type: nextType,
@@ -277,9 +281,14 @@ export class EntityService {
       contentKind: serialized.kind,
       searchText: contentToSearchText(serialized.stored, serialized.kind),
       updatedAt: now,
-      fedAt: now,
+      fedAt: contentChanged ? now : existing.fedAt ?? existing.createdAt,
       updatedBy: input.client,
-      observedAt: input.observedAt === undefined ? existing.observedAt ?? null : parseTimestamp(input.observedAt, "observed_at") ?? existing.observedAt ?? null,
+      observedAt:
+        suppliedObserved !== undefined
+          ? suppliedObserved
+          : contentChanged
+            ? null
+            : existing.observedAt ?? null,
     };
     await this.store.updateEntity(
       {

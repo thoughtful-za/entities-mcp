@@ -48,6 +48,7 @@ export interface Registry {
   setKeyNoRateLimit(name: string, noRateLimit: boolean): Promise<boolean>;
   consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean>;
   consumeOrganizerBudget(day: string, limit: number): Promise<boolean>;
+  hasOrganizerBudget(day: string, limit: number): Promise<boolean>;
   close(): Promise<void>;
 }
 

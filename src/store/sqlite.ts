@@ -246,6 +246,11 @@ class SqliteRegistry implements Registry {
     return Number(result.changes) > 0;
   }
 
+  async hasOrganizerBudget(day: string, limit: number): Promise<boolean> {
+    const row = this.db.prepare("SELECT count FROM organizer_budget WHERE day = ?").get(day) as { count: number } | undefined;
+    return Number(row?.count ?? 0) < limit;
+  }
+
   async listKeys(): Promise<KeyRecord[]> {
     return (this.db.prepare("SELECT * FROM keys ORDER BY name").all() as Record<string, unknown>[]).map((row) => this.readKey(row));
   }

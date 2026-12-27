@@ -325,6 +325,30 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     }
   }
 
+  async tryClaimDrainWake(ttlMs: number): Promise<boolean> {
+    const now = Date.now();
+    try {
+      await this.doc.send(
+        new PutCommand({
+          TableName: this.table,
+          Item: { pk: "LOCK#DRAIN_WAKE", sk: "META", owner: "drain-wake", expires: now + ttlMs },
+          ConditionExpression: "attribute_not_exists(pk) OR expires < :now",
+          ExpressionAttributeValues: { ":now": now },
+        }),
+      );
+      return true;
+    } catch (error) {
+      if (error && typeof error === "object" && "name" in error && (error as { name: string }).name === "ConditionalCheckFailedException") {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  async releaseDrainWake(): Promise<void> {
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: "LOCK#DRAIN_WAKE", sk: "META" } }));
+  }
+
   async unlock(key: string, owner: string): Promise<void> {
     try {
       await this.doc.send(

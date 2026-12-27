@@ -419,6 +419,11 @@ export class DynamoRegistry implements Registry {
     }
   }
 
+  async hasOrganizerBudget(day: string, limit: number): Promise<boolean> {
+    const item = await this.get<{ count?: number }>(budgetPk(day));
+    return Number(item?.count ?? 0) < limit;
+  }
+
   async consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean> {
     const result = await this.doc.send(
       new UpdateCommand({

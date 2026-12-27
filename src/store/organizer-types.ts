@@ -86,6 +86,8 @@ export interface OrganizerStorage {
   listRuns(): Promise<ReprocessRun[]>;
   tryLock(key: string, owner: string, ttlMs: number): Promise<boolean>;
   unlock(key: string, owner: string): Promise<void>;
+  tryClaimDrainWake(ttlMs: number): Promise<boolean>;
+  releaseDrainWake(): Promise<void>;
   getSkillOverride(skillId: string): Promise<string | null>;
   putSkillOverride(skillId: string, markdown: string): Promise<void>;
   consumeShare(day: string, share: string, limit: number): Promise<boolean>;

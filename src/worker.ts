@@ -42,7 +42,9 @@ export async function processWorkerBatch(
 
     const receiveCount = Number(record.attributes?.ApproximateReceiveCount ?? "1");
     try {
-      await runWithSearchDeadline(config.opensearchWorkerDeadlineMs, () => processWorkerRecord(record, store, organizer));
+      await runWithSearchDeadline(config.opensearchWorkerDeadlineMs, () =>
+        processWorkerRecord(record, store, organizer, config, options),
+      );
     } catch (error) {
       const name = error instanceof Error ? error.name : "Error";
       const message = error instanceof Error ? error.message : "failed";
@@ -72,6 +74,8 @@ async function processWorkerRecord(
   record: SQSRecord,
   store: Store,
   organizer: OrganizerEngine | null,
+  config: AppConfig,
+  options: WorkerBatchOptions = {},
 ): Promise<void> {
   const job = JSON.parse(record.body) as WorkerJob;
   if (!job.id) throw new Error("Job is missing an id");
@@ -86,7 +90,10 @@ async function processWorkerRecord(
   }
   if (!organizer) throw new Error("Organizer is off");
   if (job.kind === "drain") {
-    await organizer.drainBacklog();
+    await organizer.drainBacklog(config.organizerBacklogDrain, {
+      remainingTimeMs: options.remainingTimeMs,
+      minRemainingMs: options.minRemainingMs ?? Math.max(20000, config.organizerTimeoutMs),
+    });
     return;
   }
   if (job.kind === "reprocess" && job.runId) {
@@ -124,12 +131,10 @@ export async function handler(event: SQSEvent | { kind?: string }, context?: Con
       minRemainingMs,
     });
     if (organizer) {
-      const remaining = remainingTimeMs?.();
       const backlog = (await store.organizerStore?.backlogCount()) ?? 0;
-      if (backlog > 0 && (remaining === undefined || remaining >= minRemainingMs)) {
-        await organizer.scheduleDrainWake(0);
-      } else if (backlog > 0) {
-        await organizer.scheduleDrainWake(900);
+      if (backlog > 0) {
+        const budgetLeft = await organizer.hasDailyBudget();
+        await organizer.scheduleDrainWake(budgetLeft ? 0 : 900);
       }
     }
     return result;

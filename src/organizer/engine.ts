@@ -728,17 +728,28 @@ export class OrganizerEngine {
     return (await this.store.getEntity(id))!;
   }
 
+  async hasDailyBudget(): Promise<boolean> {
+    return this.store.hasOrganizerBudget(this.day(), this.config.organizerDailyLimit);
+  }
+
   async scheduleDrainWake(delaySeconds = 900): Promise<void> {
-    const claimed = await this.internals().tryLock("DRAIN_WAKE", "drain", Math.max(60_000, delaySeconds * 1000 + 60_000));
+    const budgetLeft = await this.hasDailyBudget();
+    const delay = budgetLeft ? delaySeconds : Math.max(delaySeconds, 900);
+    const claimed = await this.internals().tryClaimDrainWake(Math.max(360_000, delay * 1000 + 60_000));
     if (!claimed) return;
-    await this.queue.enqueue({ id: "drain", attempt: 0, kind: "drain", delaySeconds });
+    try {
+      await this.queue.enqueue({ id: "drain", attempt: 0, kind: "drain", delaySeconds: delay });
+    } catch (error) {
+      await this.internals().releaseDrainWake();
+      throw error;
+    }
   }
 
   async drainBacklog(
     limit = this.config.organizerBacklogDrain,
     options: { remainingTimeMs?: () => number; minRemainingMs?: number } = {},
   ): Promise<number> {
-    await this.internals().unlock("DRAIN_WAKE", "drain");
+    await this.internals().releaseDrainWake();
     const owner = randomUUID();
     let done = 0;
     let budgetGone = false;

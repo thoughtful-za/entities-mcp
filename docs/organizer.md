@@ -25,13 +25,13 @@ When the rules are unsure, the panel votes. A merge needs a majority. Unresolved
 
 ## Originals and updates
 
-Organizing never changes original content. An update writes the previous content as a version, refreshes `fed_at`, and rebuilds the organized view from every member original. If the caller omits `observed_at`, the stored caller timestamp stays as it was. Survivorship uses the newest of `observed_at`, `fed_at` and `updated_at`. Multi-value facts are united. Older values stay in fact history.
+Organizing never changes original content. An update writes the previous content as a version and rebuilds the organized view from every member original. The time of a record's content is the `observed_at` supplied with that content, otherwise the time that content was fed. If an update supplies `observed_at`, that value is stored. If content changes and `observed_at` is omitted, `observed_at` is cleared and `fed_at` is set to now, so the new content counts as fed now. The previous version keeps its own `observed_at`. If content is not changed, for example a type-only update, both `fed_at` and `observed_at` stay as they were. Multi-value facts are united. Older values stay in fact history.
 
 ## Daily budget and backlog
 
 `ORGANIZER_DAILY_LIMIT` counts model calls. When the day's budget is gone, leftover records stay `pending` in a durable backlog. They are not marked failed, they do not burn SQS retries, and they are not left only in SQS.
 
-The worker drains the backlog on later invocations. Drain claims each backlog item before processing it, then keeps a single continuation wake-up. If work remains, it enqueues at most one drain job. The backlog itself lives in organizer storage, so a redeploy does not lose it.
+The worker drains the backlog on later invocations. Drain claims each backlog item before processing it, then keeps a single continuation wake-up. A dedicated non-reentrant claim allows at most one outstanding drain wake-up across Lambda instances. When a drain job starts, it releases that claim so it can schedule exactly one successor. If the daily budget is exhausted, the wake-up is delayed and never scheduled with delay 0. The delay stays within the SQS 15 minute maximum. The backlog itself lives in organizer storage, so a redeploy does not lose it.
 
 If no new records arrive, the delayed drain job is what wakes the worker the next day. If that ping is lost, create an EventBridge Scheduler schedule that invokes the worker every 15 minutes with `{"kind":"organizer-drain"}`. The runtime role is not assumed to create that schedule.
 

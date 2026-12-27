@@ -7,7 +7,9 @@ import type { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { loadConfig } from "../src/config.ts";
 import { createOrganizer } from "../src/organizer/index.ts";
-import { parseProviderSpec } from "../src/organizer/providers.ts";
+import { OrganizerEngine } from "../src/organizer/engine.ts";
+import { createOrganizerProvider, createPanelProviders, parseProviderSpec } from "../src/organizer/providers.ts";
+import type { OrganizeJob, OrganizerQueue } from "../src/organizer/queue.ts";
 import { applyRun, rollbackRun, startReprocess } from "../src/organizer/reprocess.ts";
 import { scorePair } from "../src/organizer/match.ts";
 import { extractRecord } from "../src/organizer/extract.ts";
@@ -234,6 +236,31 @@ async function createDynamoFakeStore(): Promise<Store> {
   return store;
 }
 
+class OpenQueue implements OrganizerQueue {
+  jobs: OrganizeJob[] = [];
+  async enqueue(job: OrganizeJob): Promise<void> {
+    this.jobs.push({ ...job });
+  }
+  async drain(): Promise<OrganizeJob[]> {
+    return this.jobs.splice(0, this.jobs.length);
+  }
+  async stats(): Promise<{ queued: number; dead: number }> {
+    return { queued: this.jobs.length, dead: 0 };
+  }
+  async deadLetter(): Promise<void> {}
+  async close(): Promise<void> {}
+  drainCount(): number {
+    return this.jobs.filter((job) => job.kind === "drain").length;
+  }
+}
+
+function organizerWithQueue(store: Store, queue: OrganizerQueue, dailyLimit: number): OrganizerEngine {
+  const config = loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: dailyLimit });
+  const provider = createOrganizerProvider(config)!;
+  const { panel, tieBreak } = createPanelProviders(config, provider);
+  return new OrganizerEngine(store, config, provider, queue, panel, tieBreak);
+}
+
 async function withStores(run: (store: Store, label: string) => Promise<void>): Promise<void> {
   const sqlite = new SqliteStore(join(mkdtempSync(join(tmpdir(), "org-review-")), "test.db"));
   try {
@@ -421,29 +448,103 @@ describe("organizer review fixes", () => {
     });
   });
 
-  it("keeps caller observed_at on update and refreshes survivorship time through fedAt", async () => {
+  it("keeps observed_at when supplied, clears it when content changes without it, and keeps times on type-only updates", async () => {
     await withStores(async (store) => {
       await store.createType({ name: "people", description: "A person" });
+      await store.createType({ name: "organization", description: "A company" });
       const config = loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 50 });
       const organizer = createOrganizer(store, config)!;
       const service = new EntityService(store, config, organizer);
-      await store.putKey({ name: "tester", hash: "x", createdAt: new Date().toISOString(), revokedAt: null });
       await service.storeEntities({
         type: "people",
         records: [{ id: "upd-1", content: { name: "Old Name", mobile: "082 555 0144" }, observedAt: "2026-01-01T00:00:00.000Z" }],
         client: "tester",
       });
-      await organizer.organizeOne("upd-1");
       const before = await store.getEntity("upd-1");
       await new Promise((resolve) => setTimeout(resolve, 5));
+      await service.updateEntity({
+        id: "upd-1",
+        content: { name: "Named Update", mobile: "082 555 0144" },
+        observedAt: "2026-06-01T00:00:00.000Z",
+        client: "tester",
+      });
+      const supplied = await store.getEntity("upd-1");
+      assert.equal(supplied?.observedAt, "2026-06-01T00:00:00.000Z");
+      await new Promise((resolve) => setTimeout(resolve, 5));
       await service.updateEntity({ id: "upd-1", content: { name: "New Name", mobile: "082 555 0144" }, client: "tester" });
-      const after = await store.getEntity("upd-1");
-      assert.equal(after?.observedAt, "2026-01-01T00:00:00.000Z");
-      assert.ok((after?.fedAt ?? "") > (before?.fedAt ?? ""));
-      await organizer.organizeOne("upd-1", { force: true });
-      const organized = await store.getEntity("upd-1");
-      const name = organized?.organized?.facts.find((fact) => fact.key === "full_name");
-      assert.equal(name?.value, "New Name");
+      const cleared = await store.getEntity("upd-1");
+      assert.equal(cleared?.observedAt ?? null, null);
+      assert.ok((cleared?.fedAt ?? "") > (supplied?.fedAt ?? ""));
+      const versions = await store.organizerStore?.listVersions("upd-1");
+      assert.equal(versions?.some((version) => version.observedAt === "2026-06-01T00:00:00.000Z"), true);
+      await service.updateEntity({ id: "upd-1", type: "organization", client: "tester" });
+      const typed = await store.getEntity("upd-1");
+      assert.equal(typed?.type, "organization");
+      assert.equal(typed?.fedAt, cleared?.fedAt);
+      assert.equal(typed?.observedAt ?? null, null);
+      assert.equal(before?.observedAt, "2026-01-01T00:00:00.000Z");
+    });
+  });
+
+  it("does not let a 2020 observed_at fed today beat a 2026-12-20 observation", async () => {
+    await withStores(async (store) => {
+      await store.createType({ name: "people", description: "A person" });
+      const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 50 }))!;
+      const today = new Date().toISOString();
+      await store.storeBatch({
+        typeName: "people",
+        records: [
+          nowRecord("obs-old", { name: "Thandi Mokoena", mobile: "082 555 0188", city: "Durban" }, {
+            observedAt: "2020-01-01T00:00:00.000Z",
+            fedAt: today,
+            createdAt: today,
+            updatedAt: today,
+          }),
+          nowRecord("obs-new", { name: "Thandi Mokoena", mobile: "082 555 0188", city: "Cape Town" }, {
+            observedAt: "2026-12-20T00:00:00.000Z",
+            fedAt: "2026-12-20T00:00:00.000Z",
+            createdAt: "2026-12-20T00:00:00.000Z",
+            updatedAt: "2026-12-20T00:00:00.000Z",
+          }),
+        ],
+      });
+      await organizer.organizeOne("obs-old");
+      await organizer.organizeOne("obs-new");
+      const canonical = (await store.getEntity("obs-old"))?.mergedInto
+        ? await store.getEntity((await store.getEntity("obs-old"))!.mergedInto!)
+        : await store.getEntity("obs-old");
+      const city = canonical?.organized?.facts.find((fact) => fact.key === "city");
+      assert.equal(city?.value, "Cape Town");
+    });
+  });
+
+  it("keeps at most one outstanding drain wake-up on a non-deduplicating queue", async () => {
+    await withStores(async (store) => {
+      await store.createType({ name: "people", description: "A person" });
+      const queue = new OpenQueue();
+      const organizer = organizerWithQueue(store, queue, 1);
+      assert.equal(await store.consumeOrganizerBudget(new Date().toISOString().slice(0, 10), 1), true);
+      const ids = ["live-a", "live-b", "live-c", "live-d", "live-e"];
+      await store.storeBatch({
+        typeName: "people",
+        records: ids.map((id, index) => nowRecord(id, { name: `Person ${index}`, mobile: `082 555 02${10 + index}` })),
+      });
+      for (const id of ids) {
+        assert.equal(await organizer.organizeOne(id), "backlogged");
+        assert.ok(queue.drainCount() <= 1);
+      }
+      await organizer.scheduleDrainWake(0);
+      assert.equal(queue.drainCount(), 1);
+      assert.equal(queue.jobs.find((job) => job.kind === "drain")?.delaySeconds, 900);
+      for (let round = 0; round < 4; round += 1) {
+        const drainJobs = queue.jobs.filter((job) => job.kind === "drain");
+        assert.ok(drainJobs.length <= 1);
+        queue.jobs = queue.jobs.filter((job) => job.kind !== "drain");
+        await organizer.drainBacklog();
+        assert.ok(queue.drainCount() <= 1);
+        if ((await store.organizerStore?.backlogCount()) === 0) break;
+      }
+      assert.ok(queue.drainCount() <= 1);
     });
   });
 

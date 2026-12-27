@@ -139,6 +139,26 @@ export class MongoOrganizerStorage implements OrganizerStorage {
     await this.db.collection("organizer_locks").deleteOne({ key, owner });
   }
 
+  async tryClaimDrainWake(ttlMs: number): Promise<boolean> {
+    const now = Date.now();
+    const updated = await this.db.collection("organizer_locks").findOneAndUpdate(
+      { key: "DRAIN_WAKE", expires: { $lt: now } },
+      { $set: { key: "DRAIN_WAKE", owner: "drain-wake", expires: now + ttlMs } },
+      { returnDocument: "after" },
+    );
+    if (updated) return true;
+    try {
+      await this.db.collection("organizer_locks").insertOne({ key: "DRAIN_WAKE", owner: "drain-wake", expires: now + ttlMs });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async releaseDrainWake(): Promise<void> {
+    await this.db.collection("organizer_locks").deleteOne({ key: "DRAIN_WAKE" });
+  }
+
   async getSkillOverride(skillId: string): Promise<string | null> {
     const row = await this.db.collection<{ skillId: string; markdown: string }>("organizer_skills").findOne({ skillId });
     return row?.markdown ?? null;

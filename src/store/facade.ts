@@ -339,6 +339,10 @@ export class CompositeStore implements Store {
     return this.registry.consumeOrganizerBudget(day, limit);
   }
 
+  hasOrganizerBudget(day: string, limit: number): Promise<boolean> {
+    return this.registry.hasOrganizerBudget(day, limit);
+  }
+
   setIndexRetry(handler: (jobs: Array<{ id: string; storageId: string }>) => Promise<void>): void {
     this.indexRetry = handler;
   }

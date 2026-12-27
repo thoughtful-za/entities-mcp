@@ -142,6 +142,10 @@ class MemoryRegistry implements Registry {
     return true;
   }
 
+  async hasOrganizerBudget(day: string, limit: number): Promise<boolean> {
+    return (this.budgets.get(day) ?? 0) < limit;
+  }
+
   async listKeys(): Promise<KeyRecord[]> {
     return [...this.keys.values()].map((key) => normalizeKeyRecord(key)).sort((a, b) => a.name.localeCompare(b.name));
   }

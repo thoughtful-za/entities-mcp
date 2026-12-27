@@ -160,6 +160,11 @@ class MongoRegistry implements Registry {
     return true;
   }
 
+  async hasOrganizerBudget(day: string, limit: number): Promise<boolean> {
+    const existing = await this.db.collection<{ day: string; count: number }>("registry_budget").findOne({ day });
+    return Number(existing?.count ?? 0) < limit;
+  }
+
   async listKeys(): Promise<KeyRecord[]> {
     const items = await this.keys().find({}, { projection: { _id: 0 } }).sort({ name: 1 }).toArray();
     return items.map((item) => normalizeKeyRecord(item));

@@ -246,6 +246,30 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
     this.db.prepare("DELETE FROM organizer_locks WHERE key = ? AND owner = ?").run(key, owner);
   }
 
+  async tryClaimDrainWake(ttlMs: number): Promise<boolean> {
+    await this.ensure();
+    const now = Date.now();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const current = this.db.prepare("SELECT expires FROM organizer_locks WHERE key = ?").get("DRAIN_WAKE") as { expires: number } | undefined;
+      if (current && current.expires > now) {
+        this.db.exec("COMMIT");
+        return false;
+      }
+      this.db.prepare("INSERT OR REPLACE INTO organizer_locks (key, owner, expires) VALUES (?, ?, ?)").run("DRAIN_WAKE", "drain-wake", now + ttlMs);
+      this.db.exec("COMMIT");
+      return true;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  async releaseDrainWake(): Promise<void> {
+    await this.ensure();
+    this.db.prepare("DELETE FROM organizer_locks WHERE key = ?").run("DRAIN_WAKE");
+  }
+
   async getSkillOverride(skillId: string): Promise<string | null> {
     await this.ensure();
     const row = this.db.prepare("SELECT markdown FROM organizer_skills WHERE skill_id = ?").get(skillId) as { markdown: string } | undefined;

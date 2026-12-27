@@ -153,6 +153,17 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
     if (current?.owner === owner) this.locks.delete(key);
   }
 
+  async tryClaimDrainWake(ttlMs: number): Promise<boolean> {
+    const current = this.locks.get("DRAIN_WAKE");
+    if (current && current.expires > Date.now()) return false;
+    this.locks.set("DRAIN_WAKE", { owner: "drain-wake", expires: Date.now() + ttlMs });
+    return true;
+  }
+
+  async releaseDrainWake(): Promise<void> {
+    this.locks.delete("DRAIN_WAKE");
+  }
+
   async getSkillOverride(skillId: string): Promise<string | null> {
     return this.skills.get(skillId) ?? null;
   }
