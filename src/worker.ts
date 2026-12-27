@@ -112,6 +112,10 @@ export async function handler(event: SQSEvent | { kind?: string }, context?: Con
       const drained = organizer ? await organizer.drainBacklog() : 0;
       return { drained };
     }
+    if (organizer && event.Records.length === 0) {
+      const drained = await organizer.drainBacklog();
+      return { batchItemFailures: [], drained } as SQSBatchResponse;
+    }
     const result = await processWorkerBatch(event, store, organizer, config, {
       remainingTimeMs: context ? () => context.getRemainingTimeInMillis() : undefined,
     });

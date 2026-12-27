@@ -33,6 +33,8 @@ Organizing never changes original content. An update writes the previous content
 
 The worker drains the backlog on later invocations. If work remains, it enqueues a delayed drain job (at most 15 minutes). The backlog itself lives in organizer storage, so a redeploy does not lose it.
 
+If no new records arrive, the delayed drain job is what wakes the worker the next day. If that ping is lost, create an EventBridge Scheduler schedule that invokes the worker every 15 minutes with `{"kind":"organizer-drain"}`. The runtime role is not assumed to create that schedule.
+
 Operator commands:
 
 ```bash
@@ -81,5 +83,8 @@ On DynamoDB the runtime creates `{RESOURCE_PREFIX}-organizer` if it does not exi
 
 1. Build with `npm run build:lambda`. The zip includes `skills/`.
 2. Deploy the API and worker as today.
-3. Existing records keep working. Run `entities-mcp organizer reprocess --all --dry-run` and then `--apply` when you want the new skills to rebuild organized views.
-4. If older records were marked failed because the daily limit was hit, run `entities-mcp organizer backlog recover-failed`.
+3. Existing records keep working. Run `entities-mcp organizer index backfill` so records organized by the old code enter the identifier index.
+4. Leave the existing SQS jobs in place. Old messages with only `id` and `attempt` are still valid. Already organized records are indexed and skipped.
+5. Run `entities-mcp organizer reprocess --all --dry-run` and then `--apply` when you want the new skills to rebuild organized views.
+6. If older records were marked failed because the daily limit was hit, run `entities-mcp organizer backlog recover-failed`.
+7. If the delayed drain ping is not enough, create a Scheduler schedule that invokes the worker with `{"kind":"organizer-drain"}` every 15 minutes.

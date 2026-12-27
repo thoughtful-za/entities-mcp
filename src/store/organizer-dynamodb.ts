@@ -188,52 +188,71 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     return (await this.query(`EVD#${recordId}`)) as unknown as EvidenceEntry[];
   }
 
+  private backlogShard(id: string): string {
+    let hash = 0;
+    for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+    return `BACKLOG#${hash % 16}`;
+  }
+
   async enqueueBacklog(item: BacklogItem): Promise<void> {
     try {
       await this.doc.send(
         new PutCommand({
           TableName: this.table,
-          Item: { pk: "BACKLOG", sk: `${item.enqueuedAt}#${item.id}`, ...item },
+          Item: { pk: `BACKLOGID#${item.id}`, sk: "META", ...item, shard: this.backlogShard(item.id) },
           ConditionExpression: "attribute_not_exists(pk)",
         }),
       );
     } catch (error) {
-      if (!(error && typeof error === "object" && "name" in error && (error as { name: string }).name === "ConditionalCheckFailedException")) {
-        throw error;
+      if (error && typeof error === "object" && "name" in error && (error as { name: string }).name === "ConditionalCheckFailedException") {
+        return;
       }
+      throw error;
     }
     await this.doc.send(
       new PutCommand({
         TableName: this.table,
-        Item: { pk: `BACKLOGID#${item.id}`, sk: "META", ...item },
+        Item: { pk: this.backlogShard(item.id), sk: `${item.enqueuedAt}#${item.id}`, ...item },
       }),
     );
   }
 
   async removeBacklog(id: string): Promise<void> {
     const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: `BACKLOGID#${id}`, sk: "META" } }));
-    const item = result.Item as BacklogItem | undefined;
+    const item = result.Item as (BacklogItem & { shard?: string }) | undefined;
     if (item) {
-      await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: "BACKLOG", sk: `${item.enqueuedAt}#${item.id}` } }));
+      await this.doc.send(
+        new DeleteCommand({
+          TableName: this.table,
+          Key: { pk: item.shard ?? this.backlogShard(id), sk: `${item.enqueuedAt}#${item.id}` },
+        }),
+      );
     }
     await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: `BACKLOGID#${id}`, sk: "META" } }));
   }
 
   async listBacklog(limit = 50): Promise<BacklogItem[]> {
-    const result = await this.doc.send(
-      new QueryCommand({
-        TableName: this.table,
-        KeyConditionExpression: "pk = :pk",
-        ExpressionAttributeValues: { ":pk": "BACKLOG" },
-        Limit: limit,
-      }),
-    );
-    return ((result.Items ?? []) as BacklogItem[]).map((item) => ({ id: item.id, enqueuedAt: item.enqueuedAt, reason: item.reason }));
+    const items: BacklogItem[] = [];
+    for (let shard = 0; shard < 16; shard += 1) {
+      const result = await this.doc.send(
+        new QueryCommand({
+          TableName: this.table,
+          KeyConditionExpression: "pk = :pk",
+          ExpressionAttributeValues: { ":pk": `BACKLOG#${shard}` },
+          Limit: limit,
+        }),
+      );
+      items.push(...((result.Items ?? []) as BacklogItem[]).map((item) => ({ id: item.id, enqueuedAt: item.enqueuedAt, reason: item.reason })));
+    }
+    return items.sort((a, b) => a.enqueuedAt.localeCompare(b.enqueuedAt) || a.id.localeCompare(b.id)).slice(0, limit);
   }
 
   async backlogCount(): Promise<number> {
-    const items = await this.query("BACKLOG");
-    return items.length;
+    let count = 0;
+    for (let shard = 0; shard < 16; shard += 1) {
+      count += (await this.query(`BACKLOG#${shard}`)).length;
+    }
+    return count;
   }
 
   async getCache(key: string): Promise<unknown | null> {

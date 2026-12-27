@@ -91,7 +91,10 @@ export async function startReprocess(
     snapshot,
     shadow: {},
   };
-  await store.organizerStore?.putRun(run);
+  await store.organizerStore?.putRun({ ...run, snapshot: undefined });
+  for (const [id, payload] of Object.entries(snapshot)) {
+    await store.organizerStore?.putCache(`snap:${run.id}:${id}`, payload);
+  }
   await executeRun(engine, store, run.id, { apply: false });
   return (await store.organizerStore?.getRun(run.id)) ?? run;
 }
@@ -118,7 +121,8 @@ export async function executeRun(
     if (latest?.state === "paused" || latest?.state === "cancelled") return latest;
     await engine.organizeOne(records[i]!.id, {
       shadowRunId: options.apply ? undefined : runId,
-      consume: async () => true,
+      force: Boolean(options.apply),
+      consume: () => engine.consumeReprocess(),
     });
     await store.organizerStore?.putRun({
       ...(latest ?? run),
@@ -143,12 +147,13 @@ export async function executeRun(
 
 async function buildPreview(store: Store, records: EntityRecord[], runId: string) {
   const run = await store.organizerStore?.getRun(runId);
-  const shadow = (run?.shadow as Record<string, { mergeTarget?: string; related?: unknown[] }>) ?? {};
   let mergesAdded = 0;
   let mergesRemoved = 0;
   const sample: unknown[] = [];
   for (const record of records) {
-    const planned = shadow[record.id];
+    const planned = (await store.organizerStore?.getCache(`shadow:${runId}:${record.id}`)) as
+      | { mergeTarget?: string; related?: unknown[] }
+      | undefined;
     const wasMerged = Boolean(record.mergedInto);
     const willMerge = Boolean(planned?.mergeTarget);
     if (!wasMerged && willMerge) mergesAdded += 1;
@@ -170,25 +175,22 @@ export async function applyRun(engine: OrganizerEngine, store: Store, runId: str
   const run = await store.organizerStore?.getRun(runId);
   if (!run) throw new Error(`Run ${runId} was not found`);
   await store.organizerStore?.putRun({ ...run, state: "applying", cursor: "0", updatedAt: new Date().toISOString() });
-  const ids = await planSelection(store, run.selection as ReprocessSelection);
-  for (const id of ids) {
-    const record = await store.getEntity(id);
-    if (!record) continue;
-    await store.saveRecord?.({
-      ...record,
-      mergedInto: null,
-      mergedFrom: [],
-      organizationStatus: "pending",
-    });
-    await store.organizerStore?.clearMembership(id);
-  }
   return executeRun(engine, store, runId, { apply: true });
 }
 
 export async function rollbackRun(store: Store, runId: string): Promise<ReprocessRun> {
   const run = await store.organizerStore?.getRun(runId);
-  if (!run?.snapshot) throw new Error(`Run ${runId} has no rollback snapshot`);
-  const snapshot = run.snapshot as Record<string, { organized?: EntityRecord["organized"]; organizationStatus?: EntityRecord["organizationStatus"]; mergedInto?: string | null; mergedFrom?: string[] }>;
+  if (!run) throw new Error(`Run ${runId} was not found`);
+  const ids = await planSelection(store, run.selection as ReprocessSelection);
+  const snapshot: Record<string, { organized?: EntityRecord["organized"]; organizationStatus?: EntityRecord["organizationStatus"]; mergedInto?: string | null; mergedFrom?: string[] }> = {};
+  for (const id of ids) {
+    const cached = (await store.organizerStore?.getCache(`snap:${runId}:${id}`)) as (typeof snapshot)[string] | null;
+    if (cached) snapshot[id] = cached;
+  }
+  if (Object.keys(snapshot).length === 0 && run.snapshot) {
+    Object.assign(snapshot, run.snapshot);
+  }
+  if (Object.keys(snapshot).length === 0) throw new Error(`Run ${runId} has no rollback snapshot`);
   for (const [id, previous] of Object.entries(snapshot)) {
     const record = await store.getEntity(id);
     if (!record) continue;

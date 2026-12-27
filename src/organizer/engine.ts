@@ -84,14 +84,63 @@ export class OrganizerEngine {
     return this.consumeLive();
   }
 
+  async consumeReprocess(): Promise<boolean> {
+    const share = Math.max(1, Math.floor(this.config.organizerDailyLimit * this.config.organizerReprocessShare));
+    if (!(await this.internals().consumeShare(this.day(), "reprocess", share))) return false;
+    return this.consumeLive();
+  }
+
   private skillFor(typeName: string): LoadedSkill {
     return pickSkill(typeName);
   }
 
-  private async extractOne(record: EntityRecord, skill: LoadedSkill, consume: () => Promise<boolean>): Promise<ExtractedRecord> {
+  private codeExtract(record: EntityRecord, skill: LoadedSkill): ExtractedRecord {
+    return extractRecord({
+      id: record.id,
+      type: record.type,
+      content: record.content,
+      source: record.createdBy,
+      recordTime: recordTime(record),
+      fedAt: record.fedAt ?? record.createdAt,
+      skillId: skill.id,
+    });
+  }
+
+  async ensureIndexed(record: EntityRecord): Promise<void> {
+    const skill = this.skillFor(record.type);
+    const extracted = this.codeExtract(record, skill);
+    const entityId = record.mergedInto || record.id;
+    await this.internals().setMembership({
+      originalId: record.id,
+      entityId,
+      skillId: skill.id,
+      skillVersion: skill.version,
+    });
+    await this.internals().putIdentifiers(record.id, entityId, identifierEntries(extracted));
+  }
+
+  async backfillIndex(): Promise<number> {
+    let count = 0;
+    for (const type of await this.store.listTypes()) {
+      const records = (await this.store.listTypeRecords?.(type.name)) ?? [];
+      for (const record of records) {
+        await this.ensureIndexed(record);
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  private async extractOne(
+    record: EntityRecord,
+    skill: LoadedSkill,
+    consume: () => Promise<boolean>,
+    options: { allowModel?: boolean } = {},
+  ): Promise<ExtractedRecord> {
     const cacheKey = `${hashContent(record.content)}:${skill.id}@${skill.version}`;
     const cached = (await this.internals().getCache(cacheKey)) as ExtractedRecord | null;
     if (cached?.facts) return { ...cached, id: record.id, recordTime: recordTime(record), fedAt: record.fedAt ?? record.createdAt };
+    if (options.allowModel === false) return this.codeExtract(record, skill);
 
     let modelFacts: Array<{ key: string; value: string }> = [];
     let summary: string | undefined;
@@ -210,22 +259,52 @@ export class OrganizerEngine {
     return counts;
   }
 
-  async organizeOne(id: string, options: { shadowRunId?: string; consume?: () => Promise<boolean> } = {}): Promise<"organized" | "backlogged" | "skipped"> {
+  async organizeOne(
+    id: string,
+    options: { shadowRunId?: string; consume?: () => Promise<boolean>; force?: boolean } = {},
+  ): Promise<"organized" | "backlogged" | "skipped"> {
     const record = await this.store.getEntity(id);
     if (!record) return "skipped";
     const consume = options.consume ?? (() => this.consumeLive());
     const sourceHash = hashContent(record.content);
     if (
       !options.shadowRunId &&
+      !options.force &&
       (record.organizationStatus === "organized" || record.organizationStatus === "merged") &&
       record.sourceHash === sourceHash &&
       record.organized
     ) {
+      await this.ensureIndexed(record);
       await this.internals().removeBacklog(id);
       return "skipped";
     }
 
-    if (!(await consume())) {
+    const owner = randomUUID();
+    const locked = await this.internals().tryLock(`REC#${id}`, owner, 120000);
+    if (!locked) {
+      await this.internals().enqueueBacklog({ id, enqueuedAt: new Date().toISOString(), reason: "lock" });
+      return "backlogged";
+    }
+    try {
+      return await this.organizeLocked(record, sourceHash, consume, options);
+    } finally {
+      await this.internals().unlock(`REC#${id}`, owner);
+    }
+  }
+
+  private async organizeLocked(
+    record: EntityRecord,
+    sourceHash: string,
+    consume: () => Promise<boolean>,
+    options: { shadowRunId?: string; force?: boolean },
+  ): Promise<"organized" | "backlogged" | "skipped"> {
+    const id = record.id;
+
+    const skill = this.skillFor(record.type);
+    const spec = sharedSpec();
+    const cacheKey = `${hashContent(record.content)}:${skill.id}@${skill.version}`;
+    const cached = await this.internals().getCache(cacheKey);
+    if (!cached && !(await consume())) {
       await this.internals().enqueueBacklog({ id, enqueuedAt: new Date().toISOString(), reason: "budget" });
       if (!record.mergedInto) {
         await this.store.saveRecord?.({ ...record, organizationStatus: "pending", sourceHash });
@@ -233,10 +312,7 @@ export class OrganizerEngine {
       await this.queue.enqueue({ id: "drain", attempt: 0, kind: "drain", delaySeconds: 900 });
       return "backlogged";
     }
-
-    const skill = this.skillFor(record.type);
-    const spec = sharedSpec();
-    const extracted = await this.extractOne(record, skill, consume);
+    const extracted = await this.extractOne(record, skill, async () => true);
     const matchSkill = extracted.organizedType ? this.skillFor(extracted.organizedType) : skill;
     const entityId = (await this.internals().getMembership(id))?.entityId ?? record.mergedInto ?? record.id;
 
@@ -252,7 +328,7 @@ export class OrganizerEngine {
 
     for (const candidate of candidateRecords) {
       const otherSkill = this.skillFor(candidate.organized?.organizedType ?? candidate.type);
-      const other = await this.extractOne(candidate, otherSkill, async () => true);
+      const other = await this.extractOne(candidate, otherSkill, consume, { allowModel: false });
       const scored = scorePair(extracted, other, matchSkill.id, counts);
       let decision = scored.decision;
       let votes: unknown;
@@ -299,8 +375,8 @@ export class OrganizerEngine {
       const run = await this.internals().getRun(options.shadowRunId);
       if (run) {
         const shadow = (run.shadow as Record<string, unknown>) ?? {};
-        shadow[id] = { mergeTarget, related, extracted, pairLogs };
-        await this.internals().putRun({ ...run, shadow, updatedAt: new Date().toISOString() });
+        await this.internals().putCache(`shadow:${options.shadowRunId}:${id}`, { mergeTarget, related, extracted, pairLogs });
+        await this.internals().putRun({ ...run, updatedAt: new Date().toISOString() });
       }
       return "organized";
     }
@@ -349,7 +425,7 @@ export class OrganizerEngine {
       if (memberId === recordId) continue;
       const member = await this.store.getEntity(memberId);
       if (!member) continue;
-      const other = await this.extractOne(member, skill, async () => true);
+      const other = await this.extractOne(member, skill, async () => true, { allowModel: false });
       const scored = scorePair(extracted, other, skill.id);
       if (scored.decision === "separate" && scored.contradiction) return { ok: false };
       if (scored.decision === "same") sameCount += 1;
@@ -357,7 +433,7 @@ export class OrganizerEngine {
     }
     const representative = await this.store.getEntity(candidateId);
     if (!representative) return { ok: false };
-    const repExtracted = await this.extractOne(representative, skill, async () => true);
+    const repExtracted = await this.extractOne(representative, skill, async () => true, { allowModel: false });
     const vsRep = scorePair(extracted, repExtracted, skill.id);
     if (vsRep.decision === "same") return { ok: true };
     if (sameCount >= 2 && vsRep.decision !== "separate") return { ok: true };
@@ -437,7 +513,7 @@ export class OrganizerEngine {
         const memberExtracted =
           member.id === duplicate.id && extracted
             ? extracted
-            : await this.extractOne(member, loadedSkill, async () => true);
+            : await this.extractOne(member, loadedSkill, async () => true, { allowModel: false });
         members.push({ record: member, extracted: memberExtracted });
         await this.internals().setMembership({
           originalId: member.id,
@@ -489,7 +565,7 @@ export class OrganizerEngine {
     for (const id of ids) {
       const record = await this.store.getEntity(id);
       if (!record) continue;
-      members.push({ record, extracted: await this.extractOne(record, skill, async () => true) });
+      members.push({ record, extracted: await this.extractOne(record, skill, async () => true, { allowModel: false }) });
     }
     if (members.length === 0) return;
     const canonicalId = entity.mergedInto || entity.id;
@@ -534,7 +610,7 @@ export class OrganizerEngine {
         preMerge: undefined,
       });
       const skill = this.skillFor(member.type);
-      const extracted = await this.extractOne(member, skill, async () => true);
+      const extracted = await this.extractOne(member, skill, async () => true, { allowModel: false });
       await this.writeStandalone(member, extracted, skill, sharedSpec(), []);
     }
     return (await this.store.getEntity(id))!;

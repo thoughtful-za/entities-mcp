@@ -173,14 +173,27 @@ const GENERIC_FACTS: CanonicalFactDef[] = [
   { name: "city", cardinality: "single", aliases: ["city", "venue", "place", "country"], normalizer: "text", role: "noise" },
 ];
 
+function numberFromSkill(text: string, label: string, fallback: number): number {
+  const match = text.match(new RegExp(`${label}:\\s*(\\d+)`, "i"));
+  return match ? Number(match[1]) : fallback;
+}
+
+function bandFromSkill(text: string, fallbackMin: number, fallbackMax: number): { min: number; max: number } {
+  const match = text.match(/Uncertain band:\s*score\s*(\d+)\s*to\s*(\d+)/i);
+  return match ? { min: Number(match[1]), max: Number(match[2]) } : { min: fallbackMin, max: fallbackMax };
+}
+
 export function rulesFor(skillId: string): SkillRules {
+  const skill = loadShippedSkills().find((item) => item.id === skillId);
+  const text = skill?.text ?? "";
   if (skillId === "people") {
+    const band = bandFromSkill(text, 4, 6);
     return {
       id: "people",
-      sameAt: 7,
-      relatedAt: 1,
-      uncertainMin: 4,
-      uncertainMax: 6,
+      sameAt: numberFromSkill(text, "same_at", 7),
+      relatedAt: numberFromSkill(text, "related_at", 1),
+      uncertainMin: band.min,
+      uncertainMax: band.max,
       candidateLimit: 12,
       commonLimits: { mobile: 3, email: 3, phone: 3, full_name: 20 },
       facts: PEOPLE_FACTS,
@@ -188,12 +201,13 @@ export function rulesFor(skillId: string): SkillRules {
     };
   }
   if (skillId === "organization") {
+    const band = bandFromSkill(text, 3, 5);
     return {
       id: "organization",
-      sameAt: 6,
-      relatedAt: 1,
-      uncertainMin: 3,
-      uncertainMax: 5,
+      sameAt: numberFromSkill(text, "same_at", 6),
+      relatedAt: numberFromSkill(text, "related_at", 1),
+      uncertainMin: band.min,
+      uncertainMax: band.max,
       candidateLimit: 12,
       commonLimits: { phone: 3, email: 3 },
       facts: ORG_FACTS,
@@ -201,24 +215,26 @@ export function rulesFor(skillId: string): SkillRules {
     };
   }
   if (skillId === "product") {
+    const band = bandFromSkill(text, 4, 6);
     return {
       id: "product",
-      sameAt: 7,
-      relatedAt: 2,
-      uncertainMin: 4,
-      uncertainMax: 6,
+      sameAt: numberFromSkill(text, "same_at", 7),
+      relatedAt: numberFromSkill(text, "related_at", 2),
+      uncertainMin: band.min,
+      uncertainMax: band.max,
       candidateLimit: 12,
       commonLimits: { sku: 5, gtin: 3 },
       facts: PRODUCT_FACTS,
       mergeNeedsStrong: true,
     };
   }
+  const band = bandFromSkill(text, 4, 7);
   return {
     id: "generic",
-    sameAt: 8,
-    relatedAt: 2,
-    uncertainMin: 4,
-    uncertainMax: 7,
+    sameAt: numberFromSkill(text, "same_at", 8),
+    relatedAt: numberFromSkill(text, "related_at", 2),
+    uncertainMin: band.min,
+    uncertainMax: band.max,
     candidateLimit: 12,
     commonLimits: { phone: 3, email: 3 },
     facts: GENERIC_FACTS,

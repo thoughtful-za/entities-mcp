@@ -289,6 +289,10 @@ describe("organizer integration", () => {
     assert.ok(run.preview);
     const applied = await applyRun(organizer, store, run.id);
     assert.equal(applied.state, "done");
+    const indexed = await organizer.backfillIndex();
+    assert.ok(indexed >= 2);
+    const hits = await store.organizerStore?.lookupIdentifier("phone", "+27825550142");
+    assert.ok((hits?.length ?? 0) >= 1);
     const original = await store.getEntity("r1");
     assert.deepEqual(original?.content, { name: "Thandi Mokoena", mobile: "082 555 0142" });
     await store.close();

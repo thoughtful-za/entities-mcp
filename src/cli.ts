@@ -23,6 +23,7 @@ function usage(): never {
   entities-mcp organizer skills list
   entities-mcp organizer backlog drain
   entities-mcp organizer backlog recover-failed
+  entities-mcp organizer index backfill
   entities-mcp organizer reprocess [--type <type>] [--ids a,b] [--from <time>] [--to <time>] [--skill-version-below skill@version] [--all] [--dry-run]
   entities-mcp organizer reprocess --run <id> --apply|--status|--pause|--resume|--cancel|--rollback
 `);
@@ -155,6 +156,14 @@ async function runCli(
       const count = await organizer.rerun(arg("--id"));
       if (!config.organizerQueueUrl) await organizer.processQueue();
       console.log(`Queued ${count} record(s) for organization`);
+      return;
+    }
+
+    if (group === "organizer" && action === "index") {
+      const organizer = createOrganizer(store, config);
+      if (!organizer) throw new Error("Organizer is off");
+      const count = await organizer.backfillIndex();
+      console.log(`Backfilled identifier index for ${count} record(s)`);
       return;
     }
 
