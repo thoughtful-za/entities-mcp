@@ -41,6 +41,14 @@ describe("public site", () => {
     assert.match(html, /id="humans"/);
     assert.match(html, /id="ai"/);
     assert.match(html, /rel="canonical" href="https:\/\/entitiesmcp.com\/"/);
+    assert.match(html, /Entities MCP is open source and self-supported through its/);
+    assert.match(html, /Entities MCP is an open-source AI data server project by/);
+    assert.match(html, /© 2026/);
+    assert.match(html, /https:\/\/thoughtful\.co\.za\//);
+    assert.match(html, /thoughtful-za\/entities-mcp/);
+    assert.match(html, /AI instructions \(Markdown\)/);
+    assert.equal(html.includes("Privacy Policy"), false);
+    assert.equal(html.includes("Terms of Service"), false);
     assert.match(html, new RegExp(`<title>${taglinePattern}</title>`));
     assert.match(html, new RegExp(`<meta name="description" content="${taglinePattern}">`));
     assert.match(html, new RegExp(`<meta property="og:description" content="${taglinePattern}">`));
