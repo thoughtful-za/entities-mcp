@@ -20,6 +20,7 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
   private locks = new Map<string, { owner: string; expires: number }>();
   private skills = new Map<string, string>();
   private shares = new Map<string, number>();
+  private unmerged = new Set<string>();
 
   async ensure(): Promise<void> {}
 
@@ -152,6 +153,14 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
     if (next > limit) return false;
     this.shares.set(key, next);
     return true;
+  }
+
+  async putUnmergePair(leftId: string, rightId: string): Promise<void> {
+    this.unmerged.add([leftId, rightId].sort().join(":"));
+  }
+
+  async hasUnmergePair(leftId: string, rightId: string): Promise<boolean> {
+    return this.unmerged.has([leftId, rightId].sort().join(":"));
   }
 
   async close(): Promise<void> {}

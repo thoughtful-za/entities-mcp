@@ -325,5 +325,16 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     }
   }
 
+  async putUnmergePair(leftId: string, rightId: string): Promise<void> {
+    const pair = [leftId, rightId].sort().join(":");
+    await this.doc.send(new PutCommand({ TableName: this.table, Item: { pk: `UNMERGE#${pair}`, sk: "META", pair } }));
+  }
+
+  async hasUnmergePair(leftId: string, rightId: string): Promise<boolean> {
+    const pair = [leftId, rightId].sort().join(":");
+    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: `UNMERGE#${pair}`, sk: "META" } }));
+    return Boolean(result.Item);
+  }
+
   async close(): Promise<void> {}
 }

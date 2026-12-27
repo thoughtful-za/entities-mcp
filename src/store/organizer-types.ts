@@ -85,5 +85,11 @@ export interface OrganizerStorage {
   getSkillOverride(skillId: string): Promise<string | null>;
   putSkillOverride(skillId: string, markdown: string): Promise<void>;
   consumeShare(day: string, share: string, limit: number): Promise<boolean>;
+  putUnmergePair(leftId: string, rightId: string): Promise<void>;
+  hasUnmergePair(leftId: string, rightId: string): Promise<boolean>;
   close(): Promise<void>;
+}
+
+export function unmergePairKey(leftId: string, rightId: string): string {
+  return [leftId, rightId].sort().join(":");
 }

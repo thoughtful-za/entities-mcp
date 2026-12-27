@@ -156,5 +156,15 @@ export class MongoOrganizerStorage implements OrganizerStorage {
     return true;
   }
 
+  async putUnmergePair(leftId: string, rightId: string): Promise<void> {
+    const pair = [leftId, rightId].sort().join(":");
+    await this.db.collection("organizer_unmerge").updateOne({ pair }, { $set: { pair } }, { upsert: true });
+  }
+
+  async hasUnmergePair(leftId: string, rightId: string): Promise<boolean> {
+    const pair = [leftId, rightId].sort().join(":");
+    return Boolean(await this.db.collection("organizer_unmerge").findOne({ pair }));
+  }
+
   async close(): Promise<void> {}
 }

@@ -280,9 +280,10 @@ export class OrganizerEngine {
       pairLogs.push({ candidate: candidate.id, scored, decision, votes });
 
       if (decision === "same") {
-        const group = await this.canJoin(record.id, candidate.id, extracted, matchSkill);
+        const blocked = await this.internals().hasUnmergePair(record.id, candidate.id);
+        const group = blocked ? { ok: false } : await this.canJoin(record.id, candidate.id, extracted, matchSkill);
         if (group.ok) mergeTarget = candidate.id;
-        else related.push({ id: candidate.id, type: candidate.type, reason: "possible duplicate" });
+        else related.push({ id: candidate.id, type: candidate.type, reason: blocked ? "unmerged by operator" : "possible duplicate" });
       } else if (decision === "related" || scored.connection) {
         related.push({
           id: candidate.id,
@@ -516,6 +517,11 @@ export class OrganizerEngine {
     if (!canonicalId) return record;
     const members = await this.internals().listMembers(canonicalId);
     const ids = members.length ? members : [canonicalId, ...((await this.store.getEntity(canonicalId))?.mergedFrom ?? [])];
+    for (let i = 0; i < ids.length; i += 1) {
+      for (let j = i + 1; j < ids.length; j += 1) {
+        await this.internals().putUnmergePair(ids[i]!, ids[j]!);
+      }
+    }
     for (const memberId of ids) {
       const member = await this.store.getEntity(memberId);
       if (!member) continue;

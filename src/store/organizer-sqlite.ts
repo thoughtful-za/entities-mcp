@@ -68,6 +68,9 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
         count INTEGER NOT NULL,
         PRIMARY KEY (day, share)
       );
+      CREATE TABLE IF NOT EXISTS organizer_unmerge (
+        pair TEXT PRIMARY KEY
+      );
     `);
   }
 
@@ -238,6 +241,16 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
     this.db.prepare("INSERT OR IGNORE INTO organizer_shares (day, share, count) VALUES (?, ?, 0)").run(day, share);
     const result = this.db.prepare("UPDATE organizer_shares SET count = count + 1 WHERE day = ? AND share = ? AND count < ?").run(day, share, limit);
     return Number(result.changes) > 0;
+  }
+
+  async putUnmergePair(leftId: string, rightId: string): Promise<void> {
+    await this.ensure();
+    this.db.prepare("INSERT OR IGNORE INTO organizer_unmerge (pair) VALUES (?)").run([leftId, rightId].sort().join(":"));
+  }
+
+  async hasUnmergePair(leftId: string, rightId: string): Promise<boolean> {
+    await this.ensure();
+    return Boolean(this.db.prepare("SELECT pair FROM organizer_unmerge WHERE pair = ?").get([leftId, rightId].sort().join(":")));
   }
 
   async close(): Promise<void> {}
