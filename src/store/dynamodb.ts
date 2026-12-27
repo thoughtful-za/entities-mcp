@@ -20,7 +20,7 @@ import {
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { AppError } from "../errors.js";
-import { decodeCursor, encodeCursor } from "../normalize.js";
+import { encodeCursor, parseIdCursor } from "../normalize.js";
 import { recordTime } from "../time.js";
 import { normalizeKeyRecord, type EntityRecord, type KeyRecord } from "../types.js";
 import type { IdLocation, ListRecordsFilter, RecordStorage, Registry, TypeStorageInfo } from "./interfaces.js";
@@ -540,10 +540,10 @@ export class DynamoRecords implements RecordStorage {
     filter?: ListRecordsFilter,
   ): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
     await this.ensureUnit(storageId);
-    const decoded = decodeCursor<{ id?: string }>(cursor);
+    const after = parseIdCursor(cursor);
     const timed = Boolean(filter?.from || filter?.to);
     const items: EntityRecord[] = [];
-    let startKey: Record<string, unknown> | undefined = decoded?.id ? { id: decoded.id } : undefined;
+    let startKey: Record<string, unknown> | undefined = after ? { id: after } : undefined;
     let lastExaminedId: string | undefined;
     let examined = 0;
     const budget = timed ? Math.max(limit * 20, 200) : limit;

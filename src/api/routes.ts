@@ -30,27 +30,55 @@ export const API_ROUTES: ApiRoute[] = [
   { method: "POST", path: "/v1/ask", auth: true, summary: "Ask for an answer across matching records" },
 ];
 
-export function matchRoute(method: string, path: string): { route: ApiRoute; params: Record<string, string> } | null {
-  for (const route of API_ROUTES) {
-    if (route.method !== method) continue;
-    const routeParts = route.path.split("/").filter(Boolean);
-    const pathParts = path.split("/").filter(Boolean);
-    if (routeParts.length !== pathParts.length) continue;
-    const params: Record<string, string> = {};
-    let matched = true;
-    for (let i = 0; i < routeParts.length; i += 1) {
-      const expected = routeParts[i]!;
-      const actual = pathParts[i]!;
-      if (expected.startsWith("{") && expected.endsWith("}")) {
-        params[expected.slice(1, -1)] = decodeURIComponent(actual);
-        continue;
-      }
-      if (expected !== actual) {
-        matched = false;
-        break;
-      }
+export class InvalidPathError extends Error {
+  constructor() {
+    super("Path is malformed");
+    this.name = "InvalidPathError";
+  }
+}
+
+function decodePathPart(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    throw new InvalidPathError();
+  }
+}
+
+function pathMatches(routePath: string, path: string): Record<string, string> | null {
+  const routeParts = routePath.split("/").filter(Boolean);
+  const pathParts = path.split("/").filter(Boolean);
+  if (routeParts.length !== pathParts.length) return null;
+  const params: Record<string, string> = {};
+  for (let i = 0; i < routeParts.length; i += 1) {
+    const expected = routeParts[i]!;
+    const actual = pathParts[i]!;
+    if (expected.startsWith("{") && expected.endsWith("}")) {
+      params[expected.slice(1, -1)] = decodePathPart(actual);
+      continue;
     }
-    if (matched) return { route, params };
+    if (expected !== actual) return null;
+  }
+  return params;
+}
+
+export function allowedMethods(path: string): string[] {
+  const methods = new Set<string>();
+  for (const route of API_ROUTES) {
+    if (pathMatches(route.path, path)) {
+      methods.add(route.method);
+      if (route.method === "GET") methods.add("HEAD");
+    }
+  }
+  return [...methods];
+}
+
+export function matchRoute(method: string, path: string): { route: ApiRoute; params: Record<string, string> } | null {
+  const normalized = method === "HEAD" ? "GET" : method;
+  for (const route of API_ROUTES) {
+    if (route.method !== normalized) continue;
+    const params = pathMatches(route.path, path);
+    if (params) return { route, params };
   }
   return null;
 }

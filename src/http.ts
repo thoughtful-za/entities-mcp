@@ -99,8 +99,9 @@ export function createHttpApp(store: Store, config: AppConfig, originSecret?: st
     const isApi = path === "/v1" || path.startsWith("/v1/");
 
     try {
-      if (path === "/health" && request.method === "GET") {
-        return jsonResponse(200, { ok: true });
+      if (path === "/health" && (request.method === "GET" || request.method === "HEAD")) {
+        const response = jsonResponse(200, { ok: true });
+        return request.method === "HEAD" ? new Response(null, { status: 200, headers: response.headers }) : response;
       }
 
       if (isApi && isPublicApiPath(path) && (request.method === "GET" || request.method === "HEAD")) {

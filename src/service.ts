@@ -191,14 +191,22 @@ export class EntityService {
     }
     const from = parseTimestamp(input.from, "from");
     const to = parseTimestamp(input.to, "to");
-    const result = await this.store.search({
-      text: input.query ?? "",
-      type,
-      limit,
-      cursor: input.cursor,
-      from,
-      to,
-    });
+    let result;
+    try {
+      result = await this.store.search({
+        text: input.query ?? "",
+        type,
+        limit,
+        cursor: input.cursor,
+        from,
+        to,
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message === "Invalid cursor") {
+        throw new AppError("invalid_cursor", "The pagination cursor is invalid");
+      }
+      throw error;
+    }
     const visible: EntityRecord[] = [];
     for (const item of result.items) {
       if (item.mergedInto) {

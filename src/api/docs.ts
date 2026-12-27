@@ -33,6 +33,8 @@ export function renderDocsPage(): string {
     </ul>
     <h2>Type negotiation</h2>
     <p>If a write uses an unknown type and <code>create_type</code> is not true, nothing is stored. The API returns HTTP 409 with code <code>type_negotiation_required</code> and the current type list so the client can resubmit.</p>
+    <h2>Listing</h2>
+    <p>List records with <code>GET /v1/records?type=people</code>. A time-filtered page can be short or empty while <code>next_cursor</code> is still present. Keep paging until <code>next_cursor</code> is null.</p>
     <h2>Routes</h2>
     <table>
       <thead><tr><th>Method</th><th>Path</th><th>Auth</th><th>Purpose</th></tr></thead>

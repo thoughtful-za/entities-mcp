@@ -1,5 +1,5 @@
 import { AppError } from "../errors.js";
-import { decodeCursor, encodeCursor, matchesQuery } from "../normalize.js";
+import { encodeCursor, matchesQuery, parseIdCursor, parseSearchCursor } from "../normalize.js";
 import { inTimeRange, recordTime } from "../time.js";
 import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery } from "../types.js";
 import { CompositeStore } from "./facade.js";
@@ -219,7 +219,7 @@ class MemoryRecords implements RecordStorage {
     limit = 50,
     filter?: { from?: string; to?: string },
   ): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
-    const after = decodeCursor<{ id: string }>(cursor)?.id ?? "";
+    const after = parseIdCursor(cursor) ?? "";
     const items = [...(this.units.get(storageId)?.values() ?? [])]
       .filter((record) => record.id > after)
       .filter((record) => inTimeRange(recordTime(record), filter?.from, filter?.to))
@@ -256,7 +256,7 @@ class MemorySearch implements SearchIndex {
   }
 
   async search(storageIds: string[], query: SearchQuery): Promise<SearchHitResult> {
-    const cursor = decodeCursor<{ updatedAt: string; id: string }>(query.cursor);
+    const cursor = parseSearchCursor(query.cursor);
     const hits = storageIds
       .flatMap((storageId) =>
         [...(this.units.get(storageId)?.values() ?? [])]

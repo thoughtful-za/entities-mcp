@@ -60,8 +60,18 @@ describe("entities api", () => {
     for (const route of API_ROUTES) {
       const pathItem = spec.paths[route.path] as Record<string, unknown> | undefined;
       assert.ok(pathItem, `${route.path} is missing from the spec`);
-      assert.ok(pathItem[route.method.toLowerCase()], `${route.method} ${route.path} is missing from the spec`);
+      const operation = pathItem[route.method.toLowerCase()] as Record<string, unknown> | undefined;
+      assert.ok(operation, `${route.method} ${route.path} is missing from the spec`);
+      assert.ok(operation.responses, `${route.method} ${route.path} is missing responses`);
       assert.ok(matchRoute(route.method, route.path.replace("{id}", "abc").replace("{type}", "people")));
+    }
+    const store = (spec.paths["/v1/records"] as Record<string, { responses?: Record<string, unknown>; requestBody?: unknown }>).post;
+    assert.ok(store?.requestBody);
+    assert.ok(store?.responses?.["201"]);
+    const list = (spec.paths["/v1/records"] as Record<string, { parameters?: Array<{ name: string }> }>).get;
+    const names = (list?.parameters ?? []).map((item) => item.name);
+    for (const name of ["type", "limit", "cursor", "from", "to"]) {
+      assert.ok(names.includes(name), `${name} is missing from GET /v1/records`);
     }
   });
 
@@ -287,5 +297,45 @@ describe("entities api", () => {
     assert.ok(((history.parsed as { versions: unknown[] }).versions.length) >= 1);
     const deleted = await callTool(server.url, server.token, "delete_entities", { ids: ["alan"] });
     assert.equal((deleted.parsed as { results: Array<{ status: string }> }).results[0]?.status, "deleted");
+  });
+
+  it("rejects invalid cursors, malformed paths, and wrong methods", async () => {
+    server = await startTestServer();
+    await api(server, "/v1/records", {
+      method: "POST",
+      token: server.token,
+      body: { type: "people", id: "ada", content: "Ada Lovelace" },
+    });
+
+    for (const cursor of ["{}", "[]", "\"abc\"", "null", "{\"offset\":1}", "{\"id\":5}"]) {
+      const encoded = Buffer.from(cursor, "utf8").toString("base64url");
+      const listed = await api(server, `/v1/records?type=people&cursor=${encoded}`, { token: server.token });
+      assert.equal(listed.status, 400, cursor);
+      assert.equal((listed.body as { error: { code: string } }).error.code, "invalid_cursor");
+    }
+
+    const malformed = await api(server, "/v1/records/%E0%A4%A", { token: server.token });
+    assert.equal(malformed.status, 400);
+    assert.equal((malformed.body as { error: { code: string } }).error.code, "invalid_path");
+
+    const wrong = await api(server, "/v1/me", { method: "POST", token: server.token, body: {} });
+    assert.equal(wrong.status, 405);
+    assert.match(wrong.headers.get("allow") ?? "", /GET/);
+    assert.match(wrong.headers.get("allow") ?? "", /HEAD/);
+  });
+
+  it("supports HEAD on public and authenticated GET routes", async () => {
+    server = await startTestServer();
+    const docs = await fetch(`http://127.0.0.1:${server.port}/v1/docs`, { method: "HEAD" });
+    const spec = await fetch(`http://127.0.0.1:${server.port}/v1/openapi.json`, { method: "HEAD" });
+    const me = await fetch(`http://127.0.0.1:${server.port}/v1/me`, {
+      method: "HEAD",
+      headers: { authorization: `Bearer ${server.token}` },
+    });
+    assert.equal(docs.status, 200);
+    assert.equal(spec.status, 200);
+    assert.equal(me.status, 200);
+    assert.equal(await docs.text(), "");
+    assert.equal(await me.text(), "");
   });
 });

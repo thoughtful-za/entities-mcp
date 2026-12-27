@@ -88,6 +88,8 @@ curl -sS "https://mcp.example.com/v1/search?query=lovelace&type=people" \
 
 Listing requires `type`. Optional query fields are `limit`, `cursor`, `from`, and `to`. Time filters use observed-at, or fed-in time when observed-at is absent. Each list request reads one page. It does not load the whole store.
 
+A time-filtered page can be short or empty while `next_cursor` is still present. Keep requesting the next cursor until it is `null`. An invalid cursor returns HTTP 400 with code `invalid_cursor`.
+
 `POST /v1/records` accepts either a single record (`content`, optional `id` and `observed_at`) or `records` for a batch. Batch writes stay atomic with the type decision.
 
 The same operations are available as MCP tools, including `list_entities`, `get_entities`, `delete_entities`, `get_entity_history`, `get_store_stats`, and `describe_client`.

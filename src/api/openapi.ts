@@ -17,84 +17,320 @@ const errorSchema = {
   },
 };
 
-function jsonResponse(description: string, schema: unknown = { type: "object" }) {
-  return {
-    description,
-    content: { "application/json": { schema } },
-  };
-}
-
-function errorResponses() {
-  return {
-    "400": jsonResponse("Invalid request", errorSchema),
-    "401": jsonResponse("Missing or invalid key", errorSchema),
-    "403": jsonResponse("Origin secret missing or wrong", errorSchema),
-    "404": jsonResponse("Not found", errorSchema),
-    "409": jsonResponse("Conflict or type negotiation required", errorSchema),
-    "413": jsonResponse("Request or record too large", errorSchema),
-    "429": {
-      description: "Rate limited",
-      headers: { "Retry-After": { schema: { type: "integer" } } },
-      content: { "application/json": { schema: errorSchema } },
-    },
-  };
-}
+const typeSummarySchema = {
+  type: "object",
+  required: ["name", "description", "aliases", "count"],
+  properties: {
+    name: { type: "string" },
+    description: { type: "string" },
+    aliases: { type: "array", items: { type: "string" } },
+    count: { type: "integer" },
+  },
+};
 
 const recordSchema = {
   type: "object",
+  required: ["id", "type", "content", "content_kind", "created_at", "updated_at", "fed_at"],
   properties: {
     id: { type: "string" },
     type: { type: "string" },
     content: {},
     original_content: {},
-    content_kind: { type: "string" },
+    content_kind: { type: "string", enum: ["text", "json"] },
+    summary: { type: ["string", "null"] },
+    facts: { type: "array", items: { type: "object" } },
+    fact_history: { type: "array", items: { type: "object" } },
+    related: { type: "array", items: { type: "object" } },
+    type_check: {},
+    organization_status: { type: "string" },
+    organized_at: { type: ["string", "null"] },
+    model: { type: ["string", "null"] },
+    merged_into: { type: ["string", "null"] },
+    merged_from: { type: "array", items: { type: "string" } },
     created_at: { type: "string" },
     updated_at: { type: "string" },
     fed_at: { type: "string" },
     observed_at: { type: ["string", "null"] },
     created_by: { type: "string" },
     updated_by: { type: "string" },
+    requested_id: { type: "string" },
   },
 };
+
+const contentSchema = {
+  description: "Plain text or arbitrary JSON",
+  oneOf: [{ type: "string" }, { type: "object" }, { type: "array" }],
+};
+
+const storeRecordSchema = {
+  type: "object",
+  required: ["content"],
+  properties: {
+    id: { type: "string" },
+    content: contentSchema,
+    observed_at: { type: "string", description: "ISO-8601 time when the information was true" },
+  },
+};
+
+function jsonResponse(description: string, schema: unknown) {
+  return {
+    description,
+    content: { "application/json": { schema } },
+  };
+}
+
+function errorResponses(includeAuth: boolean) {
+  const responses: Record<string, unknown> = {
+    "400": jsonResponse("Invalid request, cursor, or path", { $ref: "#/components/schemas/Error" }),
+    "404": jsonResponse("Not found", { $ref: "#/components/schemas/Error" }),
+    "405": {
+      description: "Method not allowed",
+      headers: { Allow: { schema: { type: "string" } } },
+      content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
+    },
+    "409": jsonResponse("Conflict or type negotiation required", { $ref: "#/components/schemas/Error" }),
+    "413": jsonResponse("Request or record too large", { $ref: "#/components/schemas/Error" }),
+    "503": jsonResponse("Search or organizer temporarily unavailable", { $ref: "#/components/schemas/Error" }),
+  };
+  if (includeAuth) {
+    responses["401"] = jsonResponse("Missing or invalid key", { $ref: "#/components/schemas/Error" });
+    responses["403"] = jsonResponse("Origin secret missing or wrong", { $ref: "#/components/schemas/Error" });
+    responses["429"] = {
+      description: "Rate limited",
+      headers: { "Retry-After": { schema: { type: "integer" } } },
+      content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
+    };
+  }
+  return responses;
+}
+
+function pathParams(path: string) {
+  return [...path.matchAll(/\{([^}]+)\}/g)].map((match) => ({
+    name: match[1],
+    in: "path",
+    required: true,
+    schema: { type: "string" },
+  }));
+}
+
+const listQuery = [
+  { name: "type", in: "query", required: true, schema: { type: "string" }, description: "Type name or alias" },
+  { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1 } },
+  { name: "cursor", in: "query", required: false, schema: { type: "string" }, description: "Opaque cursor from next_cursor" },
+  { name: "from", in: "query", required: false, schema: { type: "string" }, description: "ISO-8601 start of observed or fed-in time" },
+  { name: "to", in: "query", required: false, schema: { type: "string" }, description: "ISO-8601 end of observed or fed-in time" },
+];
+
+const searchQuery = [
+  { name: "query", in: "query", required: false, schema: { type: "string" } },
+  { name: "type", in: "query", required: false, schema: { type: "string" } },
+  { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1 } },
+  { name: "cursor", in: "query", required: false, schema: { type: "string" } },
+  { name: "from", in: "query", required: false, schema: { type: "string" } },
+  { name: "to", in: "query", required: false, schema: { type: "string" } },
+];
+
+function operationFor(route: (typeof API_ROUTES)[number]) {
+  const successCode = route.method === "POST" && (route.path === "/v1/records" || route.path === "/v1/types") ? "201" : "200";
+  const operation: Record<string, unknown> = {
+    summary: route.summary,
+    operationId: `${route.method.toLowerCase()}_${route.path.replace(/[^a-zA-Z0-9]+/g, "_")}`,
+    security: route.auth ? [{ bearerAuth: [] }] : [],
+    parameters: pathParams(route.path),
+    responses: {
+      [successCode]: jsonResponse("Success", { type: "object" }),
+      ...errorResponses(route.auth),
+    },
+  };
+
+  if (route.method === "GET") {
+    operation.responses = {
+      ...(operation.responses as Record<string, unknown>),
+    };
+  }
+
+  switch (`${route.method} ${route.path}`) {
+    case "GET /v1":
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("API index", {
+        type: "object",
+        properties: { name: { type: "string" }, version: { type: "string" }, docs: { type: "string" }, openapi: { type: "string" } },
+      });
+      break;
+    case "GET /v1/openapi.json":
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("OpenAPI document", { type: "object" });
+      break;
+    case "GET /v1/docs":
+      (operation.responses as Record<string, unknown>)["200"] = {
+        description: "HTML reference",
+        content: { "text/html": { schema: { type: "string" } } },
+      };
+      break;
+    case "GET /v1/me":
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Calling key and limits", { $ref: "#/components/schemas/ClientInfo" });
+      break;
+    case "GET /v1/stats":
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Store counts", { $ref: "#/components/schemas/Stats" });
+      break;
+    case "GET /v1/types":
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Type list", {
+        type: "object",
+        properties: { types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } } },
+      });
+      break;
+    case "POST /v1/types":
+      operation.requestBody = {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["name"],
+              properties: {
+                name: { type: "string" },
+                description: { type: "string" },
+                aliases: { type: "array", items: { type: "string" } },
+              },
+            },
+          },
+        },
+      };
+      (operation.responses as Record<string, unknown>)["201"] = jsonResponse("Type created", { type: "object" });
+      break;
+    case "POST /v1/types/{type}/rename":
+      operation.requestBody = {
+        required: true,
+        content: { "application/json": { schema: { type: "object", required: ["to"], properties: { to: { type: "string" } } } } },
+      };
+      break;
+    case "POST /v1/types/{type}/aliases":
+      operation.requestBody = {
+        required: true,
+        content: { "application/json": { schema: { type: "object", required: ["alias"], properties: { alias: { type: "string" } } } } },
+      };
+      break;
+    case "POST /v1/records":
+      operation.requestBody = {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["type"],
+              properties: {
+                type: { type: "string" },
+                content: contentSchema,
+                id: { type: "string" },
+                observed_at: { type: "string" },
+                records: { type: "array", minItems: 1, items: storeRecordSchema },
+                create_type: { type: "boolean" },
+                type_description: { type: "string" },
+                remember_alias: { type: "string" },
+              },
+            },
+          },
+        },
+      };
+      (operation.responses as Record<string, unknown>)["201"] = jsonResponse("Records stored", { $ref: "#/components/schemas/StoreResult" });
+      break;
+    case "GET /v1/records":
+      operation.parameters = [...pathParams(route.path), ...listQuery];
+      operation.description =
+        "Lists records of one type. A time-filtered page can be short or empty while next_cursor is still present. Keep paging until next_cursor is null.";
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Record page", { $ref: "#/components/schemas/ListResult" });
+      break;
+    case "POST /v1/records/get":
+    case "POST /v1/records/delete":
+      operation.requestBody = {
+        required: true,
+        content: {
+          "application/json": {
+            schema: { type: "object", required: ["ids"], properties: { ids: { type: "array", minItems: 1, items: { type: "string" } } } },
+          },
+        },
+      };
+      break;
+    case "GET /v1/records/{id}":
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("One record", {
+        type: "object",
+        properties: {
+          status: { type: "string" },
+          record: { $ref: "#/components/schemas/Record" },
+          types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+        },
+      });
+      break;
+    case "PATCH /v1/records/{id}":
+      operation.requestBody = {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              properties: { content: contentSchema, type: { type: "string" }, observed_at: { type: "string" } },
+            },
+          },
+        },
+      };
+      break;
+    case "GET /v1/search":
+      operation.parameters = [...pathParams(route.path), ...searchQuery];
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Search results", { $ref: "#/components/schemas/SearchResult" });
+      break;
+    case "POST /v1/search":
+      operation.requestBody = {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              properties: {
+                query: { type: "string" },
+                type: { type: "string" },
+                limit: { type: "integer" },
+                cursor: { type: "string" },
+                from: { type: "string" },
+                to: { type: "string" },
+              },
+            },
+          },
+        },
+      };
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Search results", { $ref: "#/components/schemas/SearchResult" });
+      break;
+    case "POST /v1/ask":
+      operation.requestBody = {
+        required: true,
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              required: ["question", "query"],
+              properties: { question: { type: "string" }, query: { type: "string" }, type: { type: "string" } },
+            },
+          },
+        },
+      };
+      break;
+    default:
+      break;
+  }
+
+  return operation;
+}
 
 export function buildOpenApiSpec() {
   const paths: Record<string, Record<string, unknown>> = {};
   for (const route of API_ROUTES) {
     const pathItem = paths[route.path] ?? {};
-    pathItem[route.method.toLowerCase()] = {
-      summary: route.summary,
-      operationId: `${route.method.toLowerCase()}_${route.path.replace(/[^a-zA-Z0-9]+/g, "_")}`,
-      security: route.auth ? [{ bearerAuth: [] }] : [],
-      responses: route.auth
-        ? { "200": jsonResponse("Success"), ...errorResponses() }
-        : { "200": jsonResponse("Success") },
-    };
+    pathItem[route.method.toLowerCase()] = operationFor(route);
+    if (route.method === "GET") {
+      pathItem.head = {
+        ...operationFor(route),
+        operationId: `head_${route.path.replace(/[^a-zA-Z0-9]+/g, "_")}`,
+        summary: `${route.summary} (headers only)`,
+      };
+    }
     paths[route.path] = pathItem;
-  }
-
-  const store = paths["/v1/records"]?.post as Record<string, unknown> | undefined;
-  if (store) {
-    store.requestBody = {
-      required: true,
-      content: {
-        "application/json": {
-          schema: {
-            type: "object",
-            required: ["type"],
-            properties: {
-              type: { type: "string" },
-              content: {},
-              id: { type: "string" },
-              observed_at: { type: "string" },
-              records: { type: "array", items: { type: "object" } },
-              create_type: { type: "boolean" },
-              type_description: { type: "string" },
-              remember_alias: { type: "string" },
-            },
-          },
-        },
-      },
-    };
   }
 
   return {
@@ -114,6 +350,56 @@ export function buildOpenApiSpec() {
       schemas: {
         Error: errorSchema,
         Record: recordSchema,
+        TypeSummary: typeSummarySchema,
+        ClientInfo: {
+          type: "object",
+          properties: {
+            status: { type: "string" },
+            key: { type: "object", properties: { name: { type: "string" }, rate_limited: { type: "boolean" } } },
+            limits: { type: "object" },
+          },
+        },
+        Stats: {
+          type: "object",
+          properties: {
+            status: { type: "string" },
+            type_count: { type: "integer" },
+            record_count: { type: "integer" },
+            types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+          },
+        },
+        StoreResult: {
+          type: "object",
+          properties: {
+            status: { type: "string" },
+            stored: { type: "boolean" },
+            type: { type: "string" },
+            count: { type: "integer" },
+            records: { type: "array", items: { $ref: "#/components/schemas/Record" } },
+            types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+          },
+        },
+        ListResult: {
+          type: "object",
+          properties: {
+            status: { type: "string" },
+            type: { type: ["string", "null"] },
+            records: { type: "array", items: { $ref: "#/components/schemas/Record" } },
+            next_cursor: { type: ["string", "null"] },
+            types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+          },
+        },
+        SearchResult: {
+          type: "object",
+          properties: {
+            status: { type: "string" },
+            query: { type: "string" },
+            type: { type: ["string", "null"] },
+            results: { type: "array", items: { $ref: "#/components/schemas/Record" } },
+            next_cursor: { type: ["string", "null"] },
+            types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+          },
+        },
       },
     },
   };

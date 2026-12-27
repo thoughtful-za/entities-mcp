@@ -7,7 +7,7 @@ import type { KeyRecord } from "../types.js";
 import { renderDocsPage } from "./docs.js";
 import { apiErrorBody, statusForAppError } from "./errors.js";
 import { buildOpenApiSpec } from "./openapi.js";
-import { matchRoute } from "./routes.js";
+import { allowedMethods, InvalidPathError, matchRoute } from "./routes.js";
 
 function json(status: number, body: unknown, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
@@ -75,25 +75,35 @@ export class EntitiesApi {
 
   async handle(request: Request, path: string, body: string | undefined, key: KeyRecord | null): Promise<Response> {
     try {
-      if (path === "/v1" && request.method === "GET") {
-        return json(200, {
+      const method = request.method === "HEAD" ? "GET" : request.method;
+      const respond = (response: Response) => {
+        if (request.method !== "HEAD") return response;
+        return new Response(null, { status: response.status, headers: response.headers });
+      };
+
+      if (path === "/v1" && method === "GET") {
+        return respond(json(200, {
           name: "entities",
           version: "v1",
           docs: "/v1/docs",
           openapi: "/v1/openapi.json",
-        });
+        }));
       }
-      if (path === "/v1/openapi.json" && request.method === "GET") {
-        return json(200, buildOpenApiSpec());
+      if (path === "/v1/openapi.json" && method === "GET") {
+        return respond(json(200, buildOpenApiSpec()));
       }
-      if (path === "/v1/docs" && request.method === "GET") {
-        return html(200, renderDocsPage());
+      if (path === "/v1/docs" && method === "GET") {
+        return respond(html(200, renderDocsPage()));
       }
 
       const matched = matchRoute(request.method, path);
       if (!matched) {
-        const allowed = ["GET", "POST", "PATCH", "DELETE"].includes(request.method) ? null : true;
-        if (allowed) return json(405, apiErrorBody("method_not_allowed", "That method is not allowed on this path"));
+        const allowed = allowedMethods(path);
+        if (allowed.length > 0) {
+          return json(405, apiErrorBody("method_not_allowed", "That method is not allowed on this path"), {
+            allow: allowed.join(", "),
+          });
+        }
         return json(404, apiErrorBody("not_found", "Unknown path"));
       }
       if (!key) return json(401, apiErrorBody("unauthorized", "A valid bearer key is required"));
@@ -102,15 +112,15 @@ export class EntitiesApi {
       const client = key.name;
 
       if (path === "/v1/me") {
-        return json(200, this.service.describeClient({ name: key.name, noRateLimit: key.noRateLimit === true }));
+        return respond(json(200, this.service.describeClient({ name: key.name, noRateLimit: key.noRateLimit === true })));
       }
       if (path === "/v1/stats") {
-        return json(200, await this.service.getStats());
+        return respond(json(200, await this.service.getStats()));
       }
-      if (path === "/v1/types" && request.method === "GET") {
-        return json(200, await this.service.listTypes());
+      if (path === "/v1/types" && method === "GET") {
+        return respond(json(200, await this.service.listTypes()));
       }
-      if (path === "/v1/types" && request.method === "POST") {
+      if (path === "/v1/types" && method === "POST") {
         const payload = asObject(parseJson(body));
         if (typeof payload.name !== "string") throw new AppError("invalid_type", "name is required");
         const created = await this.service.createType({
@@ -130,7 +140,7 @@ export class EntitiesApi {
         if (typeof payload.alias !== "string") throw new AppError("invalid_type", "alias is required");
         return json(200, await this.service.addAlias({ type: matched.params.type!, alias: payload.alias }));
       }
-      if (path === "/v1/records" && request.method === "POST") {
+      if (path === "/v1/records" && method === "POST") {
         const payload = asObject(parseJson(body));
         if (typeof payload.type !== "string") throw new AppError("invalid_type", "type is required");
         const records = Array.isArray(payload.records)
@@ -159,7 +169,7 @@ export class EntitiesApi {
         }
         return json(201, stored);
       }
-      if (path === "/v1/records" && request.method === "GET") {
+      if (path === "/v1/records" && method === "GET") {
         const type = url.searchParams.get("type");
         if (!type) throw new AppError("invalid_type", "type is required");
         const listed = await this.service.listEntities({
@@ -170,9 +180,9 @@ export class EntitiesApi {
           to: url.searchParams.get("to") ?? undefined,
         });
         if (listed.status === "unknown_type") {
-          return json(404, apiErrorBody("unknown_type", listed.message, false, listed));
+          return respond(json(404, apiErrorBody("unknown_type", listed.message, false, listed)));
         }
-        return json(200, listed);
+        return respond(json(200, listed));
       }
       if (path === "/v1/records/get") {
         const payload = asObject(parseJson(body));
@@ -188,12 +198,12 @@ export class EntitiesApi {
         }
         return json(200, await this.service.deleteEntities(payload.ids as string[]));
       }
-      if (matched.route.path === "/v1/records/{id}" && request.method === "GET") {
+      if (matched.route.path === "/v1/records/{id}" && method === "GET") {
         const got = await this.service.getEntity(matched.params.id!);
-        if (got.status === "not_found") return json(404, apiErrorBody("not_found", `Record "${matched.params.id}" was not found`, false, got));
-        return json(200, got);
+        if (got.status === "not_found") return respond(json(404, apiErrorBody("not_found", `Record "${matched.params.id}" was not found`, false, got)));
+        return respond(json(200, got));
       }
-      if (matched.route.path === "/v1/records/{id}" && request.method === "PATCH") {
+      if (matched.route.path === "/v1/records/{id}" && method === "PATCH") {
         const payload = asObject(parseJson(body));
         const updated = await this.service.updateEntity({
           id: matched.params.id!,
@@ -220,32 +230,32 @@ export class EntitiesApi {
       if (matched.route.path === "/v1/records/{id}/related") {
         const related = await this.service.getRelated(matched.params.id!);
         if (related.status === "not_found") {
-          return json(404, apiErrorBody("not_found", `Record "${matched.params.id}" was not found`, false, related));
+          return respond(json(404, apiErrorBody("not_found", `Record "${matched.params.id}" was not found`, false, related)));
         }
-        return json(200, related);
+        return respond(json(200, related));
       }
       if (matched.route.path === "/v1/records/{id}/history") {
         const history = await this.service.getEntityHistory(matched.params.id!);
         if (history.status === "not_found") {
-          return json(404, apiErrorBody("not_found", `Record "${matched.params.id}" was not found`, false, history));
+          return respond(json(404, apiErrorBody("not_found", `Record "${matched.params.id}" was not found`, false, history)));
         }
-        return json(200, history);
+        return respond(json(200, history));
       }
       if (matched.route.path === "/v1/records/{id}/unmerge") {
         return json(200, await this.service.unmergeEntity(matched.params.id!));
       }
       if (path === "/v1/search") {
-        const payload = request.method === "POST" ? asObject(parseJson(body)) : {};
-        const query = request.method === "GET" ? url.searchParams.get("query") ?? "" : optionalString(payload.query) ?? "";
+        const payload = method === "POST" ? asObject(parseJson(body)) : {};
+        const query = method === "GET" ? url.searchParams.get("query") ?? "" : optionalString(payload.query) ?? "";
         const searched = await this.service.searchEntities({
           query,
-          type: request.method === "GET" ? url.searchParams.get("type") ?? undefined : optionalString(payload.type),
-          limit: request.method === "GET" ? queryNumber(url, "limit") : typeof payload.limit === "number" ? payload.limit : undefined,
-          cursor: request.method === "GET" ? url.searchParams.get("cursor") ?? undefined : optionalString(payload.cursor),
-          from: request.method === "GET" ? url.searchParams.get("from") ?? undefined : optionalString(payload.from),
-          to: request.method === "GET" ? url.searchParams.get("to") ?? undefined : optionalString(payload.to),
+          type: method === "GET" ? url.searchParams.get("type") ?? undefined : optionalString(payload.type),
+          limit: method === "GET" ? queryNumber(url, "limit") : typeof payload.limit === "number" ? payload.limit : undefined,
+          cursor: method === "GET" ? url.searchParams.get("cursor") ?? undefined : optionalString(payload.cursor),
+          from: method === "GET" ? url.searchParams.get("from") ?? undefined : optionalString(payload.from),
+          to: method === "GET" ? url.searchParams.get("to") ?? undefined : optionalString(payload.to),
         });
-        return json(200, searched);
+        return respond(json(200, searched));
       }
       if (path === "/v1/ask") {
         const payload = asObject(parseJson(body));
@@ -261,6 +271,9 @@ export class EntitiesApi {
 
       return json(404, apiErrorBody("not_found", "Unknown path"));
     } catch (error) {
+      if (error instanceof InvalidPathError) {
+        return json(400, apiErrorBody("invalid_path", "Path is malformed"));
+      }
       if (error instanceof AppError) {
         return json(statusForAppError(error), apiErrorBody(error.code, error.message, error.retryable));
       }

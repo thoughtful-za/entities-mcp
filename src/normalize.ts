@@ -68,6 +68,48 @@ export function decodeCursor<T>(cursor: string | undefined): T | undefined {
   }
 }
 
+function invalidCursor(): never {
+  throw new Error("Invalid cursor");
+}
+
+function decodeCursorValue(cursor: string | undefined): unknown {
+  if (!cursor) return undefined;
+  try {
+    return JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+  } catch {
+    invalidCursor();
+  }
+}
+
+export function parseIdCursor(cursor: string | undefined): string | undefined {
+  if (!cursor) return undefined;
+  const value = decodeCursorValue(cursor);
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalidCursor();
+  const id = (value as { id?: unknown }).id;
+  if (typeof id !== "string" || id.length === 0) invalidCursor();
+  return id;
+}
+
+export function parseSearchCursor(cursor: string | undefined): { updatedAt: string; id: string } | undefined {
+  if (!cursor) return undefined;
+  const value = decodeCursorValue(cursor);
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalidCursor();
+  const updatedAt = (value as { updatedAt?: unknown }).updatedAt;
+  const id = (value as { id?: unknown }).id;
+  if (typeof updatedAt !== "string" || updatedAt.length === 0 || typeof id !== "string" || id.length === 0) invalidCursor();
+  return { updatedAt, id };
+}
+
+export function parseSearchAfterCursor(cursor: string | undefined): Array<string | number> | undefined {
+  if (!cursor) return undefined;
+  const value = decodeCursorValue(cursor);
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalidCursor();
+  const searchAfter = (value as { searchAfter?: unknown }).searchAfter;
+  if (!Array.isArray(searchAfter) || searchAfter.length === 0) invalidCursor();
+  if (searchAfter.some((item) => typeof item !== "string" && typeof item !== "number")) invalidCursor();
+  return searchAfter as Array<string | number>;
+}
+
 export function byteLength(value: string): number {
   return Buffer.byteLength(value, "utf8");
 }

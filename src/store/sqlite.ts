@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AppError } from "../errors.js";
-import { decodeCursor, encodeCursor, tokenizeQuery } from "../normalize.js";
+import { encodeCursor, parseIdCursor, parseSearchCursor, tokenizeQuery } from "../normalize.js";
 import { recordTime } from "../time.js";
 import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery } from "../types.js";
 
@@ -425,7 +425,7 @@ class SqliteRecords implements RecordStorage {
     filter?: { from?: string; to?: string },
   ): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
     await this.ensureUnit(storageId);
-    const after = decodeCursor<{ id: string }>(cursor)?.id ?? "";
+    const after = parseIdCursor(cursor) ?? "";
     const clauses = ["id > ?"];
     const params: Array<string | number> = [after];
     if (filter?.from) {
@@ -478,7 +478,7 @@ class SqliteSearch implements SearchIndex {
   async search(storageIds: string[], query: SearchQuery): Promise<SearchHitResult> {
     const tokens = tokenizeQuery(query.text);
     const match = tokens.length > 0 ? tokens.map((token) => `"${token.replaceAll('"', "")}"`).join(" ") : "";
-    const cursor = decodeCursor<{ updatedAt: string; id: string }>(query.cursor);
+    const cursor = parseSearchCursor(query.cursor);
     const hits = (
       await Promise.all(
         storageIds.map(async (storageId) => {

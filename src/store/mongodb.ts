@@ -1,6 +1,6 @@
 import { MongoClient, type Db } from "mongodb";
 import { AppError } from "../errors.js";
-import { decodeCursor, encodeCursor, tokenizeQuery } from "../normalize.js";
+import { encodeCursor, parseIdCursor, parseSearchCursor, tokenizeQuery } from "../normalize.js";
 import { recordTime } from "../time.js";
 import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery } from "../types.js";
 import { CompositeStore } from "./facade.js";
@@ -207,6 +207,8 @@ class MongoRecords implements RecordStorage {
   async ensureUnit(storageId: string): Promise<void> {
     await this.collection(storageId).createIndex({ id: 1 }, { unique: true });
     await this.collection(storageId).createIndex({ recordTime: 1, id: 1 });
+    await this.collection(storageId).createIndex({ observedAt: 1, id: 1 });
+    await this.collection(storageId).createIndex({ fedAt: 1, id: 1 });
   }
 
   async dropUnit(storageId: string): Promise<void> {
@@ -239,13 +241,40 @@ class MongoRecords implements RecordStorage {
     filter?: { from?: string; to?: string },
   ): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
     await this.ensureUnit(storageId);
-    const after = decodeCursor<{ id: string }>(cursor)?.id;
+    const after = parseIdCursor(cursor);
     const query: Record<string, unknown> = after ? { id: { $gt: after } } : {};
     if (filter?.from || filter?.to) {
-      query.recordTime = {
+      const range = {
         ...(filter.from ? { $gte: filter.from } : {}),
         ...(filter.to ? { $lte: filter.to } : {}),
       };
+      const missingTime = { $or: [{ recordTime: { $exists: false } }, { recordTime: null }] };
+      const missingObserved = { $or: [{ observedAt: { $exists: false } }, { observedAt: null }, { observedAt: "" }] };
+      query.$and = [
+        {
+          $or: [
+            { recordTime: range },
+            {
+              $and: [
+                missingTime,
+                {
+                  $or: [
+                    { observedAt: range },
+                    { $and: [missingObserved, { fedAt: range }] },
+                    {
+                      $and: [
+                        missingObserved,
+                        { $or: [{ fedAt: { $exists: false } }, { fedAt: null }, { fedAt: "" }] },
+                        { createdAt: range },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ];
     }
     const items = await this.collection(storageId)
       .find(query, { projection: { _id: 0, recordTime: 0 } })
@@ -291,17 +320,18 @@ class MongoSearch implements SearchIndex {
 
   async search(storageIds: string[], query: SearchQuery): Promise<SearchHitResult> {
     const tokens = tokenizeQuery(query.text);
-    const cursor = decodeCursor<{ updatedAt: string; id: string }>(query.cursor);
+    const cursor = parseSearchCursor(query.cursor);
     const hits = (
       await Promise.all(
         storageIds.map(async (storageId) => {
           await this.ensureIndex(storageId);
           const filter: Record<string, unknown> = tokens.length ? { $text: { $search: tokens.join(" ") } } : {};
           if (query.from || query.to) {
-            filter.recordTime = {
+            const range = {
               ...(query.from ? { $gte: query.from } : {}),
               ...(query.to ? { $lte: query.to } : {}),
             };
+            filter.$or = [{ recordTime: range }, { recordTime: { $exists: false }, updatedAt: range }];
           }
           const rows = await this.collection(storageId).find(filter, { projection: { _id: 0 } }).toArray();
           return rows
