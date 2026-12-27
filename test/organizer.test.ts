@@ -98,12 +98,11 @@ describe("organizer", () => {
     assert.equal(valid.duplicateOf, undefined);
   });
 
-  it("keeps fed-in and observed-at times and can hide outdated records", async () => {
+  it("keeps fed-in and observed-at times and can filter search by time range", async () => {
     server = await startTestServer();
     await callTool(server.url, server.token, "create_type", {
       name: "briefing",
-      description: "A short-lived note",
-      freshness_seconds: 60,
+      description: "A short note",
     });
     await callTool(server.url, server.token, "store_entities", {
       type: "briefing",
@@ -116,17 +115,16 @@ describe("organizer", () => {
       ],
     });
     const got = await callTool(server.url, server.token, "get_entity", { id: "old-brief" });
-    const record = (got.parsed as { record: { fed_at: string; observed_at: string; outdated: boolean } }).record;
+    const record = (got.parsed as { record: { fed_at: string; observed_at: string; outdated?: boolean } }).record;
     assert.ok(record.fed_at);
     assert.equal(record.observed_at, "2020-01-01T00:00:00.000Z");
-    assert.equal(record.outdated, true);
+    assert.equal(record.outdated, undefined);
 
-    const hidden = await callTool(server.url, server.token, "search_entities", {
+    const stillFound = await callTool(server.url, server.token, "search_entities", {
       query: "river",
       type: "briefing",
-      include_outdated: false,
     });
-    assert.equal((hidden.parsed as { results: unknown[] }).results.length, 0);
+    assert.equal((stillFound.parsed as { results: Array<{ id: string }> }).results[0]?.id, "old-brief");
 
     const ranged = await callTool(server.url, server.token, "search_entities", {
       query: "river",
@@ -135,6 +133,13 @@ describe("organizer", () => {
       to: "2021-01-01T00:00:00.000Z",
     });
     assert.equal((ranged.parsed as { results: Array<{ id: string }> }).results[0]?.id, "old-brief");
+
+    const outside = await callTool(server.url, server.token, "search_entities", {
+      query: "river",
+      type: "briefing",
+      from: "2024-01-01T00:00:00.000Z",
+    });
+    assert.equal((outside.parsed as { results: unknown[] }).results.length, 0);
   });
 
   it("merges duplicate facts by recency and keeps older values as history", async () => {

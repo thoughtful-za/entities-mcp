@@ -2,7 +2,7 @@
 
 Entities MCP is a small database of things that AI clients write and search over the Model Context Protocol (MCP). An optional organizer can tidy messy records in the background so later reads come back clearer. Each record is an entity: it has an id, a type, and free-form content. Content can be plain text or any JSON value. The server also keeps created and updated timestamps, and the name of the client key that wrote the record. Every record stores `fed_at`, the server time when it was fed in. The feeding agent may also supply `observed_at`, the time when the information was true. Both are kept.
 
-A type may have an optional freshness period. Records or facts older than that period are marked outdated. Search can filter by time range and can include or exclude outdated results.
+Old data is kept. Records are never hidden, expired or down-ranked because of age. Search can optionally filter by a time range using the observed-at time, or the fed-in time when observed-at is absent.
 
 All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. `created_by` and `updated_by` are metadata only.
 

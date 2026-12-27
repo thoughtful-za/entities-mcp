@@ -6,7 +6,6 @@ export interface OrganizedFact {
   value: string;
   observedAt: string;
   sourceId: string;
-  outdated?: boolean;
 }
 
 export interface FactHistoryEntry {
@@ -49,7 +48,6 @@ export interface EntityRecord {
   observedAt?: string | null;
   createdBy: string;
   updatedBy: string;
-  outdated?: boolean;
   organizationStatus?: OrganizationStatus;
   organized?: OrganizedView | null;
   sourceHash?: string;
@@ -62,7 +60,6 @@ export interface TypeRecord {
   description: string;
   aliases: string[];
   count: number;
-  freshnessSeconds?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -72,7 +69,6 @@ export interface TypeSummary {
   description: string;
   aliases: string[];
   count: number;
-  freshnessSeconds?: number;
 }
 
 export interface KeyRecord {
@@ -89,7 +85,6 @@ export interface SearchQuery {
   cursor?: string;
   from?: string;
   to?: string;
-  includeOutdated?: boolean;
 }
 
 export interface SearchResult {

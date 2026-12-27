@@ -30,7 +30,6 @@ class SqliteRegistry implements Registry {
         storage_id TEXT NOT NULL UNIQUE,
         description TEXT NOT NULL DEFAULT '',
         aliases TEXT NOT NULL DEFAULT '[]',
-        freshness_seconds INTEGER,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -71,7 +70,6 @@ class SqliteRegistry implements Registry {
       storageId: String(row.storage_id),
       description: String(row.description ?? ""),
       aliases: parseJson<string[]>(String(row.aliases ?? "[]")),
-      freshnessSeconds: row.freshness_seconds == null ? undefined : Number(row.freshness_seconds),
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
     };
@@ -92,7 +90,7 @@ class SqliteRegistry implements Registry {
     return alias ? this.getType(alias.type_name) : null;
   }
 
-  async createType(input: { name: string; storageId: string; description?: string; aliases?: string[]; freshnessSeconds?: number }): Promise<TypeStorageInfo> {
+  async createType(input: { name: string; storageId: string; description?: string; aliases?: string[] }): Promise<TypeStorageInfo> {
     if (await this.resolveType(input.name)) throw new AppError("type_exists", `Type or alias "${input.name}" already exists`);
     const aliases: string[] = [];
     for (const alias of input.aliases ?? []) {
@@ -106,8 +104,8 @@ class SqliteRegistry implements Registry {
     this.db.exec("BEGIN");
     try {
       this.db
-        .prepare("INSERT INTO types (name, storage_id, description, aliases, freshness_seconds, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(input.name, input.storageId, input.description ?? "", JSON.stringify(aliases), input.freshnessSeconds ?? null, now, now);
+        .prepare("INSERT INTO types (name, storage_id, description, aliases, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(input.name, input.storageId, input.description ?? "", JSON.stringify(aliases), now, now);
       const insertAlias = this.db.prepare("INSERT INTO aliases (alias, type_name) VALUES (?, ?)");
       for (const alias of aliases) insertAlias.run(alias, input.name);
       const insertCount = this.db.prepare("INSERT INTO counts (storage_id, shard, count) VALUES (?, ?, 0)");
@@ -142,8 +140,8 @@ class SqliteRegistry implements Registry {
     try {
       this.db.prepare("DELETE FROM types WHERE name = ?").run(from);
       this.db
-        .prepare("INSERT INTO types (name, storage_id, description, aliases, freshness_seconds, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(to, source.storageId, source.description, JSON.stringify(aliases), source.freshnessSeconds ?? null, source.createdAt, now);
+        .prepare("INSERT INTO types (name, storage_id, description, aliases, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(to, source.storageId, source.description, JSON.stringify(aliases), source.createdAt, now);
       this.db.prepare("UPDATE aliases SET type_name = ? WHERE type_name = ?").run(to, from);
       this.db.prepare("INSERT OR REPLACE INTO aliases (alias, type_name) VALUES (?, ?)").run(from, to);
       this.db.prepare("UPDATE ids SET type_name = ? WHERE type_name = ?").run(to, from);

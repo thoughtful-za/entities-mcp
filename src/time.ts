@@ -13,13 +13,6 @@ export function recordTime(record: { observedAt?: string | null; fedAt?: string;
   return record.observedAt || record.fedAt || record.createdAt;
 }
 
-export function isOutdated(timestamp: string, freshnessSeconds: number | undefined, now = Date.now()): boolean {
-  if (!freshnessSeconds || freshnessSeconds <= 0) return false;
-  const time = new Date(timestamp).getTime();
-  if (Number.isNaN(time)) return false;
-  return now - time > freshnessSeconds * 1000;
-}
-
 export function inTimeRange(timestamp: string, from?: string, to?: string): boolean {
   const time = new Date(timestamp).getTime();
   if (from && time < new Date(from).getTime()) return false;

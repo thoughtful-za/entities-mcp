@@ -28,7 +28,6 @@ export class CompositeStore implements Store {
       description: info.description,
       aliases: info.aliases,
       count: await this.registry.getCount(info.storageId),
-      freshnessSeconds: info.freshnessSeconds,
       createdAt: info.createdAt,
       updatedAt: info.updatedAt,
     };
@@ -50,7 +49,7 @@ export class CompositeStore implements Store {
     return type ? this.toTypeRecord(type) : null;
   }
 
-  async createType(input: { name: string; description?: string; aliases?: string[]; freshnessSeconds?: number }): Promise<TypeRecord> {
+  async createType(input: { name: string; description?: string; aliases?: string[] }): Promise<TypeRecord> {
     if (await this.registry.resolveType(input.name)) {
       throw new AppError("type_exists", `Type or alias "${input.name}" already exists`);
     }

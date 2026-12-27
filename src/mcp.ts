@@ -98,7 +98,6 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
             cursor: z.string().optional().describe("Pagination cursor from a previous response"),
             from: z.string().optional().describe("Optional ISO-8601 start of the observed or fed-in time range."),
             to: z.string().optional().describe("Optional ISO-8601 end of the observed or fed-in time range."),
-            include_outdated: z.boolean().optional().describe("Set false to hide records older than the type freshness period."),
           }),
         },
         async (args) => {
@@ -111,7 +110,6 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
                 cursor: args.cursor,
                 from: args.from,
                 to: args.to,
-                includeOutdated: args.include_outdated,
               }),
             );
           } catch (error) {
@@ -197,19 +195,11 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
             name: z.string(),
             description: z.string().optional(),
             aliases: z.array(z.string()).optional(),
-            freshness_seconds: z.number().int().positive().optional(),
           }),
         },
         async (args) => {
           try {
-            return toolResult(
-              await service.createType({
-                name: args.name,
-                description: args.description,
-                aliases: args.aliases,
-                freshnessSeconds: args.freshness_seconds,
-              }),
-            );
+            return toolResult(await service.createType(args));
           } catch (error) {
             return toolError(error);
           }

@@ -11,7 +11,7 @@ export interface Store {
   listTypes(): Promise<TypeRecord[]>;
   getType(name: string): Promise<TypeRecord | null>;
   resolveType(nameOrAlias: string): Promise<TypeRecord | null>;
-  createType(input: { name: string; description?: string; aliases?: string[]; freshnessSeconds?: number }): Promise<TypeRecord>;
+  createType(input: { name: string; description?: string; aliases?: string[] }): Promise<TypeRecord>;
   addAlias(typeName: string, alias: string): Promise<TypeRecord>;
   renameOrMergeType(from: string, to: string): Promise<TypeRecord>;
   storeBatch(input: StoreBatchInput): Promise<void>;

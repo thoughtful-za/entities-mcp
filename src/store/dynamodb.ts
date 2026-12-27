@@ -64,7 +64,6 @@ export class DynamoRegistry implements Registry {
       storageId: item.storageId,
       description: item.description ?? "",
       aliases: item.aliases ?? [],
-      freshnessSeconds: item.freshnessSeconds,
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
     }));
@@ -78,7 +77,6 @@ export class DynamoRegistry implements Registry {
       storageId: item.storageId,
       description: item.description ?? "",
       aliases: item.aliases ?? [],
-      freshnessSeconds: item.freshnessSeconds,
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
     };
@@ -91,7 +89,7 @@ export class DynamoRegistry implements Registry {
     return alias ? this.getType(alias.typeName) : null;
   }
 
-  async createType(input: { name: string; storageId: string; description?: string; aliases?: string[]; freshnessSeconds?: number }): Promise<TypeStorageInfo> {
+  async createType(input: { name: string; storageId: string; description?: string; aliases?: string[] }): Promise<TypeStorageInfo> {
     if (await this.resolveType(input.name)) throw new AppError("type_exists", `Type or alias "${input.name}" already exists`);
     const aliases: string[] = [];
     for (const alias of input.aliases ?? []) {
@@ -110,7 +108,6 @@ export class DynamoRegistry implements Registry {
       storageId: input.storageId,
       description: input.description ?? "",
       aliases,
-      freshnessSeconds: input.freshnessSeconds,
       createdAt: now,
       updatedAt: now,
     };
@@ -139,7 +136,6 @@ export class DynamoRegistry implements Registry {
       storageId: input.storageId,
       description: input.description ?? "",
       aliases,
-      freshnessSeconds: input.freshnessSeconds,
       createdAt: now,
       updatedAt: now,
     };
