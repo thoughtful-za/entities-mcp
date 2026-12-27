@@ -58,8 +58,7 @@ const recordSchema = {
 };
 
 const contentSchema = {
-  description: "Plain text or arbitrary JSON",
-  oneOf: [{ type: "string" }, { type: "object" }, { type: "array" }],
+  description: "Plain text, or any JSON value including objects, arrays, numbers, booleans, and null",
 };
 
 const storeRecordSchema = {
@@ -194,19 +193,21 @@ function operationFor(route: (typeof API_ROUTES)[number]) {
           },
         },
       };
-      (operation.responses as Record<string, unknown>)["201"] = jsonResponse("Type created", { type: "object" });
+      (operation.responses as Record<string, unknown>)["201"] = jsonResponse("Type created", { $ref: "#/components/schemas/TypeMutationResult" });
       break;
     case "POST /v1/types/{type}/rename":
       operation.requestBody = {
         required: true,
         content: { "application/json": { schema: { type: "object", required: ["to"], properties: { to: { type: "string" } } } } },
       };
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Type renamed", { $ref: "#/components/schemas/TypeMutationResult" });
       break;
     case "POST /v1/types/{type}/aliases":
       operation.requestBody = {
         required: true,
         content: { "application/json": { schema: { type: "object", required: ["alias"], properties: { alias: { type: "string" } } } } },
       };
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Alias added", { $ref: "#/components/schemas/TypeMutationResult" });
       break;
     case "POST /v1/records":
       operation.requestBody = {
@@ -238,8 +239,7 @@ function operationFor(route: (typeof API_ROUTES)[number]) {
         "Lists records of one type. A time-filtered page can be short or empty while next_cursor is still present. Keep paging until next_cursor is null.";
       (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Record page", { $ref: "#/components/schemas/ListResult" });
       break;
-    case "POST /v1/records/get":
-    case "POST /v1/records/delete":
+    case "POST /v1/batch/records/get":
       operation.requestBody = {
         required: true,
         content: {
@@ -248,16 +248,21 @@ function operationFor(route: (typeof API_ROUTES)[number]) {
           },
         },
       };
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Batch get results", { $ref: "#/components/schemas/BatchGetResult" });
+      break;
+    case "POST /v1/batch/records/delete":
+      operation.requestBody = {
+        required: true,
+        content: {
+          "application/json": {
+            schema: { type: "object", required: ["ids"], properties: { ids: { type: "array", minItems: 1, items: { type: "string" } } } },
+          },
+        },
+      };
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Batch delete results", { $ref: "#/components/schemas/BatchDeleteResult" });
       break;
     case "GET /v1/records/{id}":
-      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("One record", {
-        type: "object",
-        properties: {
-          status: { type: "string" },
-          record: { $ref: "#/components/schemas/Record" },
-          types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
-        },
-      });
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("One record", { $ref: "#/components/schemas/RecordResult" });
       break;
     case "PATCH /v1/records/{id}":
       operation.requestBody = {
@@ -271,6 +276,19 @@ function operationFor(route: (typeof API_ROUTES)[number]) {
           },
         },
       };
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Updated record", { $ref: "#/components/schemas/RecordResult" });
+      break;
+    case "DELETE /v1/records/{id}":
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Deleted record", { $ref: "#/components/schemas/DeleteResult" });
+      break;
+    case "GET /v1/records/{id}/related":
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Related records", { $ref: "#/components/schemas/RelatedResult" });
+      break;
+    case "GET /v1/records/{id}/history":
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Record history", { $ref: "#/components/schemas/HistoryResult" });
+      break;
+    case "POST /v1/records/{id}/unmerge":
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Unmerged record", { $ref: "#/components/schemas/RecordResult" });
       break;
     case "GET /v1/search":
       operation.parameters = [...pathParams(route.path), ...searchQuery];
@@ -310,6 +328,7 @@ function operationFor(route: (typeof API_ROUTES)[number]) {
           },
         },
       };
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Answer", { $ref: "#/components/schemas/AskResult" });
       break;
     default:
       break;
@@ -398,6 +417,106 @@ export function buildOpenApiSpec() {
             results: { type: "array", items: { $ref: "#/components/schemas/Record" } },
             next_cursor: { type: ["string", "null"] },
             types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+          },
+        },
+        RecordResult: {
+          type: "object",
+          properties: {
+            status: { type: "string" },
+            record: { anyOf: [{ $ref: "#/components/schemas/Record" }, { type: "null" }] },
+            types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+          },
+        },
+        DeleteResult: {
+          type: "object",
+          properties: {
+            status: { type: "string" },
+            id: { type: "string" },
+            types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+          },
+        },
+        TypeMutationResult: {
+          type: "object",
+          properties: {
+            status: { type: "string" },
+            type: { $ref: "#/components/schemas/TypeSummary" },
+            types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+          },
+        },
+        BatchGetResult: {
+          type: "object",
+          properties: {
+            status: { type: "string" },
+            records: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  id: { type: "string" },
+                  status: { type: "string" },
+                  record: { anyOf: [{ $ref: "#/components/schemas/Record" }, { type: "null" }] },
+                },
+              },
+            },
+            types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+          },
+        },
+        BatchDeleteResult: {
+          type: "object",
+          properties: {
+            status: { type: "string" },
+            results: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: { id: { type: "string" }, status: { type: "string" } },
+              },
+            },
+            types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+          },
+        },
+        RelatedResult: {
+          type: "object",
+          properties: {
+            status: { type: "string" },
+            id: { type: "string" },
+            related: { type: "array", items: { $ref: "#/components/schemas/Record" } },
+            types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+          },
+        },
+        HistoryResult: {
+          type: "object",
+          properties: {
+            status: { type: "string" },
+            id: { type: "string" },
+            current: { $ref: "#/components/schemas/Record" },
+            versions: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  version_at: { type: "string" },
+                  type: { type: "string" },
+                  content: {},
+                  content_kind: { type: "string" },
+                  fed_at: { type: "string" },
+                  observed_at: { type: ["string", "null"] },
+                  updated_by: { type: "string" },
+                },
+              },
+            },
+            truncated: { type: "boolean" },
+            types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+          },
+        },
+        AskResult: {
+          type: "object",
+          properties: {
+            status: { type: "string" },
+            answer: { type: ["string", "null"] },
+            answer_available: { type: "boolean" },
+            retryable: { type: "boolean" },
+            records: { type: "array", items: { type: "string" } },
           },
         },
       },

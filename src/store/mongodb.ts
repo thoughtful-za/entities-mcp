@@ -1,7 +1,7 @@
 import { MongoClient, type Db } from "mongodb";
 import { AppError } from "../errors.js";
 import { encodeCursor, parseIdCursor, parseSearchCursor, tokenizeQuery } from "../normalize.js";
-import { recordTime } from "../time.js";
+import { inTimeRange, recordTime } from "../time.js";
 import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery } from "../types.js";
 import { CompositeStore } from "./facade.js";
 import { MongoOrganizerStorage } from "./organizer-mongodb.js";
@@ -197,6 +197,38 @@ class MongoRegistry implements Registry {
   async close(): Promise<void> {}
 }
 
+function mongoTimeClause(from?: string, to?: string): Record<string, unknown> {
+  const range = {
+    ...(from ? { $gte: from } : {}),
+    ...(to ? { $lte: to } : {}),
+  };
+  const missingTime = { $or: [{ recordTime: { $exists: false } }, { recordTime: null }] };
+  const missingObserved = { $or: [{ observedAt: { $exists: false } }, { observedAt: null }, { observedAt: "" }] };
+  return {
+    $or: [
+      { recordTime: range },
+      {
+        $and: [
+          missingTime,
+          {
+            $or: [
+              { observedAt: range },
+              { $and: [missingObserved, { fedAt: range }] },
+              {
+                $and: [
+                  missingObserved,
+                  { $or: [{ fedAt: { $exists: false } }, { fedAt: null }, { fedAt: "" }] },
+                  { createdAt: range },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
 class MongoRecords implements RecordStorage {
   constructor(private db: Db, private prefix: string) {}
 
@@ -244,37 +276,7 @@ class MongoRecords implements RecordStorage {
     const after = parseIdCursor(cursor);
     const query: Record<string, unknown> = after ? { id: { $gt: after } } : {};
     if (filter?.from || filter?.to) {
-      const range = {
-        ...(filter.from ? { $gte: filter.from } : {}),
-        ...(filter.to ? { $lte: filter.to } : {}),
-      };
-      const missingTime = { $or: [{ recordTime: { $exists: false } }, { recordTime: null }] };
-      const missingObserved = { $or: [{ observedAt: { $exists: false } }, { observedAt: null }, { observedAt: "" }] };
-      query.$and = [
-        {
-          $or: [
-            { recordTime: range },
-            {
-              $and: [
-                missingTime,
-                {
-                  $or: [
-                    { observedAt: range },
-                    { $and: [missingObserved, { fedAt: range }] },
-                    {
-                      $and: [
-                        missingObserved,
-                        { $or: [{ fedAt: { $exists: false } }, { fedAt: null }, { fedAt: "" }] },
-                        { createdAt: range },
-                      ],
-                    },
-                  ],
-                },
-              ],
-            },
-          ],
-        },
-      ];
+      query.$and = [mongoTimeClause(filter.from, filter.to)];
     }
     const items = await this.collection(storageId)
       .find(query, { projection: { _id: 0, recordTime: 0 } })
@@ -291,7 +293,19 @@ class MongoSearch implements SearchIndex {
   constructor(private db: Db, private prefix: string) {}
 
   private collection(storageId: string) {
-    return this.db.collection<{ id: string; searchText: string; updatedAt: string }>(`${typeCollectionName(this.prefix, storageId)}_search`);
+    return this.db.collection<{
+      id: string;
+      searchText: string;
+      updatedAt: string;
+      recordTime?: string;
+      observedAt?: string | null;
+      fedAt?: string;
+      createdAt?: string;
+    }>(`${typeCollectionName(this.prefix, storageId)}_search`);
+  }
+
+  private records(storageId: string) {
+    return this.db.collection<EntityRecord>(typeCollectionName(this.prefix, storageId));
   }
 
   async ensureIndex(storageId: string): Promise<void> {
@@ -308,7 +322,17 @@ class MongoSearch implements SearchIndex {
     for (const record of records) {
       await this.collection(storageId).updateOne(
         { id: record.id },
-        { $set: { id: record.id, searchText: record.searchText, updatedAt: record.updatedAt, recordTime: recordTime(record) } },
+        {
+          $set: {
+            id: record.id,
+            searchText: record.searchText,
+            updatedAt: record.updatedAt,
+            recordTime: recordTime(record),
+            observedAt: record.observedAt ?? null,
+            fedAt: record.fedAt ?? record.createdAt,
+            createdAt: record.createdAt,
+          },
+        },
         { upsert: true },
       );
     }
@@ -326,17 +350,24 @@ class MongoSearch implements SearchIndex {
         storageIds.map(async (storageId) => {
           await this.ensureIndex(storageId);
           const filter: Record<string, unknown> = tokens.length ? { $text: { $search: tokens.join(" ") } } : {};
-          if (query.from || query.to) {
-            const range = {
-              ...(query.from ? { $gte: query.from } : {}),
-              ...(query.to ? { $lte: query.to } : {}),
-            };
-            filter.$or = [{ recordTime: range }, { recordTime: { $exists: false }, updatedAt: range }];
-          }
           const rows = await this.collection(storageId).find(filter, { projection: { _id: 0 } }).toArray();
-          return rows
-            .filter((row) => tokens.every((token) => row.searchText.includes(token)))
-            .map((row) => ({ id: row.id, storageId, updatedAt: row.updatedAt }));
+          const matched = [];
+          for (const row of rows) {
+            if (!tokens.every((token) => row.searchText.includes(token))) continue;
+            if (query.from || query.to) {
+              let time = row.recordTime;
+              if (!time && (row.observedAt || row.fedAt || row.createdAt)) {
+                time = row.observedAt || row.fedAt || row.createdAt;
+              }
+              if (!time) {
+                const record = await this.records(storageId).findOne({ id: row.id }, { projection: { _id: 0 } });
+                time = record ? recordTime(record) : undefined;
+              }
+              if (!time || !inTimeRange(time, query.from, query.to)) continue;
+            }
+            matched.push({ id: row.id, storageId, updatedAt: row.updatedAt });
+          }
+          return matched;
         }),
       )
     )

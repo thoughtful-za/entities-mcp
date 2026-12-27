@@ -213,7 +213,7 @@ describe("entities api", () => {
       body: { type: "people", id: "ada-2", content: { name: "Ada Lovelace", mobile: "082 555 0101" } },
     });
 
-    const batchGet = await api(server, "/v1/records/get", {
+    const batchGet = await api(server, "/v1/batch/records/get", {
       method: "POST",
       token: server.token,
       body: { ids: ["ada", "missing"] },
@@ -267,7 +267,7 @@ describe("entities api", () => {
     const unmerge = await api(server, "/v1/records/ada/unmerge", { method: "POST", token: server.token });
     assert.ok([200, 400, 404].includes(unmerge.status));
 
-    const batchDelete = await api(server, "/v1/records/delete", {
+    const batchDelete = await api(server, "/v1/batch/records/delete", {
       method: "POST",
       token: server.token,
       body: { ids: ["ada-2"] },
@@ -297,6 +297,10 @@ describe("entities api", () => {
     assert.ok(((history.parsed as { versions: unknown[] }).versions.length) >= 1);
     const deleted = await callTool(server.url, server.token, "delete_entities", { ids: ["alan"] });
     assert.equal((deleted.parsed as { results: Array<{ status: string }> }).results[0]?.status, "deleted");
+    const badCursor = Buffer.from("{}", "utf8").toString("base64url");
+    const listedBad = await callTool(server.url, server.token, "list_entities", { type: "people", cursor: badCursor });
+    assert.equal(listedBad.result?.isError, true);
+    assert.equal((listedBad.parsed as { code: string }).code, "invalid_cursor");
   });
 
   it("rejects invalid cursors, malformed paths, and wrong methods", async () => {
@@ -322,6 +326,29 @@ describe("entities api", () => {
     assert.equal(wrong.status, 405);
     assert.match(wrong.headers.get("allow") ?? "", /GET/);
     assert.match(wrong.headers.get("allow") ?? "", /HEAD/);
+  });
+
+  it("reads, updates, and deletes records whose ids are get or delete", async () => {
+    server = await startTestServer();
+    for (const id of ["get", "delete"]) {
+      const stored = await api(server, "/v1/records", {
+        method: "POST",
+        token: server.token,
+        body: { type: "people", id, content: `Record ${id}` },
+      });
+      assert.equal(stored.status, 201);
+      const got = await api(server, `/v1/records/${id}`, { token: server.token });
+      assert.equal(got.status, 200);
+      assert.equal((got.body as { record: { id: string } }).record.id, id);
+      const updated = await api(server, `/v1/records/${id}`, {
+        method: "PATCH",
+        token: server.token,
+        body: { content: `Updated ${id}` },
+      });
+      assert.equal(updated.status, 200);
+      const deleted = await api(server, `/v1/records/${id}`, { method: "DELETE", token: server.token });
+      assert.equal(deleted.status, 200);
+    }
   });
 
   it("supports HEAD on public and authenticated GET routes", async () => {

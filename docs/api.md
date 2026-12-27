@@ -75,8 +75,8 @@ curl -sS "https://mcp.example.com/v1/search?query=lovelace&type=people" \
 | POST | `/v1/types/{type}/aliases` | Add an alias |
 | POST | `/v1/records` | Store one record or a batch |
 | GET | `/v1/records?type=` | List records of one type with an opaque cursor |
-| POST | `/v1/records/get` | Get several records by id |
-| POST | `/v1/records/delete` | Delete several records by id |
+| POST | `/v1/batch/records/get` | Get several records by id |
+| POST | `/v1/batch/records/delete` | Delete several records by id |
 | GET | `/v1/records/{id}` | Get one record |
 | PATCH | `/v1/records/{id}` | Update one record |
 | DELETE | `/v1/records/{id}` | Delete one record |

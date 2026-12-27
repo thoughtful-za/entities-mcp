@@ -184,14 +184,14 @@ export class EntitiesApi {
         }
         return respond(json(200, listed));
       }
-      if (path === "/v1/records/get") {
+      if (path === "/v1/batch/records/get" && method === "POST") {
         const payload = asObject(parseJson(body));
         if (!Array.isArray(payload.ids) || payload.ids.some((id) => typeof id !== "string")) {
           throw new AppError("empty_batch", "ids must be an array of strings");
         }
         return json(200, await this.service.getEntities(payload.ids as string[]));
       }
-      if (path === "/v1/records/delete") {
+      if (path === "/v1/batch/records/delete" && method === "POST") {
         const payload = asObject(parseJson(body));
         if (!Array.isArray(payload.ids) || payload.ids.some((id) => typeof id !== "string")) {
           throw new AppError("empty_batch", "ids must be an array of strings");
