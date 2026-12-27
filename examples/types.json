@@ -1,0 +1,16 @@
+[
+  {
+    "name": "people",
+    "description": "A person",
+    "aliases": ["person", "human"]
+  },
+  {
+    "name": "organization",
+    "description": "A company, team, or other group",
+    "aliases": ["org", "company"]
+  },
+  {
+    "name": "product",
+    "description": "A product, service, or offering"
+  }
+]

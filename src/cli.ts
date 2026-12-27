@@ -1,0 +1,143 @@
+#!/usr/bin/env node
+import { readFileSync } from "node:fs";
+import { generateAccessKey, hashKey } from "./auth.js";
+import { loadConfig } from "./config.js";
+import { isValidTypeName, normalizeTypeName } from "./normalize.js";
+import { createStore } from "./store/index.js";
+
+function usage(): never {
+  console.error(`Usage:
+  entities-mcp keys issue --name <client>
+  entities-mcp keys list
+  entities-mcp keys revoke --name <client>
+  entities-mcp types seed --file <path>
+  entities-mcp types seed --name <type> [--description <text>] [--alias <alias>]
+  entities-mcp types list
+`);
+  process.exit(1);
+}
+
+function arg(flag: string): string | undefined {
+  const index = process.argv.indexOf(flag);
+  if (index === -1) return undefined;
+  return process.argv[index + 1];
+}
+
+function args(flag: string): string[] {
+  const values: string[] = [];
+  for (let i = 0; i < process.argv.length; i += 1) {
+    if (process.argv[i] === flag && process.argv[i + 1]) values.push(process.argv[i + 1]);
+  }
+  return values;
+}
+
+async function main() {
+  const [, , group, action] = process.argv;
+  if (!group || !action) usage();
+
+  const config = loadConfig();
+  const store = createStore(config);
+
+  try {
+    if (group === "keys" && action === "issue") {
+      const name = arg("--name");
+      if (!name) usage();
+      const existing = (await store.listKeys()).find((key) => key.name === name && !key.revokedAt);
+      if (existing) {
+        throw new Error(`An active key named "${name}" already exists. Revoke it first.`);
+      }
+      const token = generateAccessKey();
+      await store.putKey({
+        name,
+        hash: hashKey(token),
+        createdAt: new Date().toISOString(),
+        revokedAt: null,
+      });
+      console.log(`Issued key for ${name}`);
+      console.log("Store this token now. It will not be shown again.");
+      console.log(token);
+      return;
+    }
+
+    if (group === "keys" && action === "list") {
+      const keys = await store.listKeys();
+      if (keys.length === 0) {
+        console.log("No keys");
+        return;
+      }
+      for (const key of keys) {
+        const state = key.revokedAt ? `revoked ${key.revokedAt}` : "active";
+        console.log(`${key.name}\t${state}\tcreated ${key.createdAt}`);
+      }
+      return;
+    }
+
+    if (group === "keys" && action === "revoke") {
+      const name = arg("--name");
+      if (!name) usage();
+      const revoked = await store.revokeKey(name);
+      if (!revoked) throw new Error(`No active key named "${name}"`);
+      console.log(`Revoked key ${name}`);
+      return;
+    }
+
+    if (group === "types" && action === "list") {
+      const types = await store.listTypes();
+      if (types.length === 0) {
+        console.log("No types");
+        return;
+      }
+      for (const type of types) {
+        const aliases = type.aliases.length ? ` aliases=${type.aliases.join(",")}` : "";
+        console.log(`${type.name}\tcount=${type.count}${aliases}\t${type.description}`);
+      }
+      return;
+    }
+
+    if (group === "types" && action === "seed") {
+      const file = arg("--file");
+      const seeds: Array<{ name: string; description?: string; aliases?: string[] }> = [];
+      if (file) {
+        const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
+        if (!Array.isArray(parsed)) throw new Error("Seed file must be a JSON array");
+        for (const item of parsed) {
+          if (!item || typeof item !== "object" || typeof (item as { name?: unknown }).name !== "string") {
+            throw new Error("Each seed entry must include a name");
+          }
+          seeds.push(item as { name: string; description?: string; aliases?: string[] });
+        }
+      } else {
+        const name = arg("--name");
+        if (!name) usage();
+        seeds.push({
+          name,
+          description: arg("--description"),
+          aliases: args("--alias"),
+        });
+      }
+
+      for (const seed of seeds) {
+        const name = normalizeTypeName(seed.name);
+        if (!isValidTypeName(name)) throw new Error(`Invalid type name: ${seed.name}`);
+        const aliases = (seed.aliases ?? []).map((alias) => normalizeTypeName(alias));
+        const existing = await store.resolveType(name);
+        if (existing) {
+          console.log(`Type ${name} already exists`);
+          continue;
+        }
+        await store.createType({ name, description: seed.description, aliases });
+        console.log(`Seeded type ${name}`);
+      }
+      return;
+    }
+
+    usage();
+  } finally {
+    await store.close();
+  }
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : "CLI failed");
+  process.exit(1);
+});
