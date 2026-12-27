@@ -213,12 +213,22 @@ class MemoryRecords implements RecordStorage {
     return structuredClone(record);
   }
 
-  async listAll(storageId: string, cursor?: string, limit = 50): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
-    const offset = decodeCursor<{ offset: number }>(cursor)?.offset ?? 0;
-    const items = [...(this.units.get(storageId)?.values() ?? [])].sort((a, b) => a.id.localeCompare(b.id));
-    const page = items.slice(offset, offset + limit).map((item) => structuredClone(item));
-    const next = offset + page.length;
-    return { items: page, nextCursor: next < items.length ? encodeCursor({ offset: next }) : undefined };
+  async listAll(
+    storageId: string,
+    cursor?: string,
+    limit = 50,
+    filter?: { from?: string; to?: string },
+  ): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
+    const after = decodeCursor<{ id: string }>(cursor)?.id ?? "";
+    const items = [...(this.units.get(storageId)?.values() ?? [])]
+      .filter((record) => record.id > after)
+      .filter((record) => inTimeRange(recordTime(record), filter?.from, filter?.to))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    const page = items.slice(0, limit).map((item) => structuredClone(item));
+    return {
+      items: page,
+      nextCursor: items.length > page.length && page.length > 0 ? encodeCursor({ id: page[page.length - 1]!.id }) : undefined,
+    };
   }
 
   async close(): Promise<void> {}

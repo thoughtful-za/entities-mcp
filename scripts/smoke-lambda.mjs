@@ -10,13 +10,17 @@ if (build.status !== 0) {
 }
 
 const built = join(process.cwd(), "dist", "lambda", "worker.js");
+const builtApi = join(process.cwd(), "dist", "lambda", "lambda.js");
 const unrelated = mkdtempSync(join(tmpdir(), "entities-lambda-smoke-"));
 const bundle = join(unrelated, "worker.cjs");
+const apiBundle = join(unrelated, "lambda.cjs");
 copyFileSync(built, bundle);
+copyFileSync(builtApi, apiBundle);
 process.chdir(unrelated);
 
 const require = createRequire(join(unrelated, "smoke.cjs"));
 const worker = require(bundle);
+const api = require(apiBundle);
 if (typeof worker.loadShippedSkills !== "function" || typeof worker.smokeOrganize !== "function") {
   throw new Error("Lambda bundle is missing smoke exports");
 }
@@ -35,6 +39,15 @@ if (!result.skills.includes("people")) {
   throw new Error("Bundled organizer job did not load the people skill");
 }
 
+if (typeof api.smokeApi !== "function") {
+  throw new Error("Lambda API bundle is missing smokeApi");
+}
+const apiSmoke = await api.smokeApi();
+if (apiSmoke.openapi !== 200 || apiSmoke.types !== 200 || apiSmoke.docs !== 200) {
+  throw new Error(`Bundled API route failed: ${JSON.stringify(apiSmoke)}`);
+}
+
 console.log(`Lambda smoke passed from ${unrelated}`);
 console.log(`Skills: ${ids.join(", ")}`);
 console.log(`Organizer status: ${result.status}`);
+console.log(`API smoke: openapi=${apiSmoke.openapi} types=${apiSmoke.types} docs=${apiSmoke.docs}`);

@@ -206,6 +206,7 @@ class MongoRecords implements RecordStorage {
 
   async ensureUnit(storageId: string): Promise<void> {
     await this.collection(storageId).createIndex({ id: 1 }, { unique: true });
+    await this.collection(storageId).createIndex({ recordTime: 1, id: 1 });
   }
 
   async dropUnit(storageId: string): Promise<void> {
@@ -215,12 +216,13 @@ class MongoRecords implements RecordStorage {
   async putMany(storageId: string, records: EntityRecord[]): Promise<void> {
     await this.ensureUnit(storageId);
     for (const record of records) {
-      await this.collection(storageId).updateOne({ id: record.id }, { $set: record }, { upsert: true });
+      await this.collection(storageId).updateOne({ id: record.id }, { $set: { ...record, recordTime: recordTime(record) } }, { upsert: true });
     }
   }
 
   async get(storageId: string, id: string): Promise<EntityRecord | null> {
-    return this.collection(storageId).findOne({ id }, { projection: { _id: 0 } });
+    const item = await this.collection(storageId).findOne({ id }, { projection: { _id: 0, recordTime: 0 } });
+    return item;
   }
 
   async delete(storageId: string, id: string): Promise<EntityRecord | null> {
@@ -230,10 +232,23 @@ class MongoRecords implements RecordStorage {
     return existing;
   }
 
-  async listAll(storageId: string, cursor?: string, limit = 50): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
+  async listAll(
+    storageId: string,
+    cursor?: string,
+    limit = 50,
+    filter?: { from?: string; to?: string },
+  ): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
+    await this.ensureUnit(storageId);
     const after = decodeCursor<{ id: string }>(cursor)?.id;
+    const query: Record<string, unknown> = after ? { id: { $gt: after } } : {};
+    if (filter?.from || filter?.to) {
+      query.recordTime = {
+        ...(filter.from ? { $gte: filter.from } : {}),
+        ...(filter.to ? { $lte: filter.to } : {}),
+      };
+    }
     const items = await this.collection(storageId)
-      .find(after ? { id: { $gt: after } } : {}, { projection: { _id: 0 } })
+      .find(query, { projection: { _id: 0, recordTime: 0 } })
       .sort({ id: 1 })
       .limit(limit)
       .toArray();

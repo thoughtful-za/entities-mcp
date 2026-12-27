@@ -17,6 +17,7 @@ Coming next: matching methods kept as versioned skills for each type, several AI
 - AI usage instructions: https://entitiesmcp.com/ai-instructions.md
 - Site: https://entitiesmcp.com/
 - Source: https://github.com/thoughtful-za/entities-mcp
+- JSON API: `/v1` on a running server, with the OpenAPI spec at `/v1/openapi.json`
 
 ## Notes
 

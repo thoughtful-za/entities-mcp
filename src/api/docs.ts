@@ -1,0 +1,51 @@
+import { API_ROUTES } from "./routes.js";
+
+export function renderDocsPage(): string {
+  const rows = API_ROUTES.map(
+    (route) =>
+      `<tr><td><code>${route.method}</code></td><td><code>${route.path}</code></td><td>${route.auth ? "Bearer key" : "Public"}</td><td>${route.summary}</td></tr>`,
+  ).join("");
+
+  return `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Entities API</title>
+    <style>
+      body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 2rem auto; max-width: 960px; line-height: 1.5; color: #122; }
+      code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      table { border-collapse: collapse; width: 100%; }
+      th, td { border-bottom: 1px solid #ccd; text-align: left; padding: 0.45rem 0.4rem; vertical-align: top; }
+      .note { background: #f4f7fb; padding: 0.8rem 1rem; }
+    </style>
+  </head>
+  <body>
+    <h1>Entities API</h1>
+    <p>This is the JSON API for the Entities store. It uses the same bearer keys, rate limits, and size limits as <code>/mcp</code>. Keys are issued with the operator CLI.</p>
+    <p class="note">This page and <a href="/v1/openapi.json"><code>/v1/openapi.json</code></a> contain no stored records. Every other <code>/v1</code> route needs <code>Authorization: Bearer</code> and a valid key.</p>
+    <h2>Auth and limits</h2>
+    <ul>
+      <li>Send <code>Authorization: Bearer</code> with an issued key.</li>
+      <li>If the operator configured an origin secret, send that header too.</li>
+      <li>Oversized bodies return HTTP 413. Keys over the per-minute limit return HTTP 429 with <code>Retry-After</code>.</li>
+      <li>Errors use <code>{ "error": { "code", "message", "retryable" } }</code>.</li>
+    </ul>
+    <h2>Type negotiation</h2>
+    <p>If a write uses an unknown type and <code>create_type</code> is not true, nothing is stored. The API returns HTTP 409 with code <code>type_negotiation_required</code> and the current type list so the client can resubmit.</p>
+    <h2>Routes</h2>
+    <table>
+      <thead><tr><th>Method</th><th>Path</th><th>Auth</th><th>Purpose</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <h2>Examples</h2>
+    <pre>curl -sS https://mcp.example.com/v1/types \\
+  -H "Authorization: Bearer ent_replace_with_issued_key"</pre>
+    <pre>curl -sS https://mcp.example.com/v1/records \\
+  -H "Authorization: Bearer ent_replace_with_issued_key" \\
+  -H "content-type: application/json" \\
+  -d '{"type":"people","content":"Ada Lovelace"}'</pre>
+    <p>The machine-readable specification is at <a href="/v1/openapi.json"><code>/v1/openapi.json</code></a>.</p>
+  </body>
+</html>`;
+}
