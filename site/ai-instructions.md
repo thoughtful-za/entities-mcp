@@ -250,7 +250,7 @@ Default limits, unless the operator changed them:
 - Rate limit: 120 requests per client key per minute
 - Search page size: default 20, maximum 100
 
-Tool error codes include `invalid_type`, `empty_batch`, `batch_too_large`, `record_too_large`, `duplicate_id`, `id_exists`, `type_exists`, `alias_exists`, `type_not_found` and `not_found`.
+Tool error codes include `invalid_type`, `empty_batch`, `batch_too_large`, `record_too_large`, `duplicate_id`, `id_exists`, `type_exists`, `alias_exists`, `type_not_found`, `not_found` and `search_unavailable`. A `search_unavailable` error is retryable.
 
 ## How to set up a new server
 
@@ -270,5 +270,9 @@ Other operator commands:
 - `npx tsx src/cli.ts keys list`
 - `npx tsx src/cli.ts keys revoke --name local-agent`
 - `npx tsx src/cli.ts types list`
+- `npx tsx src/cli.ts index rebuild`
+- `npx tsx src/cli.ts index rebuild --type people`
 
-The same project can run on AWS Lambda with DynamoDB. See the repository README for the table layout, environment variables and the Lambda zip build. Do not put real keys in client config examples.
+Storage is chosen with `STORE`: `sqlite`, `memory`, `dynamodb` or `mongodb`. Each type gets its own table, collection or index. Search for one type touches only that type. If search returns `search_unavailable` with `retryable` true, wait 10 to 30 seconds and retry.
+
+The same project can run on AWS Lambda with DynamoDB and OpenSearch Serverless. See the repository README for names, environment variables, IAM permissions and the Lambda zip build. Do not put real keys in client config examples.

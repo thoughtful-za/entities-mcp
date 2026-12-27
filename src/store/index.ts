@@ -1,13 +1,38 @@
 import type { AppConfig } from "../config.js";
-import { DynamoStore } from "./dynamodb.js";
+import { CompositeStore } from "./facade.js";
+import { createDynamoClients, DynamoRecords, DynamoRegistry, ensureRegistryTable } from "./dynamodb.js";
 import { MemoryStore } from "./memory.js";
+import { MongoStore } from "./mongodb.js";
+import { OpenSearchIndex } from "./opensearch.js";
 import { SqliteStore } from "./sqlite.js";
 import type { Store } from "./types.js";
 
 export type { Store } from "./types.js";
+export type { RecordStorage, Registry, SearchIndex } from "./interfaces.js";
 
-export function createStore(config: AppConfig): Store {
+export async function createStore(config: AppConfig): Promise<Store> {
   if (config.store === "memory") return new MemoryStore();
   if (config.store === "sqlite") return new SqliteStore(config.sqlitePath);
-  return new DynamoStore(config.dynamodbTable, config.awsRegion);
+  if (config.store === "mongodb") {
+    if (!config.mongodbUri) throw new Error("MONGODB_URI is required when STORE=mongodb");
+    return MongoStore.connect(config.mongodbUri, config.mongodbDb, config.resourcePrefix);
+  }
+  if (config.store === "dynamodb") {
+    if (!config.opensearchEndpoint) throw new Error("OPENSEARCH_ENDPOINT is required when STORE=dynamodb");
+    if (!config.awsRegion) throw new Error("AWS_REGION is required when STORE=dynamodb");
+    const { client, doc } = createDynamoClients(config.awsRegion);
+    await ensureRegistryTable(client, config.registryTable);
+    return new CompositeStore(
+      new DynamoRegistry(doc, config.registryTable),
+      new DynamoRecords(client, doc, config.resourcePrefix),
+      new OpenSearchIndex({
+        endpoint: config.opensearchEndpoint,
+        region: config.awsRegion,
+        prefix: config.resourcePrefix,
+        timeoutMs: config.opensearchTimeoutMs,
+        retries: config.opensearchRetries,
+      }),
+    );
+  }
+  throw new Error("STORE must be memory, sqlite, dynamodb, or mongodb");
 }

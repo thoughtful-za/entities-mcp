@@ -1,4 +1,4 @@
-export type StoreKind = "memory" | "sqlite" | "dynamodb";
+export type StoreKind = "memory" | "sqlite" | "dynamodb" | "mongodb";
 
 export interface InitialType {
   name: string;
@@ -9,7 +9,14 @@ export interface InitialType {
 export interface AppConfig {
   store: StoreKind;
   sqlitePath: string;
+  resourcePrefix: string;
+  registryTable: string;
   dynamodbTable: string;
+  mongodbUri: string;
+  mongodbDb: string;
+  opensearchEndpoint: string;
+  opensearchTimeoutMs: number;
+  opensearchRetries: number;
   awsRegion: string | undefined;
   host: string;
   port: number;
@@ -39,8 +46,8 @@ function readInt(name: string, fallback: number): number {
 
 function readStore(): StoreKind {
   const raw = (process.env.STORE ?? "sqlite").toLowerCase();
-  if (raw === "memory" || raw === "sqlite" || raw === "dynamodb") return raw;
-  throw new Error("STORE must be memory, sqlite, or dynamodb");
+  if (raw === "memory" || raw === "sqlite" || raw === "dynamodb" || raw === "mongodb") return raw;
+  throw new Error("STORE must be memory, sqlite, dynamodb, or mongodb");
 }
 
 function readInitialTypes(): InitialType[] {
@@ -76,10 +83,21 @@ function readLogLevel(): AppConfig["logLevel"] {
 
 export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const mcpPath = process.env.MCP_PATH ?? "/mcp";
+  const store = readStore();
+  const resourcePrefix = (process.env.RESOURCE_PREFIX ?? "entities").toLowerCase();
+  const registryTable = process.env.REGISTRY_TABLE || process.env.DYNAMODB_TABLE || `${resourcePrefix}-registry`;
+  const defaultBatch = store === "dynamodb" ? 40 : 50;
   const config: AppConfig = {
-    store: readStore(),
+    store,
     sqlitePath: process.env.SQLITE_PATH ?? "./data/entities.db",
-    dynamodbTable: process.env.DYNAMODB_TABLE ?? "",
+    resourcePrefix,
+    registryTable,
+    dynamodbTable: registryTable,
+    mongodbUri: process.env.MONGODB_URI ?? "",
+    mongodbDb: process.env.MONGODB_DB ?? "entities",
+    opensearchEndpoint: process.env.OPENSEARCH_ENDPOINT ?? "",
+    opensearchTimeoutMs: readInt("OPENSEARCH_TIMEOUT_MS", 35000),
+    opensearchRetries: readInt("OPENSEARCH_RETRIES", 3),
     awsRegion: process.env.AWS_REGION,
     host: process.env.HOST ?? "127.0.0.1",
     port: readInt("PORT", 3000),
@@ -88,7 +106,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     originSecretHeader: (process.env.ORIGIN_SECRET_HEADER ?? "x-origin-secret").toLowerCase(),
     originSecretArn: process.env.ORIGIN_SECRET_ARN || undefined,
     maxRecordBytes: readInt("MAX_RECORD_BYTES", 65536),
-    maxBatchSize: Math.min(readInt("MAX_BATCH_SIZE", 50), 90),
+    maxBatchSize: Math.min(readInt("MAX_BATCH_SIZE", defaultBatch), store === "dynamodb" ? 40 : 90),
     maxRequestBytes: readInt("MAX_REQUEST_BYTES", 1_048_576),
     rateLimitPerMinute: readInt("RATE_LIMIT_PER_MINUTE", 120),
     searchDefaultLimit: readInt("SEARCH_DEFAULT_LIMIT", 20),

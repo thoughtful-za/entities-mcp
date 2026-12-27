@@ -229,7 +229,7 @@
             </table>
           </div>
           <p>Default limits, unless the operator changed them: record size 65536 bytes, batch size 50 records with a hard cap of 90, request size 1048576 bytes, 120 requests per client key per minute, search page size default 20 and maximum 100.</p>
-          <p>Tool error codes include <code>invalid_type</code>, <code>empty_batch</code>, <code>batch_too_large</code>, <code>record_too_large</code>, <code>duplicate_id</code>, <code>id_exists</code>, <code>type_exists</code>, <code>alias_exists</code>, <code>type_not_found</code> and <code>not_found</code>.</p>
+          <p>Tool error codes include <code>invalid_type</code>, <code>empty_batch</code>, <code>batch_too_large</code>, <code>record_too_large</code>, <code>duplicate_id</code>, <code>id_exists</code>, <code>type_exists</code>, <code>alias_exists</code>, <code>type_not_found</code>, <code>not_found</code> and <code>search_unavailable</code>. A <code>search_unavailable</code> error is retryable.</p>
 
           <h3>Set up a new server</h3>
           <ol>
@@ -240,7 +240,7 @@
             <li>Start the server: <code>STORE=sqlite SQLITE_PATH=./data/entities.db npm start</code></li>
             <li>Connect a client to <code>http://127.0.0.1:3000/mcp</code> with the issued bearer key.</li>
           </ol>
-          <p>If no keys exist, the server fails closed and rejects every MCP request. Other operator commands: <code>keys list</code>, <code>keys revoke --name local-agent</code> and <code>types list</code>. The same project can run on AWS Lambda with DynamoDB. See the repository README for the table layout, environment variables and the Lambda zip build. Do not put real keys in client config examples.</p>
+          <p>If no keys exist, the server fails closed and rejects every MCP request. Other operator commands: <code>keys list</code>, <code>keys revoke --name local-agent</code>, <code>types list</code> and <code>index rebuild</code>. Storage is chosen with <code>STORE</code>: <code>sqlite</code>, <code>memory</code>, <code>dynamodb</code> or <code>mongodb</code>. Each type gets its own table, collection or index. If search returns <code>search_unavailable</code> with <code>retryable</code> true, wait 10 to 30 seconds and retry. The same project can run on AWS Lambda with DynamoDB and OpenSearch Serverless. See the repository README for names, environment variables, IAM permissions and the Lambda zip build. Do not put real keys in client config examples.</p>
         </div>
       </section>
     </main>

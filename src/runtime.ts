@@ -14,7 +14,7 @@ export interface Runtime {
 export async function createRuntime(overrides: Partial<AppConfig> = {}, storeOverride?: Store): Promise<Runtime> {
   const config = loadConfig(overrides);
   setLogLevel(config.logLevel);
-  const store = storeOverride ?? createStore(config);
+  const store = storeOverride ?? (await createStore(config));
   if (config.initialTypes.length > 0) {
     await store.seedTypes(
       config.initialTypes.map((type) => {

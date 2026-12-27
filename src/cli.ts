@@ -13,6 +13,7 @@ function usage(): never {
   entities-mcp types seed --file <path>
   entities-mcp types seed --name <type> [--description <text>] [--alias <alias>]
   entities-mcp types list
+  entities-mcp index rebuild [--type <type>]
 `);
   process.exit(1);
 }
@@ -36,7 +37,7 @@ async function main() {
   if (!group || !action) usage();
 
   const config = loadConfig();
-  const store = createStore(config);
+  const store = await createStore(config);
 
   try {
     if (group === "keys" && action === "issue") {
@@ -91,6 +92,13 @@ async function main() {
         const aliases = type.aliases.length ? ` aliases=${type.aliases.join(",")}` : "";
         console.log(`${type.name}\tcount=${type.count}${aliases}\t${type.description}`);
       }
+      return;
+    }
+
+    if (group === "index" && action === "rebuild") {
+      if (!store.rebuildIndex) throw new Error("This store cannot rebuild a search index");
+      const result = await store.rebuildIndex(arg("--type"));
+      console.log(`Rebuilt indexes for: ${result.rebuilt.join(", ") || "(none)"}`);
       return;
     }
 

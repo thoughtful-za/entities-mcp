@@ -1,0 +1,259 @@
+import { AppError } from "../errors.js";
+import type {
+  EntityRecord,
+  KeyRecord,
+  SearchQuery,
+  SearchResult,
+  StoreBatchInput,
+  TypeRecord,
+} from "../types.js";
+import type { RecordStorage, Registry, SearchIndex, TypeStorageInfo } from "./interfaces.js";
+import { newStorageId } from "./names.js";
+import type { Store } from "./types.js";
+
+function withType(record: EntityRecord, typeName: string): EntityRecord {
+  return { ...record, type: typeName };
+}
+
+export class CompositeStore implements Store {
+  constructor(
+    private registry: Registry,
+    private records: RecordStorage,
+    private searchIndex: SearchIndex,
+  ) {}
+
+  private async toTypeRecord(info: TypeStorageInfo): Promise<TypeRecord> {
+    return {
+      name: info.name,
+      description: info.description,
+      aliases: info.aliases,
+      count: await this.registry.getCount(info.storageId),
+      createdAt: info.createdAt,
+      updatedAt: info.updatedAt,
+    };
+  }
+
+  async listTypes(): Promise<TypeRecord[]> {
+    const types = await this.registry.listTypes();
+    const records = await Promise.all(types.map((type) => this.toTypeRecord(type)));
+    return records.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async getType(name: string): Promise<TypeRecord | null> {
+    const type = await this.registry.getType(name);
+    return type ? this.toTypeRecord(type) : null;
+  }
+
+  async resolveType(nameOrAlias: string): Promise<TypeRecord | null> {
+    const type = await this.registry.resolveType(nameOrAlias);
+    return type ? this.toTypeRecord(type) : null;
+  }
+
+  async createType(input: { name: string; description?: string; aliases?: string[] }): Promise<TypeRecord> {
+    if (await this.registry.resolveType(input.name)) {
+      throw new AppError("type_exists", `Type or alias "${input.name}" already exists`);
+    }
+    const storageId = newStorageId();
+    await this.records.ensureUnit(storageId);
+    await this.searchIndex.ensureIndex(storageId);
+    const created = await this.registry.createType({ ...input, storageId });
+    return this.toTypeRecord(created);
+  }
+
+  async addAlias(typeName: string, alias: string): Promise<TypeRecord> {
+    return this.toTypeRecord(await this.registry.addAlias(typeName, alias));
+  }
+
+  async renameOrMergeType(from: string, to: string): Promise<TypeRecord> {
+    const source = await this.registry.getType(from);
+    if (!source) throw new AppError("type_not_found", `Type "${from}" was not found`);
+    if (from === to) return this.toTypeRecord(source);
+
+    const target = await this.registry.getType(to);
+    if (!target) {
+      const renamed = await this.registry.renameType(from, to);
+      return this.toTypeRecord(renamed);
+    }
+
+    let cursor: string | undefined;
+    do {
+      const page = await this.records.listAll(source.storageId, cursor, 50);
+      if (page.items.length > 0) {
+        const moved = page.items.map((item) => withType(item, target.name));
+        await this.records.putMany(target.storageId, moved);
+        await this.searchIndex.indexMany(target.storageId, moved);
+        await this.registry.putIds(moved.map((item) => ({ id: item.id, typeName: target.name, storageId: target.storageId })));
+        await this.registry.adjustCount(target.storageId, moved.length);
+        for (const item of page.items) {
+          await this.records.delete(source.storageId, item.id);
+          await this.searchIndex.deleteDoc(source.storageId, item.id);
+        }
+        await this.registry.adjustCount(source.storageId, -page.items.length);
+      }
+      cursor = page.nextCursor;
+    } while (cursor);
+
+    for (const alias of source.aliases) {
+      await this.registry.addAlias(target.name, alias);
+    }
+    await this.registry.addAlias(target.name, source.name);
+    await this.registry.deleteType(source.name);
+    await this.records.dropUnit(source.storageId);
+    await this.searchIndex.dropIndex(source.storageId);
+    return this.toTypeRecord((await this.registry.getType(target.name))!);
+  }
+
+  async storeBatch(input: StoreBatchInput): Promise<void> {
+    let type = input.createType
+      ? await this.registry.getType(input.createType.name)
+      : await this.registry.resolveType(input.typeName);
+
+    if (!type && input.createType) {
+      await this.createType(input.createType);
+      type = await this.registry.getType(input.createType.name);
+    }
+    if (!type) throw new AppError("type_not_found", `Type "${input.typeName}" was not found`);
+
+    if (input.addAlias) {
+      await this.registry.addAlias(type.name, input.addAlias);
+    }
+
+    const records = input.records.map((record) => withType(record, type!.name));
+    await this.records.ensureUnit(type.storageId);
+    await this.searchIndex.ensureIndex(type.storageId);
+    await this.records.putMany(type.storageId, records);
+    await this.registry.putIds(records.map((record) => ({ id: record.id, typeName: type!.name, storageId: type!.storageId })));
+    await this.registry.adjustCount(type.storageId, records.length);
+    try {
+      await this.searchIndex.indexMany(type.storageId, records);
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError(
+        "search_unavailable",
+        "Records were stored, but the search index could not be updated. Retry the search later or rebuild the index.",
+        503,
+        true,
+      );
+    }
+  }
+
+  async getEntity(id: string): Promise<EntityRecord | null> {
+    const location = await this.registry.lookupId(id);
+    if (!location) return null;
+    const type = await this.registry.getType(location.typeName) ?? await this.registry.resolveType(location.typeName);
+    const record = await this.records.get(location.storageId, id);
+    if (!record) return null;
+    return withType(record, type?.name ?? location.typeName);
+  }
+
+  async updateEntity(record: EntityRecord, previousType: string): Promise<void> {
+    const location = await this.registry.lookupId(record.id);
+    if (!location) throw new AppError("not_found", `Record "${record.id}" was not found`, 404);
+    const previous = await this.registry.resolveType(previousType);
+    const next = await this.registry.resolveType(record.type);
+    if (!previous || !next) throw new AppError("type_not_found", "Type was not found");
+
+    if (previous.storageId === next.storageId) {
+      await this.records.putMany(next.storageId, [withType(record, next.name)]);
+      await this.searchIndex.indexMany(next.storageId, [withType(record, next.name)]);
+      return;
+    }
+
+    await this.records.putMany(next.storageId, [withType(record, next.name)]);
+    await this.searchIndex.indexMany(next.storageId, [withType(record, next.name)]);
+    await this.records.delete(previous.storageId, record.id);
+    await this.searchIndex.deleteDoc(previous.storageId, record.id);
+    await this.registry.putIds([{ id: record.id, typeName: next.name, storageId: next.storageId }]);
+    await this.registry.adjustCount(previous.storageId, -1);
+    await this.registry.adjustCount(next.storageId, 1);
+  }
+
+  async deleteEntity(id: string): Promise<EntityRecord | null> {
+    const location = await this.registry.lookupId(id);
+    if (!location) return null;
+    const deleted = await this.records.delete(location.storageId, id);
+    if (!deleted) return null;
+    await this.searchIndex.deleteDoc(location.storageId, id);
+    await this.registry.deleteId(id);
+    await this.registry.adjustCount(location.storageId, -1);
+    const type = await this.registry.getType(location.typeName);
+    return withType(deleted, type?.name ?? location.typeName);
+  }
+
+  async search(query: SearchQuery): Promise<SearchResult> {
+    const types = query.type
+      ? [await this.registry.resolveType(query.type)].filter((type): type is TypeStorageInfo => Boolean(type))
+      : await this.registry.listTypes();
+    if (query.type && types.length === 0) return { items: [] };
+
+    const hits = await this.searchIndex.search(
+      types.map((type) => type.storageId),
+      query,
+    );
+    const byStorage = new Map(types.map((type) => [type.storageId, type]));
+    const items: EntityRecord[] = [];
+    for (const hit of hits.hits) {
+      const record = await this.records.get(hit.storageId, hit.id);
+      const type = byStorage.get(hit.storageId);
+      if (record && type) items.push(withType(record, type.name));
+    }
+    return { items, nextCursor: hits.nextCursor };
+  }
+
+  async rebuildIndex(typeName?: string): Promise<{ rebuilt: string[] }> {
+    const types = typeName
+      ? [await this.registry.resolveType(typeName)].filter((type): type is TypeStorageInfo => Boolean(type))
+      : await this.registry.listTypes();
+    if (typeName && types.length === 0) {
+      throw new AppError("type_not_found", `Type "${typeName}" was not found`);
+    }
+    const rebuilt: string[] = [];
+    for (const type of types) {
+      await this.searchIndex.ensureIndex(type.storageId);
+      await this.searchIndex.clearIndex(type.storageId);
+      let cursor: string | undefined;
+      do {
+        const page = await this.records.listAll(type.storageId, cursor, 50);
+        if (page.items.length > 0) {
+          await this.searchIndex.indexMany(
+            type.storageId,
+            page.items.map((item) => withType(item, type.name)),
+          );
+        }
+        cursor = page.nextCursor;
+      } while (cursor);
+      rebuilt.push(type.name);
+    }
+    return { rebuilt };
+  }
+
+  listKeys(): Promise<KeyRecord[]> {
+    return this.registry.listKeys();
+  }
+
+  putKey(record: KeyRecord): Promise<void> {
+    return this.registry.putKey(record);
+  }
+
+  revokeKey(name: string): Promise<boolean> {
+    return this.registry.revokeKey(name);
+  }
+
+  consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean> {
+    return this.registry.consumeRateLimit(client, windowId, limit);
+  }
+
+  async seedTypes(types: Array<{ name: string; description?: string; aliases?: string[] }>): Promise<void> {
+    const existing = await this.registry.listTypes();
+    if (existing.length > 0) return;
+    for (const type of types) {
+      await this.createType(type);
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.searchIndex.close();
+    await this.records.close();
+    await this.registry.close();
+  }
+}

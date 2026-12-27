@@ -3,7 +3,7 @@ import { loadConfig } from "./config.js";
 import { createHttpApp, resolveOriginSecret } from "./http.js";
 import { setLogLevel, log } from "./log.js";
 import { isValidTypeName, normalizeTypeName } from "./normalize.js";
-import { DynamoStore } from "./store/dynamodb.js";
+import { createStore } from "./store/index.js";
 
 let runtimePromise:
   | Promise<{
@@ -14,7 +14,7 @@ let runtimePromise:
 async function getApp() {
   const config = loadConfig({ store: "dynamodb" });
   setLogLevel(config.logLevel);
-  const store = new DynamoStore(config.dynamodbTable, config.awsRegion);
+  const store = await createStore(config);
   if (config.initialTypes.length > 0) {
     await store.seedTypes(
       config.initialTypes.map((type) => {

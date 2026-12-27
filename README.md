@@ -98,7 +98,7 @@ If no keys exist, the server fails closed and rejects every MCP request.
 
 ## Operator CLI
 
-The CLI uses the same `STORE`, `SQLITE_PATH`, `DYNAMODB_TABLE`, and `AWS_REGION` settings as the server.
+The CLI uses the same store settings as the server, including `STORE`, `SQLITE_PATH`, `RESOURCE_PREFIX`, `REGISTRY_TABLE`, `OPENSEARCH_ENDPOINT`, `MONGODB_URI` and `AWS_REGION`.
 
 ```bash
 # Issue a named client key. The token is printed once.
@@ -118,11 +118,30 @@ npx tsx src/cli.ts types seed --name people --description "A person" --alias per
 
 # List types.
 npx tsx src/cli.ts types list
+
+# Rebuild search indexes from stored records.
+npx tsx src/cli.ts index rebuild
+npx tsx src/cli.ts index rebuild --type people
 ```
 
 After `npm run build`, the same commands work as `node dist/cli.js ...`.
 
 Keys are stored as SHA-256 hashes. The server compares hashes in constant time. Logs never include keys or record contents.
+
+## Storage
+
+Storage is swappable. See `docs/storage.md` for the interfaces and how to add a backend.
+
+Each type gets its own storage unit, created when the type is created:
+
+- DynamoDB: one on-demand table per type
+- OpenSearch: one index per type
+- MongoDB: one collection per type
+- SQLite: one record table and one FTS table per type
+
+A small registry holds types, aliases, id lookups, sharded counts, keys and rate limits. Type names map to a stable `storageId`. Renaming a type updates the registry only. Records are not copied. Merging into an existing type does copy records.
+
+Search for one type touches only that type. Search across types queries each type in parallel and merges the hits. DynamoDB deployments search with OpenSearch and never scan a type table for search.
 
 ## Self-host on AWS Lambda
 
@@ -132,57 +151,109 @@ The production shape is:
 - One Lambda function
 - A Lambda function URL
 - CloudFront in front, with caching disabled and all viewer headers except `Host` forwarded
-- One DynamoDB table
+- DynamoDB as the source of truth
+- OpenSearch Serverless for search
 - Optional shared secret header so direct calls to the function URL are rejected
 
-The Lambda execution role needs read and write access to the DynamoDB table, and read access to a Secrets Manager secret if you store the origin secret there. It does not need permission to create IAM resources. API Gateway, EC2, and containers are not required.
+API Gateway, EC2, and containers are not required.
 
-### DynamoDB table
+### Names
 
-Create one table with:
+With `RESOURCE_PREFIX=entities`:
 
-| Attribute | Role |
-| --- | --- |
-| `pk` (string) | Partition key |
-| `sk` (string) | Sort key, always `META` |
-| `gsi1pk` (string) | GSI partition key |
-| `gsi1sk` (string) | GSI sort key |
+- Registry table: `entities-registry`, or `REGISTRY_TABLE` if set
+- Type table: `entities-t-<storageId>`
+- Type index: `entities-t-<storageId>`
 
-Add a global secondary index named `gsi1` with partition key `gsi1pk` and sort key `gsi1sk`. Enable TTL on the `ttl` attribute so rate limit items expire.
+`storageId` is a stable id assigned when the type is created. It does not change when the type is renamed.
 
-Item layout:
+The registry table uses `pk` and `sk`. Items are types, aliases, id lookups, count shards, keys and rate limits. Enable TTL on `ttl` for rate limit items.
 
-| Item | `pk` | `sk` | Notes |
-| --- | --- | --- | --- |
-| Type | `TYPE#<name>` | `META` | `kind=type`, description, aliases, count |
-| Alias | `ALIAS#<alias>` | `META` | `kind=alias`, points at a type name |
-| Entity | `ENTITY#<id>` | `META` | `kind=entity`, content, timestamps, client names. `gsi1pk=TYPE#<name>`, `gsi1sk=ENTITY#<id>` |
-| Client key | `KEY#<name>` | `META` | `kind=key`, SHA-256 hash, created and revoked timestamps |
-| Rate limit | `RATE#<client>#<minute>` | `META` | `kind=rate`, counter, `ttl` |
+Each type table uses `id` as the partition key and stores the original content unchanged.
 
-Search reads entities from the table, or from `gsi1` when a type filter is set, then matches free text in the application.
+Each OpenSearch index maps only `id`, `search_text` and `updated_at`. Arbitrary JSON keys are not mapped.
 
-Example table creation with generic names:
+### OpenSearch Serverless
+
+Create a next-generation collection group that can scale to zero, then a search collection in that group. Use IAM and SigV4. Do not use a public username and password.
 
 ```bash
-aws dynamodb create-table \
-  --table-name entities-mcp \
-  --billing-mode PAY_PER_REQUEST \
-  --attribute-definitions \
-    AttributeName=pk,AttributeType=S \
-    AttributeName=sk,AttributeType=S \
-    AttributeName=gsi1pk,AttributeType=S \
-    AttributeName=gsi1sk,AttributeType=S \
-  --key-schema \
-    AttributeName=pk,KeyType=HASH \
-    AttributeName=sk,KeyType=RANGE \
-  --global-secondary-indexes \
-    'IndexName=gsi1,KeySchema=[{AttributeName=gsi1pk,KeyType=HASH},{AttributeName=gsi1sk,KeyType=RANGE}],Projection={ProjectionType=ALL}'
+aws opensearchserverless create-collection-group \
+  --name entities-search \
+  --generation NEXTGEN \
+  --standby-replicas ENABLED \
+  --capacity-limits '{"minIndexingCapacityInOCU":0,"maxIndexingCapacityInOCU":8,"minSearchCapacityInOCU":0,"maxSearchCapacityInOCU":8}'
 
-aws dynamodb update-time-to-live \
-  --table-name entities-mcp \
-  --time-to-live-specification Enabled=true,AttributeName=ttl
+aws opensearchserverless create-collection \
+  --name entities \
+  --type SEARCH \
+  --collection-group-name entities-search \
+  --standby-replicas ENABLED
 ```
+
+Also create encryption, network and data access policies for the collection. The first search or index request after idle can take 10 to 30 seconds. The server waits, retries, and returns a retryable `search_unavailable` error if the collection is still waking.
+
+Set `OPENSEARCH_ENDPOINT` to the collection endpoint.
+
+### IAM permissions
+
+Use a name prefix such as `entities`. Replace `REGION`, `ACCOUNT_ID` and `COLLECTION_ID` with your values. Do not put those values in this repository.
+
+Runtime role, used by Lambda:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:CreateTable",
+        "dynamodb:DescribeTable",
+        "dynamodb:DeleteTable",
+        "dynamodb:UpdateTimeToLive",
+        "dynamodb:PutItem",
+        "dynamodb:GetItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:Query",
+        "dynamodb:Scan",
+        "dynamodb:BatchGetItem",
+        "dynamodb:BatchWriteItem",
+        "dynamodb:TransactWriteItems",
+        "dynamodb:ConditionCheckItem"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:REGION:ACCOUNT_ID:table/entities-*",
+        "arn:aws:dynamodb:REGION:ACCOUNT_ID:table/entities-*/index/*"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["aoss:APIAccessAll"],
+      "Resource": "arn:aws:aoss:REGION:ACCOUNT_ID:collection/COLLECTION_ID"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["secretsmanager:GetSecretValue"],
+      "Resource": "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:entities-*"
+    }
+  ]
+}
+```
+
+The OpenSearch data access policy must allow the same runtime role to create, describe, read, write, update and delete indexes named `entities-t-*` in the collection.
+
+Deployer permissions, used by a person or pipeline that creates the account resources:
+
+- `dynamodb:CreateTable`, `dynamodb:DescribeTable`, `dynamodb:UpdateTimeToLive` on `table/entities-*`
+- `aoss:CreateCollectionGroup`, `aoss:CreateCollection`, `aoss:BatchGetCollection`, `aoss:CreateSecurityPolicy`, `aoss:CreateAccessPolicy`, `aoss:APIAccessAll`
+- Permission to create or update the Lambda function, its URL, and its execution role
+- `secretsmanager:CreateSecret` and `secretsmanager:PutSecretValue` if the origin secret is stored there
+
+The runtime creates per-type tables and indexes. It does not create IAM roles.
+
+### Build the Lambda zip
 
 ### Build the Lambda zip
 
@@ -197,10 +268,16 @@ This writes `dist/entities-mcp-lambda.zip`. The handler is `lambda.handler`. Set
 
 | Name | Default | Purpose |
 | --- | --- | --- |
-| `STORE` | `sqlite` | `memory`, `sqlite`, or `dynamodb`. Lambda should use `dynamodb`. |
+| `STORE` | `sqlite` | `memory`, `sqlite`, `dynamodb`, or `mongodb`. Lambda should use `dynamodb`. |
 | `SQLITE_PATH` | `./data/entities.db` | Local SQLite file. |
-| `DYNAMODB_TABLE` | empty | DynamoDB table name. Required when `STORE=dynamodb`. |
-| `AWS_REGION` | from the runtime | AWS region for DynamoDB and Secrets Manager. |
+| `RESOURCE_PREFIX` | `entities` | Prefix for registry, type tables and indexes. |
+| `REGISTRY_TABLE` | `{prefix}-registry` | DynamoDB registry table. `DYNAMODB_TABLE` is accepted as a fallback. |
+| `MONGODB_URI` | empty | Required when `STORE=mongodb`. |
+| `MONGODB_DB` | `entities` | MongoDB database name. |
+| `OPENSEARCH_ENDPOINT` | empty | Required when `STORE=dynamodb`. |
+| `OPENSEARCH_TIMEOUT_MS` | `35000` | Timeout for one OpenSearch request, long enough for a cold start. |
+| `OPENSEARCH_RETRIES` | `3` | Retry count for waking or temporary OpenSearch failures. |
+| `AWS_REGION` | from the runtime | AWS region for DynamoDB, OpenSearch and Secrets Manager. |
 | `HOST` | `127.0.0.1` | Local bind address. |
 | `PORT` | `3000` | Local port. |
 | `MCP_PATH` | `/mcp` | MCP endpoint path. |
@@ -216,13 +293,15 @@ This writes `dist/entities-mcp-lambda.zip`. The handler is `lambda.handler`. Set
 | `INITIAL_TYPES` | empty | Optional JSON array of types to seed when the store has none. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
 
-On Lambda, set `STORE=dynamodb` and `DYNAMODB_TABLE`. The handler also defaults the store to DynamoDB.
+On Lambda, set `STORE=dynamodb`, `AWS_REGION`, `RESOURCE_PREFIX` and `OPENSEARCH_ENDPOINT`. The handler defaults the store to DynamoDB.
 
-Issue the first key from a trusted machine that can write to the same table:
+A DynamoDB batch is limited to 40 records so the type table write stays within one transaction. Other stores allow up to 50 by default, with a hard cap of 90.
+
+Issue the first key from a trusted machine that can write to the same registry:
 
 ```bash
-STORE=dynamodb DYNAMODB_TABLE=entities-mcp npx tsx src/cli.ts keys issue --name agent-1
-STORE=dynamodb DYNAMODB_TABLE=entities-mcp npx tsx src/cli.ts types seed --file examples/types.json
+STORE=dynamodb AWS_REGION=REGION RESOURCE_PREFIX=entities OPENSEARCH_ENDPOINT=https://collection-id.REGION.aoss.amazonaws.com npx tsx src/cli.ts keys issue --name agent-1
+STORE=dynamodb AWS_REGION=REGION RESOURCE_PREFIX=entities OPENSEARCH_ENDPOINT=https://collection-id.REGION.aoss.amazonaws.com npx tsx src/cli.ts types seed --file examples/types.json
 ```
 
 ### CloudFront notes

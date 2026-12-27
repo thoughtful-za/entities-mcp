@@ -1,5 +1,12 @@
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
+  CreateTableCommand,
+  DescribeTableCommand,
+  DynamoDBClient,
+  ResourceInUseException,
+  waitUntilTableExists,
+} from "@aws-sdk/client-dynamodb";
+import {
+  BatchGetCommand,
   DeleteCommand,
   DynamoDBDocumentClient,
   GetCommand,
@@ -8,161 +15,82 @@ import {
   ScanCommand,
   TransactWriteCommand,
   UpdateCommand,
-  type TransactWriteCommandInput,
 } from "@aws-sdk/lib-dynamodb";
 import { AppError } from "../errors.js";
-import { decodeCursor, encodeCursor, matchesQuery } from "../normalize.js";
-import type {
-  EntityRecord,
-  KeyRecord,
-  SearchQuery,
-  SearchResult,
-  StoreBatchInput,
-  TypeRecord,
-} from "../types.js";
-import type { Store } from "./types.js";
+import { decodeCursor, encodeCursor } from "../normalize.js";
+import type { EntityRecord, KeyRecord } from "../types.js";
+import type { IdLocation, RecordStorage, Registry, TypeStorageInfo } from "./interfaces.js";
+import { COUNT_SHARDS, countShard, typeTableName } from "./names.js";
 
-interface TypeItem {
-  pk: string;
-  sk: string;
-  kind: "type";
-  name: string;
-  description: string;
-  aliases: string[];
-  count: number;
-  createdAt: string;
-  updatedAt: string;
-}
+function typePk(name: string) { return `TYPE#${name}`; }
+function aliasPk(alias: string) { return `ALIAS#${alias}`; }
+function idPk(id: string) { return `ID#${id}`; }
+function keyPk(name: string) { return `KEY#${name}`; }
+function countPk(storageId: string, shard: number) { return `COUNT#${storageId}#${shard}`; }
 
-interface AliasItem {
-  pk: string;
-  sk: string;
-  kind: "alias";
-  alias: string;
-  typeName: string;
-}
-
-interface EntityItem {
-  pk: string;
-  sk: string;
-  kind: "entity";
-  gsi1pk: string;
-  gsi1sk: string;
-  id: string;
-  type: string;
-  content: string | unknown;
-  contentKind: "text" | "json";
-  searchText: string;
-  createdAt: string;
-  updatedAt: string;
-  createdBy: string;
-  updatedBy: string;
-}
-
-interface KeyItem {
-  pk: string;
-  sk: string;
-  kind: "key";
-  name: string;
-  hash: string;
-  createdAt: string;
-  revokedAt: string | null;
-}
-
-function typePk(name: string): string {
-  return `TYPE#${name}`;
-}
-function aliasPk(alias: string): string {
-  return `ALIAS#${alias}`;
-}
-function entityPk(id: string): string {
-  return `ENTITY#${id}`;
-}
-function keyPk(name: string): string {
-  return `KEY#${name}`;
-}
-
-export class DynamoStore implements Store {
-  private doc: DynamoDBDocumentClient;
-
+export class DynamoRegistry implements Registry {
   constructor(
+    private doc: DynamoDBDocumentClient,
     private table: string,
-    region?: string,
-  ) {
-    if (!table) throw new Error("DYNAMODB_TABLE is required when STORE=dynamodb");
-    const client = new DynamoDBClient(region ? { region } : {});
-    this.doc = DynamoDBDocumentClient.from(client, {
-      marshallOptions: { removeUndefinedValues: true },
-    });
-  }
+  ) {}
 
-  private async getItem<T>(pk: string, sk = "META"): Promise<T | null> {
-    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk, sk } }));
+  private async get<T>(pk: string): Promise<T | null> {
+    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk, sk: "META" } }));
     return (result.Item as T | undefined) ?? null;
   }
 
-  private toType(item: TypeItem | null): TypeRecord | null {
-    if (!item) return null;
-    return {
-      name: item.name,
-      description: item.description ?? "",
-      aliases: item.aliases ?? [],
-      count: item.count ?? 0,
-      createdAt: item.createdAt,
-      updatedAt: item.updatedAt,
-    };
-  }
-
-  private toEntity(item: EntityItem | null): EntityRecord | null {
-    if (!item) return null;
-    return {
-      id: item.id,
-      type: item.type,
-      content: item.content,
-      contentKind: item.contentKind,
-      searchText: item.searchText,
-      createdAt: item.createdAt,
-      updatedAt: item.updatedAt,
-      createdBy: item.createdBy,
-      updatedBy: item.updatedBy,
-    };
-  }
-
-  async listTypes(): Promise<TypeRecord[]> {
-    const items: TypeItem[] = [];
+  private async scanKind<T>(kind: string): Promise<T[]> {
+    const items: T[] = [];
     let startKey: Record<string, unknown> | undefined;
     do {
       const result = await this.doc.send(
         new ScanCommand({
           TableName: this.table,
           FilterExpression: "kind = :kind",
-          ExpressionAttributeValues: { ":kind": "type" },
+          ExpressionAttributeValues: { ":kind": kind },
           ExclusiveStartKey: startKey,
         }),
       );
-      items.push(...((result.Items ?? []) as TypeItem[]));
+      items.push(...((result.Items ?? []) as T[]));
       startKey = result.LastEvaluatedKey;
     } while (startKey);
-    return items.map((item) => this.toType(item)!).sort((a, b) => a.name.localeCompare(b.name));
+    return items;
   }
 
-  async getType(name: string): Promise<TypeRecord | null> {
-    return this.toType(await this.getItem<TypeItem>(typePk(name)));
+  async listTypes(): Promise<TypeStorageInfo[]> {
+    const items = await this.scanKind<TypeStorageInfo & { pk: string }>("type");
+    return items.map((item) => ({
+      name: item.name,
+      storageId: item.storageId,
+      description: item.description ?? "",
+      aliases: item.aliases ?? [],
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+    }));
   }
 
-  async resolveType(nameOrAlias: string): Promise<TypeRecord | null> {
+  async getType(name: string): Promise<TypeStorageInfo | null> {
+    const item = await this.get<TypeStorageInfo & { kind: string }>(typePk(name));
+    if (!item) return null;
+    return {
+      name: item.name,
+      storageId: item.storageId,
+      description: item.description ?? "",
+      aliases: item.aliases ?? [],
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+    };
+  }
+
+  async resolveType(nameOrAlias: string): Promise<TypeStorageInfo | null> {
     const direct = await this.getType(nameOrAlias);
     if (direct) return direct;
-    const alias = await this.getItem<AliasItem>(aliasPk(nameOrAlias));
-    if (!alias) return null;
-    return this.getType(alias.typeName);
+    const alias = await this.get<{ typeName: string }>(aliasPk(nameOrAlias));
+    return alias ? this.getType(alias.typeName) : null;
   }
 
-  async createType(input: { name: string; description?: string; aliases?: string[] }): Promise<TypeRecord> {
-    if (await this.resolveType(input.name)) {
-      throw new AppError("type_exists", `Type or alias "${input.name}" already exists`);
-    }
-    const now = new Date().toISOString();
+  async createType(input: { name: string; storageId: string; description?: string; aliases?: string[] }): Promise<TypeStorageInfo> {
+    if (await this.resolveType(input.name)) throw new AppError("type_exists", `Type or alias "${input.name}" already exists`);
     const aliases: string[] = [];
     for (const alias of input.aliases ?? []) {
       if (alias === input.name) continue;
@@ -171,37 +99,53 @@ export class DynamoStore implements Store {
       }
       aliases.push(alias);
     }
-    const typeItem: TypeItem = {
+    const now = new Date().toISOString();
+    const item = {
       pk: typePk(input.name),
       sk: "META",
       kind: "type",
       name: input.name,
+      storageId: input.storageId,
       description: input.description ?? "",
       aliases,
-      count: 0,
       createdAt: now,
       updatedAt: now,
     };
-    const transact = [
-      { Put: { TableName: this.table, Item: typeItem, ConditionExpression: "attribute_not_exists(pk)" } },
-      ...aliases.map((alias) => ({
-        Put: {
-          TableName: this.table,
-          Item: { pk: aliasPk(alias), sk: "META", kind: "alias", alias, typeName: input.name } satisfies AliasItem,
-          ConditionExpression: "attribute_not_exists(pk)",
-        },
-      })),
-    ];
-    await this.doc.send(new TransactWriteCommand({ TransactItems: transact }));
-    return this.toType(typeItem)!;
+    await this.doc.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          { Put: { TableName: this.table, Item: item, ConditionExpression: "attribute_not_exists(pk)" } },
+          ...aliases.map((alias) => ({
+            Put: {
+              TableName: this.table,
+              Item: { pk: aliasPk(alias), sk: "META", kind: "alias", alias, typeName: input.name },
+              ConditionExpression: "attribute_not_exists(pk)",
+            },
+          })),
+          ...Array.from({ length: COUNT_SHARDS }, (_, shard) => ({
+            Put: {
+              TableName: this.table,
+              Item: { pk: countPk(input.storageId, shard), sk: "META", kind: "count", storageId: input.storageId, shard, count: 0 },
+            },
+          })),
+        ],
+      }),
+    );
+    return {
+      name: input.name,
+      storageId: input.storageId,
+      description: input.description ?? "",
+      aliases,
+      createdAt: now,
+      updatedAt: now,
+    };
   }
 
-  async addAlias(typeName: string, alias: string): Promise<TypeRecord> {
+  async addAlias(typeName: string, alias: string): Promise<TypeStorageInfo> {
     const type = await this.getType(typeName);
     if (!type) throw new AppError("type_not_found", `Type "${typeName}" was not found`);
     if (alias === typeName || type.aliases.includes(alias)) return type;
-    const mapped = await this.resolveType(alias);
-    if (mapped) throw new AppError("alias_exists", `Alias "${alias}" already exists`);
+    if (await this.resolveType(alias)) throw new AppError("alias_exists", `Alias "${alias}" already exists`);
     const aliases = [...type.aliases, alias].sort();
     await this.doc.send(
       new TransactWriteCommand({
@@ -209,7 +153,7 @@ export class DynamoStore implements Store {
           {
             Put: {
               TableName: this.table,
-              Item: { pk: aliasPk(alias), sk: "META", kind: "alias", alias, typeName } satisfies AliasItem,
+              Item: { pk: aliasPk(alias), sk: "META", kind: "alias", alias, typeName },
               ConditionExpression: "attribute_not_exists(pk)",
             },
           },
@@ -227,41 +171,12 @@ export class DynamoStore implements Store {
     return (await this.getType(typeName))!;
   }
 
-  async renameOrMergeType(from: string, to: string): Promise<TypeRecord> {
+  async renameType(from: string, to: string): Promise<TypeStorageInfo> {
     const source = await this.getType(from);
     if (!source) throw new AppError("type_not_found", `Type "${from}" was not found`);
-    if (from === to) return source;
-    if (await this.getItem<AliasItem>(aliasPk(to))) {
-      throw new AppError("alias_exists", `Cannot rename to "${to}" because it is already an alias`);
-    }
-
+    if (await this.resolveType(to)) throw new AppError("type_exists", `Cannot rename to "${to}"`);
+    const aliases = [...source.aliases, from].sort();
     const now = new Date().toISOString();
-    let target = await this.getType(to);
-    if (!target) {
-      target = await this.createType({ name: to, description: source.description });
-    }
-
-    const entities = await this.listEntitiesByType(from);
-    for (const entity of entities) {
-      await this.doc.send(
-        new UpdateCommand({
-          TableName: this.table,
-          Key: { pk: entityPk(entity.id), sk: "META" },
-          UpdateExpression: "SET #type = :type, gsi1pk = :gsi1pk, updatedAt = :updatedAt",
-          ExpressionAttributeNames: { "#type": "type" },
-          ExpressionAttributeValues: {
-            ":type": to,
-            ":gsi1pk": typePk(to),
-            ":updatedAt": now,
-          },
-        }),
-      );
-    }
-
-    const aliases = new Set([...source.aliases, from, ...target.aliases]);
-    aliases.delete(to);
-    const aliasList = [...aliases].sort();
-    const remaining = await this.listEntitiesByType(to);
     await this.doc.send(
       new PutCommand({
         TableName: this.table,
@@ -270,22 +185,35 @@ export class DynamoStore implements Store {
           sk: "META",
           kind: "type",
           name: to,
-          description: target.description || source.description,
-          aliases: aliasList,
-          count: remaining.length,
-          createdAt: target.createdAt,
+          storageId: source.storageId,
+          description: source.description,
+          aliases,
+          createdAt: source.createdAt,
           updatedAt: now,
-        } satisfies TypeItem,
+        },
+        ConditionExpression: "attribute_not_exists(pk)",
       }),
     );
     for (const alias of source.aliases) {
-      await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: aliasPk(alias), sk: "META" } }));
-    }
-    for (const alias of aliasList) {
       await this.doc.send(
         new PutCommand({
           TableName: this.table,
-          Item: { pk: aliasPk(alias), sk: "META", kind: "alias", alias, typeName: to } satisfies AliasItem,
+          Item: { pk: aliasPk(alias), sk: "META", kind: "alias", alias, typeName: to },
+        }),
+      );
+    }
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.table,
+        Item: { pk: aliasPk(from), sk: "META", kind: "alias", alias: from, typeName: to },
+      }),
+    );
+    const ids = await this.scanKind<IdLocation & { pk: string; kind: string }>("id");
+    for (const location of ids.filter((item) => item.typeName === from)) {
+      await this.doc.send(
+        new PutCommand({
+          TableName: this.table,
+          Item: { pk: idPk(location.id), sk: "META", kind: "id", id: location.id, typeName: to, storageId: source.storageId },
         }),
       );
     }
@@ -293,284 +221,88 @@ export class DynamoStore implements Store {
     return (await this.getType(to))!;
   }
 
-  private async listEntitiesByType(type: string): Promise<EntityRecord[]> {
-    const items: EntityItem[] = [];
-    let startKey: Record<string, unknown> | undefined;
-    do {
-      const result = await this.doc.send(
-        new QueryCommand({
+  async deleteType(name: string): Promise<void> {
+    const type = await this.getType(name);
+    if (!type) return;
+    for (const alias of type.aliases) {
+      await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: aliasPk(alias), sk: "META" } }));
+    }
+    for (let shard = 0; shard < COUNT_SHARDS; shard += 1) {
+      await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: countPk(type.storageId, shard), sk: "META" } }));
+    }
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: typePk(name), sk: "META" } }));
+  }
+
+  async lookupId(id: string): Promise<IdLocation | null> {
+    const item = await this.get<IdLocation>(idPk(id));
+    return item ? { id: item.id, typeName: item.typeName, storageId: item.storageId } : null;
+  }
+
+  async putIds(locations: IdLocation[]): Promise<void> {
+    for (const location of locations) {
+      await this.doc.send(
+        new PutCommand({
           TableName: this.table,
-          IndexName: "gsi1",
-          KeyConditionExpression: "gsi1pk = :pk",
-          ExpressionAttributeValues: { ":pk": typePk(type) },
-          ExclusiveStartKey: startKey,
+          Item: { pk: idPk(location.id), sk: "META", kind: "id", ...location },
         }),
       );
-      items.push(...((result.Items ?? []) as EntityItem[]));
-      startKey = result.LastEvaluatedKey;
-    } while (startKey);
-    return items.map((item) => this.toEntity(item)!);
+    }
   }
 
-  async storeBatch(input: StoreBatchInput): Promise<void> {
-    const transact: NonNullable<TransactWriteCommandInput["TransactItems"]> = [];
-    const now = new Date().toISOString();
-    let typeName = input.typeName;
-    const addAlias = input.addAlias && input.addAlias !== input.typeName ? input.addAlias : undefined;
+  async deleteId(id: string): Promise<void> {
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: idPk(id), sk: "META" } }));
+  }
 
-    if (input.createType) {
-      typeName = input.createType.name;
-      const aliases = addAlias && addAlias !== typeName ? [addAlias] : [];
-      transact.push({
-        Put: {
+  async reassignIds(fromType: string, toType: string, toStorageId: string): Promise<void> {
+    const ids = await this.scanKind<IdLocation & { kind: string }>("id");
+    for (const location of ids.filter((item) => item.typeName === fromType)) {
+      await this.putIds([{ id: location.id, typeName: toType, storageId: toStorageId }]);
+    }
+  }
+
+  async adjustCount(storageId: string, delta: number): Promise<void> {
+    if (delta >= 0) {
+      const shard = countShard();
+      await this.doc.send(
+        new UpdateCommand({
           TableName: this.table,
-          Item: {
-            pk: typePk(typeName),
-            sk: "META",
-            kind: "type",
-            name: typeName,
-            description: input.createType.description,
-            aliases,
-            count: input.records.length,
-            createdAt: now,
-            updatedAt: now,
-          } satisfies TypeItem,
-          ConditionExpression: "attribute_not_exists(pk)",
-        },
-      });
-      if (aliases[0]) {
-        transact.push({
-          Put: {
-            TableName: this.table,
-            Item: {
-              pk: aliasPk(aliases[0]),
-              sk: "META",
-              kind: "alias",
-              alias: aliases[0],
-              typeName,
-            } satisfies AliasItem,
-            ConditionExpression: "attribute_not_exists(pk)",
-          },
-        });
-      }
-    } else {
-      const resolved = await this.resolveType(input.typeName);
-      if (!resolved) throw new AppError("type_not_found", `Type "${input.typeName}" was not found`);
-      typeName = resolved.name;
-      const nextAliases =
-        addAlias && addAlias !== typeName && !resolved.aliases.includes(addAlias)
-          ? [...resolved.aliases, addAlias].sort()
-          : resolved.aliases;
-      if (addAlias && addAlias !== typeName && !resolved.aliases.includes(addAlias)) {
-        transact.push({
-          Put: {
-            TableName: this.table,
-            Item: {
-              pk: aliasPk(addAlias),
-              sk: "META",
-              kind: "alias",
-              alias: addAlias,
-              typeName,
-            } satisfies AliasItem,
-            ConditionExpression: "attribute_not_exists(pk)",
-          },
-        });
-      }
-      transact.push({
-        Update: {
-          TableName: this.table,
-          Key: { pk: typePk(typeName), sk: "META" },
-          UpdateExpression: "SET aliases = :aliases, updatedAt = :updatedAt ADD #count :n",
+          Key: { pk: countPk(storageId, shard), sk: "META" },
+          UpdateExpression: "SET kind = :kind, storageId = :storageId, shard = :shard ADD #count :delta",
           ExpressionAttributeNames: { "#count": "count" },
-          ExpressionAttributeValues: {
-            ":aliases": nextAliases,
-            ":updatedAt": now,
-            ":n": input.records.length,
-          },
-          ConditionExpression: "attribute_exists(pk)",
-        },
-      });
+          ExpressionAttributeValues: { ":kind": "count", ":storageId": storageId, ":shard": shard, ":delta": delta },
+        }),
+      );
+      return;
     }
-
-    for (const record of input.records) {
-      transact.push({
-        Put: {
+    let remaining = -delta;
+    for (let shard = 0; shard < COUNT_SHARDS && remaining > 0; shard += 1) {
+      const item = await this.get<{ count?: number }>(countPk(storageId, shard));
+      const available = Number(item?.count ?? 0);
+      if (available <= 0) continue;
+      const take = Math.min(available, remaining);
+      await this.doc.send(
+        new UpdateCommand({
           TableName: this.table,
-          Item: {
-            pk: entityPk(record.id),
-            sk: "META",
-            kind: "entity",
-            gsi1pk: typePk(typeName),
-            gsi1sk: entityPk(record.id),
-            id: record.id,
-            type: typeName,
-            content: record.content,
-            contentKind: record.contentKind,
-            searchText: record.searchText,
-            createdAt: record.createdAt,
-            updatedAt: record.updatedAt,
-            createdBy: record.createdBy,
-            updatedBy: record.updatedBy,
-          } satisfies EntityItem,
-          ConditionExpression: "attribute_not_exists(pk)",
-        },
-      });
-    }
-
-    if (transact.length > 100) {
-      throw new AppError("batch_too_large", "Batch is too large for an atomic write");
-    }
-
-    try {
-      await this.doc.send(new TransactWriteCommand({ TransactItems: transact }));
-    } catch (error) {
-      throw new AppError("store_failed", error instanceof Error ? error.message : "Atomic store failed");
-    }
-  }
-
-  async getEntity(id: string): Promise<EntityRecord | null> {
-    return this.toEntity(await this.getItem<EntityItem>(entityPk(id)));
-  }
-
-  async updateEntity(record: EntityRecord, previousType: string): Promise<void> {
-    const transact: NonNullable<TransactWriteCommandInput["TransactItems"]> = [
-      {
-        Put: {
-          TableName: this.table,
-          Item: {
-            pk: entityPk(record.id),
-            sk: "META",
-            kind: "entity",
-            gsi1pk: typePk(record.type),
-            gsi1sk: entityPk(record.id),
-            id: record.id,
-            type: record.type,
-            content: record.content,
-            contentKind: record.contentKind,
-            searchText: record.searchText,
-            createdAt: record.createdAt,
-            updatedAt: record.updatedAt,
-            createdBy: record.createdBy,
-            updatedBy: record.updatedBy,
-          } satisfies EntityItem,
-          ConditionExpression: "attribute_exists(pk)",
-        },
-      },
-    ];
-    if (previousType !== record.type) {
-      transact.push({
-        Update: {
-          TableName: this.table,
-          Key: { pk: typePk(previousType), sk: "META" },
-          UpdateExpression: "SET #count = if_not_exists(#count, :zero) - :one",
-          ConditionExpression: "attribute_exists(pk)",
+          Key: { pk: countPk(storageId, shard), sk: "META" },
+          UpdateExpression: "ADD #count :delta",
           ExpressionAttributeNames: { "#count": "count" },
-          ExpressionAttributeValues: { ":zero": 0, ":one": 1 },
-        },
-      });
-      transact.push({
-        Update: {
-          TableName: this.table,
-          Key: { pk: typePk(record.type), sk: "META" },
-          UpdateExpression: "ADD #count :one",
-          ConditionExpression: "attribute_exists(pk)",
-          ExpressionAttributeNames: { "#count": "count" },
-          ExpressionAttributeValues: { ":one": 1 },
-        },
-      });
+          ExpressionAttributeValues: { ":delta": -take },
+        }),
+      );
+      remaining -= take;
     }
-    await this.doc.send(new TransactWriteCommand({ TransactItems: transact }));
   }
 
-  async deleteEntity(id: string): Promise<EntityRecord | null> {
-    const entity = await this.getEntity(id);
-    if (!entity) return null;
-    await this.doc.send(
-      new TransactWriteCommand({
-        TransactItems: [
-          {
-            Delete: {
-              TableName: this.table,
-              Key: { pk: entityPk(id), sk: "META" },
-              ConditionExpression: "attribute_exists(pk)",
-            },
-          },
-          {
-            Update: {
-              TableName: this.table,
-              Key: { pk: typePk(entity.type), sk: "META" },
-              UpdateExpression: "SET #count = if_not_exists(#count, :zero) - :one",
-              ExpressionAttributeNames: { "#count": "count" },
-              ExpressionAttributeValues: { ":zero": 0, ":one": 1 },
-            },
-          },
-        ],
-      }),
-    );
-    return entity;
-  }
-
-  async search(query: SearchQuery): Promise<SearchResult> {
-    const offset = decodeCursor<{ offset: number }>(query.cursor)?.offset ?? 0;
-    const matched: EntityRecord[] = [];
-    let startKey: Record<string, unknown> | undefined;
-    do {
-      const result = query.type
-        ? await this.doc.send(
-            new QueryCommand({
-              TableName: this.table,
-              IndexName: "gsi1",
-              KeyConditionExpression: "gsi1pk = :pk",
-              ExpressionAttributeValues: { ":pk": typePk(query.type) },
-              ExclusiveStartKey: startKey,
-            }),
-          )
-        : await this.doc.send(
-            new ScanCommand({
-              TableName: this.table,
-              FilterExpression: "kind = :kind",
-              ExpressionAttributeValues: { ":kind": "entity" },
-              ExclusiveStartKey: startKey,
-            }),
-          );
-      for (const item of (result.Items ?? []) as EntityItem[]) {
-        const entity = this.toEntity(item)!;
-        if (matchesQuery(entity.searchText, query.text)) matched.push(entity);
-      }
-      startKey = result.LastEvaluatedKey;
-    } while (startKey);
-
-    matched.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
-    const page = matched.slice(offset, offset + query.limit);
-    const nextOffset = offset + page.length;
-    return {
-      items: page,
-      nextCursor: nextOffset < matched.length ? encodeCursor({ offset: nextOffset }) : undefined,
-    };
+  async getCount(storageId: string): Promise<number> {
+    const keys = Array.from({ length: COUNT_SHARDS }, (_, shard) => ({ pk: countPk(storageId, shard), sk: "META" }));
+    const result = await this.doc.send(new BatchGetCommand({ RequestItems: { [this.table]: { Keys: keys } } }));
+    return ((result.Responses?.[this.table] ?? []) as Array<{ count?: number }>).reduce((sum, item) => sum + Number(item.count ?? 0), 0);
   }
 
   async listKeys(): Promise<KeyRecord[]> {
-    const items: KeyItem[] = [];
-    let startKey: Record<string, unknown> | undefined;
-    do {
-      const result = await this.doc.send(
-        new ScanCommand({
-          TableName: this.table,
-          FilterExpression: "kind = :kind",
-          ExpressionAttributeValues: { ":kind": "key" },
-          ExclusiveStartKey: startKey,
-        }),
-      );
-      items.push(...((result.Items ?? []) as KeyItem[]));
-      startKey = result.LastEvaluatedKey;
-    } while (startKey);
+    const items = await this.scanKind<KeyRecord & { kind: string }>("key");
     return items
-      .map((item) => ({
-        name: item.name,
-        hash: item.hash,
-        createdAt: item.createdAt,
-        revokedAt: item.revokedAt ?? null,
-      }))
+      .map((item) => ({ name: item.name, hash: item.hash, createdAt: item.createdAt, revokedAt: item.revokedAt ?? null }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
@@ -578,18 +310,13 @@ export class DynamoStore implements Store {
     await this.doc.send(
       new PutCommand({
         TableName: this.table,
-        Item: {
-          pk: keyPk(record.name),
-          sk: "META",
-          kind: "key",
-          ...record,
-        } satisfies KeyItem,
+        Item: { pk: keyPk(record.name), sk: "META", kind: "key", ...record },
       }),
     );
   }
 
   async revokeKey(name: string): Promise<boolean> {
-    const existing = await this.getItem<KeyItem>(keyPk(name));
+    const existing = await this.get<KeyRecord>(keyPk(name));
     if (!existing || existing.revokedAt) return false;
     await this.doc.send(
       new UpdateCommand({
@@ -609,27 +336,147 @@ export class DynamoStore implements Store {
         Key: { pk: `RATE#${client}#${windowId}`, sk: "META" },
         UpdateExpression: "SET kind = :kind, #ttl = :ttl ADD #count :one",
         ExpressionAttributeNames: { "#count": "count", "#ttl": "ttl" },
-        ExpressionAttributeValues: {
-          ":kind": "rate",
-          ":one": 1,
-          ":ttl": Math.floor(Date.now() / 1000) + 120,
-        },
+        ExpressionAttributeValues: { ":kind": "rate", ":one": 1, ":ttl": Math.floor(Date.now() / 1000) + 120 },
         ReturnValues: "ALL_NEW",
       }),
     );
-    const count = Number(result.Attributes?.count ?? 1);
-    return count <= limit;
+    return Number(result.Attributes?.count ?? 1) <= limit;
   }
 
-  async seedTypes(types: Array<{ name: string; description?: string; aliases?: string[] }>): Promise<void> {
-    const existing = await this.listTypes();
-    if (existing.length > 0) return;
-    for (const type of types) {
-      await this.createType(type);
+  async close(): Promise<void> {}
+}
+
+export class DynamoRecords implements RecordStorage {
+  constructor(
+    private client: DynamoDBClient,
+    private doc: DynamoDBDocumentClient,
+    private prefix: string,
+  ) {}
+
+  private table(storageId: string) {
+    return typeTableName(this.prefix, storageId);
+  }
+
+  async ensureUnit(storageId: string): Promise<void> {
+    const TableName = this.table(storageId);
+    try {
+      await this.client.send(new DescribeTableCommand({ TableName }));
+      return;
+    } catch {
+      // Create the per-type table on first use.
+    }
+    try {
+      await this.client.send(
+        new CreateTableCommand({
+          TableName,
+          BillingMode: "PAY_PER_REQUEST",
+          AttributeDefinitions: [{ AttributeName: "id", AttributeType: "S" }],
+          KeySchema: [{ AttributeName: "id", KeyType: "HASH" }],
+        }),
+      );
+    } catch (error) {
+      if (!(error instanceof ResourceInUseException)) throw error;
+    }
+    await waitUntilTableExists({ client: this.client, maxWaitTime: 60 }, { TableName });
+  }
+
+  async dropUnit(storageId: string): Promise<void> {
+    const { DeleteTableCommand } = await import("@aws-sdk/client-dynamodb");
+    try {
+      await this.client.send(new DeleteTableCommand({ TableName: this.table(storageId) }));
+    } catch {
+      // The table may already be gone.
     }
   }
 
-  async close(): Promise<void> {
-    this.doc.destroy();
+  async putMany(storageId: string, records: EntityRecord[]): Promise<void> {
+    await this.ensureUnit(storageId);
+    if (records.length === 0) return;
+    if (records.length > 100) throw new AppError("batch_too_large", "A DynamoDB write can store at most 100 records");
+    if (records.length === 1) {
+      await this.doc.send(new PutCommand({ TableName: this.table(storageId), Item: records[0] }));
+      return;
+    }
+    await this.doc.send(
+      new TransactWriteCommand({
+        TransactItems: records.map((record) => ({
+          Put: { TableName: this.table(storageId), Item: record },
+        })),
+      }),
+    );
   }
+
+  async get(storageId: string, id: string): Promise<EntityRecord | null> {
+    const result = await this.doc.send(new GetCommand({ TableName: this.table(storageId), Key: { id } }));
+    return (result.Item as EntityRecord | undefined) ?? null;
+  }
+
+  async delete(storageId: string, id: string): Promise<EntityRecord | null> {
+    const existing = await this.get(storageId, id);
+    if (!existing) return null;
+    await this.doc.send(new DeleteCommand({ TableName: this.table(storageId), Key: { id } }));
+    return existing;
+  }
+
+  async listAll(storageId: string, cursor?: string, limit = 50): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
+    const startKey = decodeCursor<Record<string, unknown>>(cursor);
+    const result = await this.doc.send(
+      new ScanCommand({
+        TableName: this.table(storageId),
+        ExclusiveStartKey: startKey,
+        Limit: limit,
+      }),
+    );
+    return {
+      items: (result.Items ?? []) as EntityRecord[],
+      nextCursor: result.LastEvaluatedKey ? encodeCursor(result.LastEvaluatedKey) : undefined,
+    };
+  }
+
+  async close(): Promise<void> {}
+}
+
+export async function ensureRegistryTable(client: DynamoDBClient, table: string): Promise<void> {
+  try {
+    await client.send(new DescribeTableCommand({ TableName: table }));
+    return;
+  } catch {
+    // Create the registry table if the deployer has not created it yet.
+  }
+  try {
+    await client.send(
+      new CreateTableCommand({
+        TableName: table,
+        BillingMode: "PAY_PER_REQUEST",
+        AttributeDefinitions: [
+          { AttributeName: "pk", AttributeType: "S" },
+          { AttributeName: "sk", AttributeType: "S" },
+        ],
+        KeySchema: [
+          { AttributeName: "pk", KeyType: "HASH" },
+          { AttributeName: "sk", KeyType: "RANGE" },
+        ],
+      }),
+    );
+  } catch (error) {
+    if (!(error instanceof ResourceInUseException)) throw error;
+  }
+  await waitUntilTableExists({ client, maxWaitTime: 60 }, { TableName: table });
+  const { UpdateTimeToLiveCommand } = await import("@aws-sdk/client-dynamodb");
+  try {
+    await client.send(
+      new UpdateTimeToLiveCommand({
+        TableName: table,
+        TimeToLiveSpecification: { Enabled: true, AttributeName: "ttl" },
+      }),
+    );
+  } catch {
+    // TTL may already be enabled.
+  }
+}
+
+export function createDynamoClients(region?: string) {
+  const client = new DynamoDBClient(region ? { region } : {});
+  const doc = DynamoDBDocumentClient.from(client, { marshallOptions: { removeUndefinedValues: true } });
+  return { client, doc };
 }

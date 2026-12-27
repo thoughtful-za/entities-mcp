@@ -24,5 +24,6 @@ export interface Store {
   revokeKey(name: string): Promise<boolean>;
   consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean>;
   seedTypes(types: Array<{ name: string; description?: string; aliases?: string[] }>): Promise<void>;
+  rebuildIndex?(typeName?: string): Promise<{ rebuilt: string[] }>;
   close(): Promise<void>;
 }

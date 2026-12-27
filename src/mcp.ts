@@ -17,9 +17,10 @@ function toolResult(payload: unknown) {
 function toolError(error: unknown) {
   const message = error instanceof Error ? error.message : "Request failed";
   const code = error instanceof AppError ? error.code : "error";
+  const retryable = error instanceof AppError ? error.retryable : false;
   return {
     isError: true,
-    content: [{ type: "text" as const, text: JSON.stringify({ status: "error", code, message }) }],
+    content: [{ type: "text" as const, text: JSON.stringify({ status: "error", code, message, retryable }) }],
   };
 }
 
