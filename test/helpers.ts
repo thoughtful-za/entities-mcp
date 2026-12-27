@@ -7,6 +7,7 @@ export interface TestServer {
   runtime: Runtime;
   port: number;
   token: string;
+  tokens: Record<string, string>;
   url: string;
   close: () => Promise<void>;
 }
@@ -15,6 +16,7 @@ export async function startTestServer(options: {
   withKey?: boolean;
   originSecret?: string;
   seedTypes?: boolean;
+  extraClients?: string[];
 } = {}): Promise<TestServer> {
   const port = 20000 + Math.floor(Math.random() * 20000);
   const overrides: Partial<AppConfig> = {
@@ -32,6 +34,7 @@ export async function startTestServer(options: {
   };
   const runtime = await createRuntime(overrides);
   const token = generateAccessKey();
+  const tokens: Record<string, string> = { tester: token };
   if (options.withKey !== false) {
     await runtime.store.putKey({
       name: "tester",
@@ -39,12 +42,23 @@ export async function startTestServer(options: {
       createdAt: new Date().toISOString(),
       revokedAt: null,
     });
+    for (const name of options.extraClients ?? []) {
+      const extra = generateAccessKey();
+      tokens[name] = extra;
+      await runtime.store.putKey({
+        name,
+        hash: hashKey(extra),
+        createdAt: new Date().toISOString(),
+        revokedAt: null,
+      });
+    }
   }
   const server = await startHttpServer(runtime.app, runtime.config);
   return {
     runtime,
     port,
     token,
+    tokens,
     url: `http://127.0.0.1:${port}/mcp`,
     close: async () => {
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));

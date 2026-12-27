@@ -2,6 +2,8 @@
 
 Entities MCP is a small database of things that AI clients write and search over the Model Context Protocol (MCP). Each record is an entity: it has an id, a type, and free-form content. Content can be plain text or any JSON value. The server also keeps created and updated timestamps, and the name of the client key that wrote the record.
 
+All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. `created_by` and `updated_by` are metadata only.
+
 Types are a managed list, such as `people`, `organization`, and `product`. A type can have a short description and optional aliases. The server starts empty unless the operator seeds initial types.
 
 This repository contains the server code, docs, tests, and the static public website in `site/`.
@@ -69,6 +71,8 @@ Example client config:
 ```
 
 Unauthenticated requests receive HTTP 401 and learn nothing about the stored data.
+
+A valid key grants access to the shared store. It does not create a private database for that client.
 
 ## Run locally
 

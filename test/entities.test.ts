@@ -146,4 +146,29 @@ describe("entities", () => {
     assert.ok(text && "text" in text && String(text.text).includes("stored"));
     await client.close();
   });
+
+  it("shares one database across authorized clients", async () => {
+    server = await startTestServer({ extraClients: ["agent-a", "agent-b"] });
+    const stored = await callTool(server.url, server.tokens["agent-a"]!, "store_entities", {
+      type: "people",
+      records: [{ id: "shared-ada", content: "Ada Lovelace wrote notes for the Analytical Engine" }],
+    });
+    const storedParsed = stored.parsed as { status: string; records: Array<{ created_by: string }> };
+    assert.equal(storedParsed.status, "stored");
+    assert.equal(storedParsed.records[0]?.created_by, "agent-a");
+
+    const got = await callTool(server.url, server.tokens["agent-b"]!, "get_entity", { id: "shared-ada" });
+    const gotParsed = got.parsed as { status: string; record: { id: string; created_by: string; content: string } };
+    assert.equal(gotParsed.status, "ok");
+    assert.equal(gotParsed.record.id, "shared-ada");
+    assert.equal(gotParsed.record.created_by, "agent-a");
+    assert.match(gotParsed.record.content, /Analytical Engine/);
+
+    const search = await callTool(server.url, server.tokens["agent-b"]!, "search_entities", {
+      query: "Analytical Engine",
+      type: "people",
+    });
+    const searchParsed = search.parsed as { results: Array<{ id: string }> };
+    assert.equal(searchParsed.results[0]?.id, "shared-ada");
+  });
 });

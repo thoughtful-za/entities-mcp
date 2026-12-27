@@ -10,6 +10,8 @@ Types are a managed list, for example `people`, `organization` and `product`. A 
 
 You may read and write only with a valid client key.
 
+All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. `created_by` and `updated_by` are metadata only.
+
 ## How to connect
 
 - Transport: stateless Streamable HTTP MCP.
