@@ -135,8 +135,8 @@ export async function handler(event: SQSEvent | { kind?: string }, context?: Con
       minRemainingMs,
     });
     if (organizer) {
-      const backlog = (await store.organizerStore?.backlogCount()) ?? 0;
-      if (backlog > 0) {
+      const backlog = (await store.organizerStore?.hasBacklog()) ?? false;
+      if (backlog) {
         const budgetLeft = await organizer.hasDailyBudget();
         await organizer.scheduleDrainWake(budgetLeft ? 0 : 900);
       }

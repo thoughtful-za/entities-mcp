@@ -120,6 +120,10 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
     return this.backlog.size;
   }
 
+  async hasBacklog(): Promise<boolean> {
+    return this.backlog.size > 0;
+  }
+
   async getCache(key: string): Promise<unknown | null> {
     return this.cache.has(key) ? structuredClone(this.cache.get(key)) : null;
   }

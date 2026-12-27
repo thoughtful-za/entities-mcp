@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 const PLACEHOLDERS = new Set([
   "n/a",
   "na",
@@ -59,8 +61,8 @@ export function contentText(content: unknown): string {
 }
 
 export function identicalContentKey(content: unknown): string {
-  if (typeof content === "string") return `t:${compareText(content)}`;
-  return `j:${sortedJson(content).toLowerCase()}`;
+  const normalized = typeof content === "string" ? `t:${compareText(content)}` : `j:${sortedJson(content).toLowerCase()}`;
+  return createHash("sha256").update(normalized, "utf8").digest("hex");
 }
 
 const TITLES = new Set(["mr", "mrs", "ms", "miss", "dr", "prof"]);

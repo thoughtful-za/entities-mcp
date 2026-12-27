@@ -7,6 +7,7 @@ import {
   waitUntilTableExists,
 } from "@aws-sdk/client-dynamodb";
 import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { compactOrganizerItem, organizerPk, organizerSk } from "./dynamo-keys.js";
 import type {
   BacklogItem,
   EvidenceEntry,
@@ -79,32 +80,46 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     return items;
   }
 
+  private identifierPk(kind: string, value: string): string {
+    return organizerPk("IDX", kind, value);
+  }
+
+  private identifierSk(kind: string, value: string): string {
+    return organizerSk(kind, value);
+  }
+
+  private async putItem(item: Record<string, unknown>): Promise<void> {
+    await this.doc.send(new PutCommand({ TableName: this.table, Item: compactOrganizerItem(item) }));
+  }
+
   async putIdentifiers(originalId: string, entityId: string, entries: Array<{ kind: string; value: string }>): Promise<void> {
-    const previous = await this.query(`ORIGIDX#${originalId}`);
+    const previous = await this.query(organizerPk("ORIGIDX", originalId));
     for (const item of previous) {
       await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: item.pk, sk: item.sk } }));
       if (typeof item.kind === "string" && typeof item.value === "string") {
         await this.doc.send(
           new DeleteCommand({
             TableName: this.table,
-            Key: { pk: `IDX#${item.kind}#${item.value}`, sk: `ORIG#${originalId}` },
+            Key: { pk: this.identifierPk(item.kind, item.value), sk: organizerSk("ORIG", originalId) },
           }),
         );
       }
     }
     for (const entry of entries) {
-      await this.doc.send(
-        new PutCommand({
-          TableName: this.table,
-          Item: { pk: `IDX#${entry.kind}#${entry.value}`, sk: `ORIG#${originalId}`, originalId, entityId, kind: entry.kind, value: entry.value },
-        }),
-      );
-      await this.doc.send(
-        new PutCommand({
-          TableName: this.table,
-          Item: { pk: `ORIGIDX#${originalId}`, sk: `${entry.kind}#${entry.value}`, kind: entry.kind, value: entry.value },
-        }),
-      );
+      await this.putItem({
+        pk: this.identifierPk(entry.kind, entry.value),
+        sk: organizerSk("ORIG", originalId),
+        originalId,
+        entityId,
+        kind: entry.kind,
+        value: entry.value,
+      });
+      await this.putItem({
+        pk: organizerPk("ORIGIDX", originalId),
+        sk: this.identifierSk(entry.kind, entry.value),
+        kind: entry.kind,
+        value: entry.value,
+      });
     }
   }
 
@@ -113,7 +128,7 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
       new QueryCommand({
         TableName: this.table,
         KeyConditionExpression: "pk = :pk",
-        ExpressionAttributeValues: { ":pk": `IDX#${kind}#${value}` },
+        ExpressionAttributeValues: { ":pk": this.identifierPk(kind, value) },
         Limit: limit,
       }),
     );
@@ -129,20 +144,15 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
   }
 
   async putVersion(version: OriginalVersion): Promise<void> {
-    await this.doc.send(
-      new PutCommand({
-        TableName: this.table,
-        Item: { pk: `VER#${version.id}`, sk: version.versionAt, ...version },
-      }),
-    );
+    await this.putItem({ pk: organizerPk("VER", version.id), sk: organizerSk(version.versionAt), ...version });
   }
 
   async listVersions(originalId: string): Promise<OriginalVersion[]> {
-    return (await this.query(`VER#${originalId}`)) as unknown as OriginalVersion[];
+    return (await this.query(organizerPk("VER", originalId))) as unknown as OriginalVersion[];
   }
 
   async getMembership(originalId: string): Promise<Membership | null> {
-    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: `MEM#${originalId}`, sk: "META" } }));
+    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: organizerPk("MEM", originalId), sk: "META" } }));
     const item = result.Item as Membership | undefined;
     return item ? { originalId: item.originalId, entityId: item.entityId, skillId: item.skillId, skillVersion: item.skillVersion } : null;
   }
@@ -151,41 +161,43 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     const previous = await this.getMembership(membership.originalId);
     if (previous) {
       await this.doc.send(
-        new DeleteCommand({ TableName: this.table, Key: { pk: `ENTITY#${previous.entityId}`, sk: `ORIG#${membership.originalId}` } }),
+        new DeleteCommand({
+          TableName: this.table,
+          Key: { pk: organizerPk("ENTITY", previous.entityId), sk: organizerSk("ORIG", membership.originalId) },
+        }),
       );
     }
-    await this.doc.send(new PutCommand({ TableName: this.table, Item: { pk: `MEM#${membership.originalId}`, sk: "META", ...membership } }));
-    await this.doc.send(
-      new PutCommand({
-        TableName: this.table,
-        Item: { pk: `ENTITY#${membership.entityId}`, sk: `ORIG#${membership.originalId}`, originalId: membership.originalId },
-      }),
-    );
+    await this.putItem({ pk: organizerPk("MEM", membership.originalId), sk: "META", ...membership });
+    await this.putItem({
+      pk: organizerPk("ENTITY", membership.entityId),
+      sk: organizerSk("ORIG", membership.originalId),
+      originalId: membership.originalId,
+    });
   }
 
   async listMembers(entityId: string): Promise<string[]> {
-    return (await this.query(`ENTITY#${entityId}`)).map((item) => String(item.originalId));
+    return (await this.query(organizerPk("ENTITY", entityId))).map((item) => String(item.originalId));
   }
 
   async clearMembership(originalId: string): Promise<void> {
     const previous = await this.getMembership(originalId);
     if (previous) {
-      await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: `ENTITY#${previous.entityId}`, sk: `ORIG#${originalId}` } }));
+      await this.doc.send(
+        new DeleteCommand({
+          TableName: this.table,
+          Key: { pk: organizerPk("ENTITY", previous.entityId), sk: organizerSk("ORIG", originalId) },
+        }),
+      );
     }
-    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: `MEM#${originalId}`, sk: "META" } }));
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: organizerPk("MEM", originalId), sk: "META" } }));
   }
 
   async appendEvidence(entry: EvidenceEntry): Promise<void> {
-    await this.doc.send(
-      new PutCommand({
-        TableName: this.table,
-        Item: { pk: `EVD#${entry.recordId}`, sk: `${entry.createdAt}#${entry.id}`, ...entry },
-      }),
-    );
+    await this.putItem({ pk: organizerPk("EVD", entry.recordId), sk: organizerSk(entry.createdAt, entry.id), ...entry });
   }
 
   async listEvidence(recordId: string): Promise<EvidenceEntry[]> {
-    return (await this.query(`EVD#${recordId}`)) as unknown as EvidenceEntry[];
+    return (await this.query(organizerPk("EVD", recordId))) as unknown as EvidenceEntry[];
   }
 
   private backlogShard(id: string): string {
@@ -194,52 +206,61 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     return `BACKLOG#${hash % 16}`;
   }
 
+  private backlogIdPk(id: string): string {
+    return organizerPk("BACKLOGID", id);
+  }
+
+  private backlogSk(enqueuedAt: string, id: string): string {
+    return organizerSk(enqueuedAt, id);
+  }
+
   async enqueueBacklog(item: BacklogItem): Promise<void> {
     try {
       await this.doc.send(
         new PutCommand({
           TableName: this.table,
-          Item: { pk: `BACKLOGID#${item.id}`, sk: "META", ...item, attempts: item.attempts ?? 0, shard: this.backlogShard(item.id) },
+          Item: compactOrganizerItem({
+            pk: this.backlogIdPk(item.id),
+            sk: "META",
+            ...item,
+            attempts: item.attempts ?? 0,
+            shard: this.backlogShard(item.id),
+          }),
           ConditionExpression: "attribute_not_exists(pk)",
         }),
       );
     } catch (error) {
       if (error && typeof error === "object" && "name" in error && (error as { name: string }).name === "ConditionalCheckFailedException") {
-        const existing = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: `BACKLOGID#${item.id}`, sk: "META" } }));
+        const existing = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: this.backlogIdPk(item.id), sk: "META" } }));
         const current = existing.Item as (BacklogItem & { shard?: string }) | undefined;
         if (!current) return;
         const next = { ...current, ...item, attempts: item.attempts ?? current.attempts ?? 0, shard: current.shard ?? this.backlogShard(item.id) };
-        await this.doc.send(new PutCommand({ TableName: this.table, Item: { pk: `BACKLOGID#${item.id}`, sk: "META", ...next } }));
-        await this.doc.send(
-          new PutCommand({
-            TableName: this.table,
-            Item: { pk: next.shard, sk: `${current.enqueuedAt}#${item.id}`, ...next },
-          }),
-        );
+        await this.putItem({ pk: this.backlogIdPk(item.id), sk: "META", ...next });
+        await this.putItem({ pk: next.shard, sk: this.backlogSk(current.enqueuedAt, item.id), ...next });
         return;
       }
       throw error;
     }
-    await this.doc.send(
-      new PutCommand({
-        TableName: this.table,
-        Item: { pk: this.backlogShard(item.id), sk: `${item.enqueuedAt}#${item.id}`, ...item, attempts: item.attempts ?? 0 },
-      }),
-    );
+    await this.putItem({
+      pk: this.backlogShard(item.id),
+      sk: this.backlogSk(item.enqueuedAt, item.id),
+      ...item,
+      attempts: item.attempts ?? 0,
+    });
   }
 
   async removeBacklog(id: string): Promise<void> {
-    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: `BACKLOGID#${id}`, sk: "META" } }));
+    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: this.backlogIdPk(id), sk: "META" } }));
     const item = result.Item as (BacklogItem & { shard?: string }) | undefined;
     if (item) {
       await this.doc.send(
         new DeleteCommand({
           TableName: this.table,
-          Key: { pk: item.shard ?? this.backlogShard(id), sk: `${item.enqueuedAt}#${item.id}` },
+          Key: { pk: item.shard ?? this.backlogShard(id), sk: this.backlogSk(item.enqueuedAt, item.id) },
         }),
       );
     }
-    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: `BACKLOGID#${id}`, sk: "META" } }));
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: this.backlogIdPk(id), sk: "META" } }));
   }
 
   async listBacklog(limit = 50): Promise<BacklogItem[]> {
@@ -277,26 +298,55 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
   async backlogCount(): Promise<number> {
     let count = 0;
     for (let shard = 0; shard < 16; shard += 1) {
-      count += (await this.query(`BACKLOG#${shard}`)).length;
+      let start: Record<string, unknown> | undefined;
+      do {
+        const result = await this.doc.send(
+          new QueryCommand({
+            TableName: this.table,
+            KeyConditionExpression: "pk = :pk",
+            ExpressionAttributeValues: { ":pk": `BACKLOG#${shard}` },
+            Select: "COUNT",
+            ExclusiveStartKey: start,
+          }),
+        );
+        count += Number(result.Count ?? 0);
+        start = result.LastEvaluatedKey;
+      } while (start);
     }
     return count;
   }
 
+  async hasBacklog(): Promise<boolean> {
+    for (let shard = 0; shard < 16; shard += 1) {
+      const result = await this.doc.send(
+        new QueryCommand({
+          TableName: this.table,
+          KeyConditionExpression: "pk = :pk",
+          ExpressionAttributeValues: { ":pk": `BACKLOG#${shard}` },
+          Limit: 1,
+          Select: "COUNT",
+        }),
+      );
+      if (Number(result.Count ?? 0) > 0) return true;
+    }
+    return false;
+  }
+
   async getCache(key: string): Promise<unknown | null> {
-    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: `CACHE#${key}`, sk: "META" } }));
+    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: organizerPk("CACHE", key), sk: "META" } }));
     return result.Item ? (result.Item.value as unknown) : null;
   }
 
   async putCache(key: string, value: unknown): Promise<void> {
-    await this.doc.send(new PutCommand({ TableName: this.table, Item: { pk: `CACHE#${key}`, sk: "META", value } }));
+    await this.putItem({ pk: organizerPk("CACHE", key), sk: "META", value });
   }
 
   async putRun(run: ReprocessRun): Promise<void> {
-    await this.doc.send(new PutCommand({ TableName: this.table, Item: { pk: `RUN#${run.id}`, sk: "META", ...run } }));
+    await this.putItem({ pk: organizerPk("RUN", run.id), sk: "META", ...run });
   }
 
   async getRun(id: string): Promise<ReprocessRun | null> {
-    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: `RUN#${id}`, sk: "META" } }));
+    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: organizerPk("RUN", id), sk: "META" } }));
     return (result.Item as ReprocessRun | undefined) ?? null;
   }
 
@@ -310,7 +360,7 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
       await this.doc.send(
         new PutCommand({
           TableName: this.table,
-          Item: { pk: `LOCK#${key}`, sk: "META", owner, expires: now + ttlMs },
+          Item: { pk: organizerPk("LOCK", key), sk: "META", owner, expires: now + ttlMs },
           ConditionExpression: "attribute_not_exists(pk) OR expires < :now OR #owner = :owner",
           ExpressionAttributeNames: { "#owner": "owner" },
           ExpressionAttributeValues: { ":now": now, ":owner": owner },
@@ -354,7 +404,7 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
       await this.doc.send(
         new DeleteCommand({
           TableName: this.table,
-          Key: { pk: `LOCK#${key}`, sk: "META" },
+          Key: { pk: organizerPk("LOCK", key), sk: "META" },
           ConditionExpression: "#owner = :owner",
           ExpressionAttributeNames: { "#owner": "owner" },
           ExpressionAttributeValues: { ":owner": owner },
@@ -366,12 +416,12 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
   }
 
   async getSkillOverride(skillId: string): Promise<string | null> {
-    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: `SKILL#${skillId}`, sk: "META" } }));
+    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: organizerPk("SKILL", skillId), sk: "META" } }));
     return typeof result.Item?.markdown === "string" ? result.Item.markdown : null;
   }
 
   async putSkillOverride(skillId: string, markdown: string): Promise<void> {
-    await this.doc.send(new PutCommand({ TableName: this.table, Item: { pk: `SKILL#${skillId}`, sk: "META", markdown } }));
+    await this.putItem({ pk: organizerPk("SKILL", skillId), sk: "META", markdown });
   }
 
   async consumeShare(day: string, share: string, limit: number): Promise<boolean> {
@@ -379,7 +429,7 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
       await this.doc.send(
         new UpdateCommand({
           TableName: this.table,
-          Key: { pk: `SHARE#${day}#${share}`, sk: "META" },
+          Key: { pk: organizerPk("SHARE", day, share), sk: "META" },
           UpdateExpression: "SET kind = :kind ADD #count :one",
           ConditionExpression: "attribute_not_exists(#count) OR #count < :limit",
           ExpressionAttributeNames: { "#count": "count" },
@@ -397,12 +447,12 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
 
   async putUnmergePair(leftId: string, rightId: string): Promise<void> {
     const pair = [leftId, rightId].sort().join(":");
-    await this.doc.send(new PutCommand({ TableName: this.table, Item: { pk: `UNMERGE#${pair}`, sk: "META", pair } }));
+    await this.putItem({ pk: organizerPk("UNMERGE", pair), sk: "META", pair });
   }
 
   async hasUnmergePair(leftId: string, rightId: string): Promise<boolean> {
     const pair = [leftId, rightId].sort().join(":");
-    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: `UNMERGE#${pair}`, sk: "META" } }));
+    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: organizerPk("UNMERGE", pair), sk: "META" } }));
     return Boolean(result.Item);
   }
 

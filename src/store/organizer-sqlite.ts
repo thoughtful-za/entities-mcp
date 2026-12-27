@@ -205,6 +205,12 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
     return Number(row.count);
   }
 
+  async hasBacklog(): Promise<boolean> {
+    await this.ensure();
+    const row = this.db.prepare("SELECT 1 AS present FROM organizer_backlog LIMIT 1").get() as { present: number } | undefined;
+    return Boolean(row);
+  }
+
   async getCache(key: string): Promise<unknown | null> {
     await this.ensure();
     const row = this.db.prepare("SELECT value FROM organizer_cache WHERE key = ?").get(key) as { value: string } | undefined;

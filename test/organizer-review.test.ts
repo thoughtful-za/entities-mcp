@@ -116,6 +116,34 @@ class FakeDynamo {
     return String(item.id ?? "");
   }
 
+  private assertKeyLimits(key: Record<string, unknown> | undefined): void {
+    if (!key) return;
+    if (typeof key.pk === "string" && Buffer.byteLength(key.pk, "utf8") > 2048) {
+      const error = new Error("Size of hashkey has exceeded the maximum size limit of 2048 bytes");
+      error.name = "ValidationException";
+      throw error;
+    }
+    if (typeof key.sk === "string" && Buffer.byteLength(key.sk, "utf8") > 1024) {
+      const error = new Error("Size of range key has exceeded the maximum size limit of 1024 bytes");
+      error.name = "ValidationException";
+      throw error;
+    }
+    if (typeof key.id === "string" && Buffer.byteLength(key.id, "utf8") > 2048) {
+      const error = new Error("Size of hashkey has exceeded the maximum size limit of 2048 bytes");
+      error.name = "ValidationException";
+      throw error;
+    }
+  }
+
+  private assertItemLimits(item: Record<string, unknown>): void {
+    this.assertKeyLimits(item);
+    if (Buffer.byteLength(JSON.stringify(item), "utf8") > 400 * 1024) {
+      const error = new Error("Item size has exceeded the maximum allowed size");
+      error.name = "ValidationException";
+      throw error;
+    }
+  }
+
   private conditionHolds(existing: Record<string, unknown> | undefined, input: Record<string, unknown>): boolean {
     const expression = String(input.ConditionExpression ?? "");
     if (!expression) return true;
@@ -136,12 +164,14 @@ class FakeDynamo {
     if (name === "DescribeTimeToLiveCommand") return { TimeToLiveDescription: { TimeToLiveStatus: "ENABLED" } };
     if (name === "CreateTableCommand" || name === "UpdateTimeToLiveCommand") return {};
     if (name === "GetCommand") {
+      this.assertKeyLimits(input.Key as Record<string, unknown>);
       const item = this.table(String(input.TableName)).get(this.keyOf(input.Key as Record<string, unknown>));
       return item ? { Item: { ...item } } : {};
     }
     if (name === "PutCommand") {
       const table = this.table(String(input.TableName));
       const item = { ...(input.Item as Record<string, unknown>) };
+      this.assertItemLimits(item);
       const existing = table.get(this.itemKey(item));
       if (!this.conditionHolds(existing, input)) {
         const error = new Error("conditional");
@@ -152,6 +182,7 @@ class FakeDynamo {
       return {};
     }
     if (name === "DeleteCommand") {
+      this.assertKeyLimits(input.Key as Record<string, unknown>);
       const table = this.table(String(input.TableName));
       const key = this.keyOf(input.Key as Record<string, unknown>);
       const existing = table.get(key);
@@ -165,7 +196,14 @@ class FakeDynamo {
     }
     if (name === "QueryCommand") {
       const pk = (input.ExpressionAttributeValues as Record<string, unknown> | undefined)?.[":pk"];
-      const items = [...this.table(String(input.TableName)).values()].filter((item) => item.pk === pk);
+      if (typeof pk === "string" && Buffer.byteLength(pk, "utf8") > 2048) {
+        const error = new Error("Size of hashkey has exceeded the maximum size limit of 2048 bytes");
+        error.name = "ValidationException";
+        throw error;
+      }
+      let items = [...this.table(String(input.TableName)).values()].filter((item) => item.pk === pk);
+      if (typeof input.Limit === "number") items = items.slice(0, input.Limit);
+      if (input.Select === "COUNT") return { Count: items.length };
       return { Items: items.map((item) => ({ ...item })) };
     }
     if (name === "ScanCommand") {
@@ -181,6 +219,7 @@ class FakeDynamo {
       return { Responses: responses };
     }
     if (name === "UpdateCommand") {
+      this.assertKeyLimits(input.Key as Record<string, unknown>);
       const table = this.table(String(input.TableName));
       const key = input.Key as Record<string, unknown>;
       const id = this.keyOf(key);

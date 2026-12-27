@@ -791,8 +791,7 @@ export class OrganizerEngine {
       }
       if (budgetGone) break;
     }
-    const remainingBacklog = await this.internals().backlogCount();
-    if (remainingBacklog > 0) {
+    if (await this.internals().hasBacklog()) {
       await this.scheduleDrainWake(budgetGone ? 900 : 0);
     }
     return done;

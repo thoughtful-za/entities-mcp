@@ -104,6 +104,11 @@ export class MongoOrganizerStorage implements OrganizerStorage {
     return this.db.collection("organizer_backlog").countDocuments();
   }
 
+  async hasBacklog(): Promise<boolean> {
+    const row = await this.db.collection("organizer_backlog").findOne({}, { projection: { _id: 1 } });
+    return Boolean(row);
+  }
+
   async getCache(key: string): Promise<unknown | null> {
     const row = await this.db.collection<{ key: string; value: unknown }>("organizer_cache").findOne({ key });
     return row?.value ?? null;

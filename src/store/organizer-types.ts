@@ -79,6 +79,7 @@ export interface OrganizerStorage {
   listBacklog(limit?: number): Promise<BacklogItem[]>;
   claimBacklog(limit: number, owner: string, ttlMs: number): Promise<BacklogItem[]>;
   backlogCount(): Promise<number>;
+  hasBacklog(): Promise<boolean>;
   getCache(key: string): Promise<unknown | null>;
   putCache(key: string, value: unknown): Promise<void>;
   putRun(run: ReprocessRun): Promise<void>;
