@@ -37,6 +37,19 @@ describe("public site", () => {
     assert.match(llms, /https:\/\/github\.com\/thoughtful-za\/entities-mcp/);
   });
 
+  it("keeps a single page and links local files by full filename", () => {
+    const localRefs = [...html.matchAll(/\b(?:href|src)="(\/[^"]*)"/g)].map((match) => match[1]);
+    assert.ok(localRefs.length > 0);
+    for (const ref of localRefs) {
+      const path = ref.split("#")[0];
+      if (path === "/" || path === "") continue;
+      assert.match(path, /^\/[A-Za-z0-9._-]+\.[A-Za-z0-9]+$/, `${ref} must use a full filename with extension`);
+    }
+    assert.equal(html.includes('href="/index"'), false);
+    assert.equal(html.includes('href="/humans"'), false);
+    assert.equal(html.includes('href="/ai"'), false);
+  });
+
   it("keeps both reader sections in the HTML and avoids dash punctuation", () => {
     assert.match(html, /class="table-wrap"/);
     assert.match(html, /id="humans"/);

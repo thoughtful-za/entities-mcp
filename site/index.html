@@ -13,27 +13,35 @@
     <meta property="og:description" content="Entities MCP: the AI server that organizes your data, with zero human involvement.">
     <meta property="og:url" content="https://entitiesmcp.com/">
     <meta property="og:site_name" content="Entities MCP">
+    <meta name="theme-color" content="#03060c">
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
+    <div class="ambient" aria-hidden="true">
+      <canvas class="ambient-canvas"></canvas>
+      <div class="ambient-grid"></div>
+      <div class="ambient-vignette"></div>
+    </div>
+
     <header class="site-header">
-      <div class="wrap">
+      <div class="wrap header-bar">
         <a class="brand" href="/">
-          <img src="/favicon.svg" width="28" height="28" alt="">
-          Entities MCP
+          <img src="/favicon.svg" width="32" height="32" alt="">
+          <span>Entities MCP</span>
         </a>
         <nav class="nav" aria-label="Primary">
           <a href="#humans">For humans</a>
           <a href="#ai">For AI</a>
           <a href="https://github.com/thoughtful-za/entities-mcp">GitHub</a>
         </nav>
+        <button class="motion-toggle" type="button" hidden>Pause motion</button>
       </div>
     </header>
 
     <main id="main">
       <section class="hero">
         <div class="wrap hero-grid">
-          <div>
+          <div class="hero-copy">
             <p class="kicker">Open source MCP server</p>
             <h1>Entities MCP</h1>
             <p class="tagline">The AI server that organizes your data, with zero human involvement.</p>
@@ -42,69 +50,113 @@
               <a class="button" href="https://github.com/thoughtful-za/entities-mcp">View the project on GitHub</a>
               <a class="button secondary" href="#ai">Read the AI instructions</a>
             </div>
-            <div class="readouts" aria-label="Server facts">
-              <div class="readout-row"><span>Endpoint</span><strong>/mcp</strong></div>
-              <div class="readout-row"><span>Auth</span><strong>Bearer key</strong></div>
-              <div class="readout-row"><span>Records</span><strong>Free-form, typed</strong></div>
-              <div class="readout-row"><span>Licence</span><strong>MIT</strong></div>
+            <div class="readouts hud-frame" aria-label="Server facts">
+              <div class="readout">
+                <span class="readout-k">SYS</span>
+                <span class="readout-label">Endpoint</span>
+                <strong>/mcp</strong>
+              </div>
+              <div class="readout">
+                <span class="readout-k">KEY</span>
+                <span class="readout-label">Auth</span>
+                <strong>Bearer key</strong>
+              </div>
+              <div class="readout">
+                <span class="readout-k">REC</span>
+                <span class="readout-label">Records</span>
+                <strong>Free-form, typed</strong>
+              </div>
+              <div class="readout">
+                <span class="readout-k">LIC</span>
+                <span class="readout-label">Licence</span>
+                <strong>MIT</strong>
+              </div>
             </div>
           </div>
-          <div class="core-stage" aria-hidden="true">
-            <canvas class="core-canvas"></canvas>
-            <svg class="core-svg" viewBox="0 0 400 400" role="presentation">
+          <div class="iris-stage" aria-hidden="true">
+            <div class="iris-halo"></div>
+            <canvas class="iris-canvas"></canvas>
+            <svg class="iris-fallback" viewBox="0 0 400 400" role="presentation">
               <defs>
-                <radialGradient id="coreGlow" cx="50%" cy="50%" r="50%">
-                  <stop class="glow-inner" offset="0%" stop-opacity="0.95"/>
-                  <stop class="glow-mid" offset="35%" stop-opacity="0.35"/>
-                  <stop class="glow-outer" offset="100%" stop-opacity="0"/>
+                <radialGradient id="irisGlow" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stop-color="#e8fbff" stop-opacity="0.95"/>
+                  <stop offset="28%" stop-color="#3ee0ff" stop-opacity="0.45"/>
+                  <stop offset="100%" stop-color="#03060c" stop-opacity="0"/>
                 </radialGradient>
               </defs>
-              <circle cx="200" cy="200" r="150" fill="url(#coreGlow)"/>
-              <g class="rings rings-slower ring-dim" fill="none" stroke-width="1">
-                <circle cx="200" cy="200" r="168"/>
-                <circle cx="200" cy="200" r="148"/>
-                <circle cx="200" cy="200" r="128"/>
+              <circle cx="200" cy="200" r="168" fill="url(#irisGlow)"/>
+              <g fill="none" stroke="#1d4f73" stroke-width="1">
+                <circle cx="200" cy="200" r="176"/>
+                <circle cx="200" cy="200" r="154"/>
+                <circle cx="200" cy="200" r="132"/>
               </g>
-              <g class="rings rings-slow ring-bright" fill="none" stroke-width="1.2">
+              <g fill="none" stroke="#3ee0ff" stroke-width="1.2">
                 <circle cx="200" cy="200" r="108"/>
-                <circle cx="200" cy="200" r="86"/>
-                <circle cx="200" cy="200" r="64"/>
+                <circle cx="200" cy="200" r="84"/>
+                <circle cx="200" cy="200" r="58"/>
               </g>
-              <g class="rings ring-rays" stroke-width="0.7" opacity="0.7">
-                <line x1="200" y1="28" x2="200" y2="372"/>
-                <line x1="28" y1="200" x2="372" y2="200"/>
-                <line x1="78" y1="78" x2="322" y2="322"/>
-                <line x1="322" y1="78" x2="78" y2="322"/>
+              <g stroke="#9af3ff" stroke-width="0.7" opacity="0.75">
+                <line x1="200" y1="18" x2="200" y2="382"/>
+                <line x1="18" y1="200" x2="382" y2="200"/>
+                <line x1="62" y1="62" x2="338" y2="338"/>
+                <line x1="338" y1="62" x2="62" y2="338"/>
               </g>
-              <circle class="pulse core-halo" cx="200" cy="200" r="18"/>
-              <circle class="core-dot" cx="200" cy="200" r="7"/>
+              <circle cx="200" cy="200" r="22" fill="#041018"/>
+              <circle cx="200" cy="200" r="8" fill="#e8fbff"/>
             </svg>
+            <p class="iris-caption">Index iris</p>
           </div>
         </div>
       </section>
 
-      <section class="section" id="humans">
+      <section class="section humans" id="humans">
         <div class="wrap">
-          <p class="label">For humans</p>
-          <h2>What it is, and why you would use it</h2>
-          <div class="panel">
-            <p>Entities MCP stores large collections of records for AI agents. Each record is an entity: it has an id, a type, and content. The content can be a sentence, a note, or any JSON object. There is no fixed schema, so you do not have to design tables before you start.</p>
-            <p>Records are grouped by type. Typical types are people, organization and product. A type can have a short description and other names, called aliases. The server starts empty unless the operator chooses the first types.</p>
-            <p>When an AI wants to save records, it and the server agree on a type first. If the AI says it has notes about a human, and the server knows people, nothing is saved until the AI resubmits with people, or deliberately asks to create a new type. The original word can be remembered as an alias, so later writes of human land on people.</p>
-            <p>Searches look through the content of records. Every search and every fetch also shows which types exist and how many records each type has. That helps a person or an AI see the shape of the store without guessing.</p>
-            <p>Access is only with a key. Each client can have its own named key. A key can be revoked on its own. Without a valid key, the server returns an unauthorised response and reveals nothing about the stored data. All authorized clients share one database. A key never creates a private partition.</p>
-            <p>Agents feed in raw, messy data. When the organizer is on, the server organizes that data with AI in the background, without people sorting, summarizing or linking the records by hand. The original content is kept. Get and search return a summary, key facts and related records when they are ready, and mark a record as pending until then.</p>
+          <header class="section-head reveal">
+            <p class="label">For humans</p>
+            <h2>What it is, and why you would use it</h2>
+          </header>
+          <div class="human-grid">
+            <article class="hud-card reveal">
+              <p class="hud-index">01 / Store</p>
+              <h3>Free-form entities</h3>
+              <p>Entities MCP stores large collections of records for AI agents. Each record is an entity: it has an id, a type, and content. The content can be a sentence, a note, or any JSON object. There is no fixed schema, so you do not have to design tables before you start.</p>
+            </article>
+            <article class="hud-card reveal">
+              <p class="hud-index">02 / Types</p>
+              <h3>Grouped collections</h3>
+              <p>Records are grouped by type. Typical types are people, organization and product. A type can have a short description and other names, called aliases. The server starts empty unless the operator chooses the first types.</p>
+            </article>
+            <article class="hud-card reveal">
+              <p class="hud-index">03 / Agree</p>
+              <h3>Negotiated writes</h3>
+              <p>When an AI wants to save records, it and the server agree on a type first. If the AI says it has notes about a human, and the server knows people, nothing is saved until the AI resubmits with people, or deliberately asks to create a new type. The original word can be remembered as an alias, so later writes of human land on people.</p>
+            </article>
+            <article class="hud-card reveal">
+              <p class="hud-index">04 / Find</p>
+              <h3>Search with shape</h3>
+              <p>Searches look through the content of records. Every search and every fetch also shows which types exist and how many records each type has. That helps a person or an AI see the shape of the store without guessing.</p>
+            </article>
+            <article class="hud-card reveal">
+              <p class="hud-index">05 / Keys</p>
+              <h3>Shared, keyed access</h3>
+              <p>Access is only with a key. Each client can have its own named key. A key can be revoked on its own. Without a valid key, the server returns an unauthorised response and reveals nothing about the stored data. All authorized clients share one database. A key never creates a private partition.</p>
+            </article>
+            <article class="hud-card reveal">
+              <p class="hud-index">06 / Organise</p>
+              <h3>Background organizer</h3>
+              <p>Agents feed in raw, messy data. When the organizer is on, the server organizes that data with AI in the background, without people sorting, summarizing or linking the records by hand. The original content is kept. Get and search return a summary, key facts and related records when they are ready, and mark a record as pending until then.</p>
+            </article>
           </div>
           <div class="cards cards-follow">
-            <article class="card">
+            <article class="card reveal">
               <h3>Free-form records</h3>
               <p>Store plain text or JSON. Keep timestamps and the name of the client that wrote the record.</p>
             </article>
-            <article class="card">
+            <article class="card reveal">
               <h3>Agreed types</h3>
               <p>Unknown words such as human do not create a new type by accident. The client must choose or confirm.</p>
             </article>
-            <article class="card">
+            <article class="card reveal">
               <h3>Keyed access</h3>
               <p>Issue, list and revoke named keys. The server stores only hashes of those keys.</p>
             </article>
@@ -112,24 +164,67 @@
         </div>
       </section>
 
-      <section class="section" id="ai">
-        <div class="wrap">
-          <p class="label">For AI</p>
-          <h2>Instructions an agent can follow</h2>
-          <p>Entities MCP: the AI server that organizes your data, with zero human involvement. Agents feed in raw data. The server organizes it with AI, without people doing that work.</p>
-          <p>The same instructions are published as Markdown at <a href="/ai-instructions.md">/ai-instructions.md</a>. Example host: <code>https://mcp.example.com</code>. Placeholder key: <code>ent_replace_with_issued_key</code>.</p>
+      <section class="chamber" aria-hidden="true">
+        <div class="chamber-shell">
+          <div class="chamber-wall"></div>
+          <div class="chamber-core">
+            <div class="machine">
+              <div class="machine-stack"></div>
+              <div class="machine-body">
+                <div class="terminal">
+                  <div class="terminal-bar">
+                    <span>CORE BUS</span>
+                    <span>SYNC</span>
+                  </div>
+                  <canvas class="terminal-canvas"></canvas>
+                  <pre class="terminal-fallback">id        type        status
+e_19a2    people      ready
+e_19a3    product     pending
+e_19a4    org         ready
+count     1284        live</pre>
+                </div>
+              </div>
+              <div class="machine-base"></div>
+            </div>
+          </div>
+          <p class="chamber-caption">Organizer core</p>
+        </div>
+      </section>
 
-          <h3>Connect</h3>
-          <ul>
-            <li>Transport: stateless Streamable HTTP MCP.</li>
-            <li>Endpoint path: <code>/mcp</code></li>
-            <li>Example URL: <code>https://mcp.example.com/mcp</code></li>
-            <li>Every MCP request must send <code>Authorization: Bearer ent_replace_with_issued_key</code></li>
-            <li>Unauthenticated requests receive HTTP 401 and learn nothing about stored data.</li>
-            <li>All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. <code>created_by</code> and <code>updated_by</code> are metadata only.</li>
-            <li>If the operator configured an origin secret, direct calls that lack the shared header receive HTTP 403.</li>
-          </ul>
-          <pre>{
+      <section class="section ai-section" id="ai">
+        <div class="wrap">
+          <div class="console hud-frame">
+            <div class="console-chrome">
+              <span class="console-dot"></span>
+              <span class="console-dot"></span>
+              <span class="console-dot amber"></span>
+              <p class="console-title">entities://instructions</p>
+              <p class="console-status">SESSION OPEN</p>
+            </div>
+            <div class="console-body">
+              <p class="label">For AI</p>
+              <h2>Instructions an agent can follow</h2>
+              <p>Entities MCP: the AI server that organizes your data, with zero human involvement. Agents feed in raw data. The server organizes it with AI, without people doing that work.</p>
+              <p>The same instructions are published as Markdown at <a href="/ai-instructions.md">/ai-instructions.md</a>. Example host: <code>https://mcp.example.com</code>. Placeholder key: <code>ent_replace_with_issued_key</code>.</p>
+
+              <div class="console-readouts" aria-hidden="true">
+                <span>PATH /mcp</span>
+                <span>AUTH BEARER</span>
+                <span>STORE SHARED</span>
+                <span>TOOLS 12</span>
+              </div>
+
+              <h3>Connect</h3>
+              <ul>
+                <li>Transport: stateless Streamable HTTP MCP.</li>
+                <li>Endpoint path: <code>/mcp</code></li>
+                <li>Example URL: <code>https://mcp.example.com/mcp</code></li>
+                <li>Every MCP request must send <code>Authorization: Bearer ent_replace_with_issued_key</code></li>
+                <li>Unauthenticated requests receive HTTP 401 and learn nothing about stored data.</li>
+                <li>All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. <code>created_by</code> and <code>updated_by</code> are metadata only.</li>
+                <li>If the operator configured an origin secret, direct calls that lack the shared header receive HTTP 403.</li>
+              </ul>
+              <pre>{
   "mcpServers": {
     "entities": {
       "url": "https://mcp.example.com/mcp",
@@ -140,129 +235,131 @@
   }
 }</pre>
 
-          <h3>Type names</h3>
-          <p>The server normalises type names: Unicode NFKC, trim, lowercase, and spaces or underscores become hyphens. <code>People</code> and <code> people </code> are the same as <code>people</code>. A valid normalised name matches <code>^[a-z0-9][a-z0-9-]{0,62}$</code>. A write may use a type name or an alias. The stored record always uses the canonical type name.</p>
+              <h3>Type names</h3>
+              <p>The server normalises type names: Unicode NFKC, trim, lowercase, and spaces or underscores become hyphens. <code>People</code> and <code> people </code> are the same as <code>people</code>. A valid normalised name matches <code>^[a-z0-9][a-z0-9-]{0,62}$</code>. A write may use a type name or an alias. The stored record always uses the canonical type name.</p>
 
-          <h3>Type negotiation on write</h3>
-          <p>Call <code>store_entities</code> with a type and one or more records. If the type is not an existing type or alias, and <code>create_type</code> is not true, nothing is stored. The tool returns a successful result with <code>status</code> set to <code>type_negotiation_required</code>, <code>stored</code> set to <code>false</code>, the requested and normalised type, a message, the current <code>types</code> with descriptions and counts, and <code>close_matches</code>.</p>
-          <p>Then do one of the following:</p>
-          <ol>
-            <li>Resubmit with an existing type, for example <code>people</code> instead of <code>human</code>.</li>
-            <li>To remember the original word, resubmit with <code>type</code> set to the chosen existing type and <code>remember_alias</code> set to the original word.</li>
-            <li>Only if you deliberately want a new type, resubmit with the new name and <code>create_type</code> set to <code>true</code>. You may also send <code>type_description</code>.</li>
-          </ol>
-          <p>Creating a type is a deliberate choice. Batch writes are atomic with the type decision. Either every record in the call is stored, or none are.</p>
+              <h3>Type negotiation on write</h3>
+              <p>Call <code>store_entities</code> with a type and one or more records. If the type is not an existing type or alias, and <code>create_type</code> is not true, nothing is stored. The tool returns a successful result with <code>status</code> set to <code>type_negotiation_required</code>, <code>stored</code> set to <code>false</code>, the requested and normalised type, a message, the current <code>types</code> with descriptions and counts, and <code>close_matches</code>.</p>
+              <p>Then do one of the following:</p>
+              <ol>
+                <li>Resubmit with an existing type, for example <code>people</code> instead of <code>human</code>.</li>
+                <li>To remember the original word, resubmit with <code>type</code> set to the chosen existing type and <code>remember_alias</code> set to the original word.</li>
+                <li>Only if you deliberately want a new type, resubmit with the new name and <code>create_type</code> set to <code>true</code>. You may also send <code>type_description</code>.</li>
+              </ol>
+              <p>Creating a type is a deliberate choice. Batch writes are atomic with the type decision. Either every record in the call is stored, or none are.</p>
 
-          <h3>Tools</h3>
-          <p>Successful tool results are JSON in the text content and in <code>structuredContent</code>. Tool failures set <code>isError</code> to true and return JSON <code>{ "status": "error", "code": "...", "message": "..." }</code>.</p>
+              <h3>Tools</h3>
+              <p>Successful tool results are JSON in the text content and in <code>structuredContent</code>. Tool failures set <code>isError</code> to true and return JSON <code>{ "status": "error", "code": "...", "message": "..." }</code>.</p>
 
-          <article class="tool" id="tool-store_entities">
-            <h3>store_entities</h3>
-            <p>Store one or more records of a given type.</p>
-            <p>Parameters: <code>type</code> (string, required), <code>records</code> (array, required, each item has <code>content</code> and optional <code>id</code>), <code>create_type</code> (boolean, optional), <code>type_description</code> (string, optional), <code>remember_alias</code> (string, optional).</p>
-            <p>Stored response: <code>status</code> is <code>stored</code>, with <code>stored</code>, <code>type</code>, <code>count</code>, <code>records</code> and <code>types</code>. Negotiation response: see above. Nothing is stored.</p>
-          </article>
+              <article class="tool" id="tool-store_entities">
+                <h3>store_entities</h3>
+                <p>Store one or more records of a given type.</p>
+                <p>Parameters: <code>type</code> (string, required), <code>records</code> (array, required, each item has <code>content</code> and optional <code>id</code>), <code>create_type</code> (boolean, optional), <code>type_description</code> (string, optional), <code>remember_alias</code> (string, optional).</p>
+                <p>Stored response: <code>status</code> is <code>stored</code>, with <code>stored</code>, <code>type</code>, <code>count</code>, <code>records</code> and <code>types</code>. Negotiation response: see above. Nothing is stored.</p>
+              </article>
 
-          <article class="tool" id="tool-search_entities">
-            <h3>search_entities</h3>
-            <p>Search records by free text across content. All query tokens must appear in the record content.</p>
-            <p>Parameters: <code>query</code> (string, required), <code>type</code> (string, optional), <code>limit</code> (positive integer, optional, default 20, maximum 100 unless the operator changed those limits), <code>cursor</code> (string, optional), <code>from</code> and <code>to</code> (optional ISO-8601 times).</p>
-            <p>Success: <code>status</code> is <code>ok</code>, with <code>query</code>, <code>type</code>, <code>results</code>, <code>next_cursor</code> and <code>types</code>. If the type is unknown: <code>status</code> is <code>unknown_type</code>, <code>results</code> is empty, and <code>types</code> is included. Every search response includes the current types and counts.</p>
-          </article>
+              <article class="tool" id="tool-search_entities">
+                <h3>search_entities</h3>
+                <p>Search records by free text across content. All query tokens must appear in the record content.</p>
+                <p>Parameters: <code>query</code> (string, required), <code>type</code> (string, optional), <code>limit</code> (positive integer, optional, default 20, maximum 100 unless the operator changed those limits), <code>cursor</code> (string, optional), <code>from</code> and <code>to</code> (optional ISO-8601 times).</p>
+                <p>Success: <code>status</code> is <code>ok</code>, with <code>query</code>, <code>type</code>, <code>results</code>, <code>next_cursor</code> and <code>types</code>. If the type is unknown: <code>status</code> is <code>unknown_type</code>, <code>results</code> is empty, and <code>types</code> is included. Every search response includes the current types and counts.</p>
+              </article>
 
-          <article class="tool" id="tool-get_entity">
-            <h3>get_entity</h3>
-            <p>Get one record by id. Parameter: <code>id</code> (string, required). Response: <code>status</code> is <code>ok</code> or <code>not_found</code>, <code>record</code> is the record or null, and <code>types</code> lists current types and counts.</p>
-          </article>
+              <article class="tool" id="tool-get_entity">
+                <h3>get_entity</h3>
+                <p>Get one record by id. Parameter: <code>id</code> (string, required). Response: <code>status</code> is <code>ok</code> or <code>not_found</code>, <code>record</code> is the record or null, and <code>types</code> lists current types and counts.</p>
+              </article>
 
-          <article class="tool" id="tool-update_entity">
-            <h3>update_entity</h3>
-            <p>Update a record. Parameters: <code>id</code> (string, required), <code>content</code> (optional), <code>type</code> (optional existing type or alias). If the record is missing, <code>status</code> is <code>not_found</code>. If <code>type</code> is unknown, the record is not changed and the response is a type negotiation payload plus the current record. Success: <code>status</code> is <code>updated</code>.</p>
-          </article>
+              <article class="tool" id="tool-update_entity">
+                <h3>update_entity</h3>
+                <p>Update a record. Parameters: <code>id</code> (string, required), <code>content</code> (optional), <code>type</code> (optional existing type or alias). If the record is missing, <code>status</code> is <code>not_found</code>. If <code>type</code> is unknown, the record is not changed and the response is a type negotiation payload plus the current record. Success: <code>status</code> is <code>updated</code>.</p>
+              </article>
 
-          <article class="tool" id="tool-delete_entity">
-            <h3>delete_entity</h3>
-            <p>Delete a record by id. Parameter: <code>id</code> (string, required). Response: <code>status</code> is <code>deleted</code> or <code>not_found</code>, with <code>id</code> and <code>types</code>.</p>
-          </article>
+              <article class="tool" id="tool-delete_entity">
+                <h3>delete_entity</h3>
+                <p>Delete a record by id. Parameter: <code>id</code> (string, required). Response: <code>status</code> is <code>deleted</code> or <code>not_found</code>, with <code>id</code> and <code>types</code>.</p>
+              </article>
 
-          <article class="tool" id="tool-list_types">
-            <h3>list_types</h3>
-            <p>List managed types. No parameters. Response: <code>types</code>, each with <code>name</code>, <code>description</code>, <code>aliases</code> and <code>count</code>.</p>
-          </article>
+              <article class="tool" id="tool-list_types">
+                <h3>list_types</h3>
+                <p>List managed types. No parameters. Response: <code>types</code>, each with <code>name</code>, <code>description</code>, <code>aliases</code> and <code>count</code>.</p>
+              </article>
 
-          <article class="tool" id="tool-create_type">
-            <h3>create_type</h3>
-            <p>Create a new type. Use this only as a deliberate choice. Parameters: <code>name</code> (string, required), <code>description</code> (string, optional), <code>aliases</code> (array of strings, optional). Success: <code>status</code> is <code>created</code>.</p>
-          </article>
+              <article class="tool" id="tool-create_type">
+                <h3>create_type</h3>
+                <p>Create a new type. Use this only as a deliberate choice. Parameters: <code>name</code> (string, required), <code>description</code> (string, optional), <code>aliases</code> (array of strings, optional). Success: <code>status</code> is <code>created</code>.</p>
+              </article>
 
-          <article class="tool" id="tool-rename_type">
-            <h3>rename_type</h3>
-            <p>Rename a type. If the target name already exists, records are merged into that type and the old name is kept as an alias. Parameters: <code>from</code> and <code>to</code> (strings, required). Success: <code>status</code> is <code>renamed</code>.</p>
-          </article>
+              <article class="tool" id="tool-rename_type">
+                <h3>rename_type</h3>
+                <p>Rename a type. If the target name already exists, records are merged into that type and the old name is kept as an alias. Parameters: <code>from</code> and <code>to</code> (strings, required). Success: <code>status</code> is <code>renamed</code>.</p>
+              </article>
 
-          <article class="tool" id="tool-add_type_alias">
-            <h3>add_type_alias</h3>
-            <p>Add an alias for an existing type. Parameters: <code>type</code> and <code>alias</code> (strings, required). Success: <code>status</code> is <code>alias_added</code>.</p>
-          </article>
+              <article class="tool" id="tool-add_type_alias">
+                <h3>add_type_alias</h3>
+                <p>Add an alias for an existing type. Parameters: <code>type</code> and <code>alias</code> (strings, required). Success: <code>status</code> is <code>alias_added</code>.</p>
+              </article>
 
-          <article class="tool" id="tool-get_related_entities">
-            <h3>get_related_entities</h3>
-            <p>Follow organized links from one record to related records. Parameter: <code>id</code> (string, required). Response: <code>related</code> records and <code>types</code>.</p>
-          </article>
+              <article class="tool" id="tool-get_related_entities">
+                <h3>get_related_entities</h3>
+                <p>Follow organized links from one record to related records. Parameter: <code>id</code> (string, required). Response: <code>related</code> records and <code>types</code>.</p>
+              </article>
 
-          <article class="tool" id="tool-ask_entities">
-            <h3>ask_entities</h3>
-            <p>Ask for an organized answer across matching records. Parameters: <code>question</code> and <code>query</code> (strings, required), <code>type</code> (optional). This tool needs the organizer to be configured.</p>
-          </article>
+              <article class="tool" id="tool-ask_entities">
+                <h3>ask_entities</h3>
+                <p>Ask for an organized answer across matching records. Parameters: <code>question</code> and <code>query</code> (strings, required), <code>type</code> (optional). This tool needs the organizer to be configured.</p>
+              </article>
 
-          <article class="tool" id="tool-unmerge_entity">
-            <h3>unmerge_entity</h3>
-            <p>Reverse a duplicate merge. Parameter: <code>id</code> (string, required). Original records are kept.</p>
-          </article>
+              <article class="tool" id="tool-unmerge_entity">
+                <h3>unmerge_entity</h3>
+                <p>Reverse a duplicate merge. Parameter: <code>id</code> (string, required). Original records are kept.</p>
+              </article>
 
-          <h3>Record shape</h3>
-          <p>Each stored record may include optional <code>observed_at</code>. The server always sets <code>fed_at</code>. Get and search return both times. Old records are never hidden because of age.</p>
-          <p>Each returned record has <code>id</code>, <code>type</code>, <code>content</code>, <code>original_content</code>, <code>content_kind</code> (<code>text</code> or <code>json</code>), <code>fed_at</code>, <code>observed_at</code>, <code>created_at</code>, <code>updated_at</code>, <code>created_by</code> and <code>updated_by</code>. When the organizer is on, records also include <code>summary</code>, <code>facts</code>, <code>fact_history</code>, <code>related</code>, <code>type_check</code>, <code>organization_status</code>, <code>organized_at</code> and <code>model</code>. Each fact carries <code>observed_at</code> and <code>source_id</code>. Duplicate merges prefer the newest fact values and keep older values in history. <code>organization_status</code> is <code>pending</code> until organization finishes. Original content is never overwritten. If you omit <code>id</code> on store, the server creates a UUID. If you supply an id that already exists, the whole batch fails and nothing from that call is stored.</p>
+              <h3>Record shape</h3>
+              <p>Each stored record may include optional <code>observed_at</code>. The server always sets <code>fed_at</code>. Get and search return both times. Old records are never hidden because of age.</p>
+              <p>Each returned record has <code>id</code>, <code>type</code>, <code>content</code>, <code>original_content</code>, <code>content_kind</code> (<code>text</code> or <code>json</code>), <code>fed_at</code>, <code>observed_at</code>, <code>created_at</code>, <code>updated_at</code>, <code>created_by</code> and <code>updated_by</code>. When the organizer is on, records also include <code>summary</code>, <code>facts</code>, <code>fact_history</code>, <code>related</code>, <code>type_check</code>, <code>organization_status</code>, <code>organized_at</code> and <code>model</code>. Each fact carries <code>observed_at</code> and <code>source_id</code>. Duplicate merges prefer the newest fact values and keep older values in history. <code>organization_status</code> is <code>pending</code> until organization finishes. Original content is never overwritten. If you omit <code>id</code> on store, the server creates a UUID. If you supply an id that already exists, the whole batch fails and nothing from that call is stored.</p>
 
-          <h3>Aliases</h3>
-          <ul>
-            <li>An alias resolves to one type.</li>
-            <li>Writing with an alias stores records under the canonical type.</li>
-            <li><code>remember_alias</code> on <code>store_entities</code> adds the original word as an alias after the type is chosen.</li>
-            <li><code>add_type_alias</code> adds an alias later.</li>
-            <li>An alias cannot collide with another type or alias.</li>
-          </ul>
+              <h3>Aliases</h3>
+              <ul>
+                <li>An alias resolves to one type.</li>
+                <li>Writing with an alias stores records under the canonical type.</li>
+                <li><code>remember_alias</code> on <code>store_entities</code> adds the original word as an alias after the type is chosen.</li>
+                <li><code>add_type_alias</code> adds an alias later.</li>
+                <li>An alias cannot collide with another type or alias.</li>
+              </ul>
 
-          <h3>Errors and limits</h3>
-          <div class="panel">
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>Status</th><th>Body</th><th>When</th></tr>
-                </thead>
-                <tbody>
-                  <tr><td>401</td><td><code>unauthorized</code></td><td>Missing, invalid or revoked key, or no keys configured</td></tr>
-                  <tr><td>403</td><td><code>forbidden</code></td><td>Origin secret required and missing or wrong</td></tr>
-                  <tr><td>413</td><td><code>request_too_large</code></td><td>Request body exceeds the limit</td></tr>
-                  <tr><td>429</td><td><code>rate_limited</code></td><td>Client key exceeds the per-minute limit</td></tr>
-                  <tr><td>404</td><td><code>not_found</code></td><td>Unknown path</td></tr>
-                </tbody>
-              </table>
+              <h3>Errors and limits</h3>
+              <div class="panel">
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr><th>Status</th><th>Body</th><th>When</th></tr>
+                    </thead>
+                    <tbody>
+                      <tr><td>401</td><td><code>unauthorized</code></td><td>Missing, invalid or revoked key, or no keys configured</td></tr>
+                      <tr><td>403</td><td><code>forbidden</code></td><td>Origin secret required and missing or wrong</td></tr>
+                      <tr><td>413</td><td><code>request_too_large</code></td><td>Request body exceeds the limit</td></tr>
+                      <tr><td>429</td><td><code>rate_limited</code></td><td>Client key exceeds the per-minute limit</td></tr>
+                      <tr><td>404</td><td><code>not_found</code></td><td>Unknown path</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <p>Default limits, unless the operator changed them: record size 65536 bytes, batch size 50 records with a hard cap of 90, or 40 records on DynamoDB, request size 1048576 bytes, 120 requests per client key per minute, search page size default 20 and maximum 100.</p>
+              <p>Tool error codes include <code>invalid_type</code>, <code>empty_batch</code>, <code>batch_too_large</code>, <code>record_too_large</code>, <code>duplicate_id</code>, <code>id_exists</code>, <code>type_exists</code>, <code>alias_exists</code>, <code>type_not_found</code>, <code>not_found</code> and <code>search_unavailable</code>. A <code>search_unavailable</code> error is retryable.</p>
+
+              <h3>Set up a new server</h3>
+              <ol>
+                <li>Clone <a href="https://github.com/thoughtful-za/entities-mcp">https://github.com/thoughtful-za/entities-mcp</a>.</li>
+                <li>Use Node.js 22 or later. Run <code>npm install</code> and <code>npm run build</code>.</li>
+                <li>Issue a key: <code>STORE=sqlite SQLITE_PATH=./data/entities.db npx tsx src/cli.ts keys issue --name local-agent</code></li>
+                <li>Optionally seed types: <code>STORE=sqlite SQLITE_PATH=./data/entities.db npx tsx src/cli.ts types seed --file examples/types.json</code></li>
+                <li>Start the server: <code>STORE=sqlite SQLITE_PATH=./data/entities.db npm start</code></li>
+                <li>Connect a client to <code>http://127.0.0.1:3000/mcp</code> with the issued bearer key.</li>
+              </ol>
+              <p>If no keys exist, the server fails closed and rejects every MCP request. Other operator commands: <code>keys list</code>, <code>keys revoke --name local-agent</code>, <code>types list</code> and <code>index rebuild</code>. Storage is chosen with <code>STORE</code>: <code>sqlite</code>, <code>memory</code>, <code>dynamodb</code> or <code>mongodb</code>. Each type gets its own table, collection or index. If search returns <code>search_unavailable</code> with <code>retryable</code> true, wait 10 to 30 seconds and retry. The same project can run on AWS Lambda with DynamoDB and OpenSearch Serverless. See the repository README for names, environment variables, IAM permissions and the Lambda zip build. Do not put real keys in client config examples.</p>
             </div>
           </div>
-          <p>Default limits, unless the operator changed them: record size 65536 bytes, batch size 50 records with a hard cap of 90, or 40 records on DynamoDB, request size 1048576 bytes, 120 requests per client key per minute, search page size default 20 and maximum 100.</p>
-          <p>Tool error codes include <code>invalid_type</code>, <code>empty_batch</code>, <code>batch_too_large</code>, <code>record_too_large</code>, <code>duplicate_id</code>, <code>id_exists</code>, <code>type_exists</code>, <code>alias_exists</code>, <code>type_not_found</code>, <code>not_found</code> and <code>search_unavailable</code>. A <code>search_unavailable</code> error is retryable.</p>
-
-          <h3>Set up a new server</h3>
-          <ol>
-            <li>Clone <a href="https://github.com/thoughtful-za/entities-mcp">https://github.com/thoughtful-za/entities-mcp</a>.</li>
-            <li>Use Node.js 22 or later. Run <code>npm install</code> and <code>npm run build</code>.</li>
-            <li>Issue a key: <code>STORE=sqlite SQLITE_PATH=./data/entities.db npx tsx src/cli.ts keys issue --name local-agent</code></li>
-            <li>Optionally seed types: <code>STORE=sqlite SQLITE_PATH=./data/entities.db npx tsx src/cli.ts types seed --file examples/types.json</code></li>
-            <li>Start the server: <code>STORE=sqlite SQLITE_PATH=./data/entities.db npm start</code></li>
-            <li>Connect a client to <code>http://127.0.0.1:3000/mcp</code> with the issued bearer key.</li>
-          </ol>
-          <p>If no keys exist, the server fails closed and rejects every MCP request. Other operator commands: <code>keys list</code>, <code>keys revoke --name local-agent</code>, <code>types list</code> and <code>index rebuild</code>. Storage is chosen with <code>STORE</code>: <code>sqlite</code>, <code>memory</code>, <code>dynamodb</code> or <code>mongodb</code>. Each type gets its own table, collection or index. If search returns <code>search_unavailable</code> with <code>retryable</code> true, wait 10 to 30 seconds and retry. The same project can run on AWS Lambda with DynamoDB and OpenSearch Serverless. See the repository README for names, environment variables, IAM permissions and the Lambda zip build. Do not put real keys in client config examples.</p>
         </div>
       </section>
     </main>
@@ -295,30 +392,30 @@
               <svg viewBox="0 0 220 220" width="220" height="220" role="img" aria-hidden="true">
                 <defs>
                   <radialGradient id="footerGlow" cx="50%" cy="50%" r="50%">
-                    <stop class="glow-inner" offset="0%" stop-opacity="0.95"/>
-                    <stop class="glow-mid" offset="35%" stop-opacity="0.35"/>
-                    <stop class="glow-outer" offset="100%" stop-opacity="0"/>
+                    <stop offset="0%" stop-color="#e8fbff" stop-opacity="0.95"/>
+                    <stop offset="32%" stop-color="#3ee0ff" stop-opacity="0.38"/>
+                    <stop offset="100%" stop-color="#03060c" stop-opacity="0"/>
                   </radialGradient>
                 </defs>
-                <circle cx="110" cy="110" r="82" fill="url(#footerGlow)"/>
-                <g class="ring-dim" fill="none" stroke-width="1">
-                  <circle cx="110" cy="110" r="96"/>
-                  <circle cx="110" cy="110" r="84"/>
-                  <circle cx="110" cy="110" r="72"/>
+                <circle cx="110" cy="110" r="92" fill="url(#footerGlow)"/>
+                <g fill="none" stroke="#1d4f73" stroke-width="1">
+                  <circle cx="110" cy="110" r="98"/>
+                  <circle cx="110" cy="110" r="86"/>
+                  <circle cx="110" cy="110" r="74"/>
                 </g>
-                <g class="ring-bright" fill="none" stroke-width="1.2">
+                <g fill="none" stroke="#3ee0ff" stroke-width="1.2">
                   <circle cx="110" cy="110" r="60"/>
                   <circle cx="110" cy="110" r="46"/>
-                  <circle cx="110" cy="110" r="32"/>
+                  <circle cx="110" cy="110" r="30"/>
                 </g>
-                <g class="ring-rays" stroke-width="0.7" opacity="0.7">
-                  <line x1="110" y1="12" x2="110" y2="208"/>
-                  <line x1="12" y1="110" x2="208" y2="110"/>
-                  <line x1="40" y1="40" x2="180" y2="180"/>
-                  <line x1="180" y1="40" x2="40" y2="180"/>
+                <g stroke="#9af3ff" stroke-width="0.7" opacity="0.75">
+                  <line x1="110" y1="8" x2="110" y2="212"/>
+                  <line x1="8" y1="110" x2="212" y2="110"/>
+                  <line x1="34" y1="34" x2="186" y2="186"/>
+                  <line x1="186" y1="34" x2="34" y2="186"/>
                 </g>
-                <circle class="core-halo" cx="110" cy="110" r="12"/>
-                <circle class="core-dot" cx="110" cy="110" r="4.5"/>
+                <circle cx="110" cy="110" r="14" fill="#041018"/>
+                <circle cx="110" cy="110" r="5" fill="#e8fbff"/>
               </svg>
             </a>
           </div>
