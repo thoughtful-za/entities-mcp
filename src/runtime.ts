@@ -2,7 +2,7 @@ import { loadConfig, type AppConfig } from "./config.js";
 import { setLogLevel, log } from "./log.js";
 import { createHttpApp, resolveOriginSecret, type HttpApp } from "./http.js";
 import { createStore } from "./store/index.js";
-import { runWithSearchDeadline } from "./store/opensearch-deadline.js";
+import { remainingSearchMs } from "./store/opensearch-deadline.js";
 import type { Store } from "./store/types.js";
 import { isValidTypeName, normalizeTypeName } from "./normalize.js";
 import { createOrganizer, startLocalOrganizer, type OrganizerEngine } from "./organizer/index.js";
@@ -46,7 +46,14 @@ export async function createRuntime(overrides: Partial<AppConfig> = {}, storeOve
         return;
       }
     }
-    for (const job of jobs) await store.syncIndex?.(job.id, job.storageId);
+    for (const job of jobs) {
+      if (remainingSearchMs(config.opensearchDeadlineMs) < 500) return;
+      try {
+        await store.syncIndex?.(job.id, job.storageId);
+      } catch {
+        if (remainingSearchMs(config.opensearchDeadlineMs) <= 0) return;
+      }
+    }
   });
   const organizer = createOrganizer(store, config);
   const app = createHttpApp(store, config, originSecret, organizer);

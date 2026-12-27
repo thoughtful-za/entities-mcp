@@ -64,6 +64,7 @@ describe("review fixes", () => {
     );
     assert.deepEqual(result.retryable, [lines[2], lines[3]]);
     assert.deepEqual(result.fatal, [lines[4], lines[5]]);
+    assert.equal(result.missingIndex, false);
   });
 
   it("enforces the organizer daily limit with an atomic counter", async () => {

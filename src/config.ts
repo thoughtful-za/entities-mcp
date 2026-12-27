@@ -48,6 +48,7 @@ export interface AppConfig {
   organizerPollMs: number;
   organizerMaxTokens: number;
   organizerTemperature?: number;
+  organizerTimeoutMs: number;
 }
 
 function readOptionalNumber(name: string): number | undefined {
@@ -161,6 +162,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     organizerPollMs: readInt("ORGANIZER_POLL_MS", 250),
     organizerMaxTokens: readInt("ORGANIZER_MAX_TOKENS", 4096),
     organizerTemperature: readOptionalNumber("ORGANIZER_TEMPERATURE"),
+    organizerTimeoutMs: readInt("ORGANIZER_TIMEOUT_MS", 60000),
   };
   return { ...config, ...overrides };
 }

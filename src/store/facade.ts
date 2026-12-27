@@ -233,6 +233,24 @@ export class CompositeStore implements Store {
     return { items, nextCursor: hits.nextCursor };
   }
 
+  async countOrganizationStatuses(): Promise<{ pending: number; failed: number; organized: number; merged: number }> {
+    const counts = { pending: 0, failed: 0, organized: 0, merged: 0 };
+    for (const type of await this.registry.listTypes()) {
+      let cursor: string | undefined;
+      do {
+        const page = await this.records.listAll(type.storageId, cursor, 50);
+        for (const record of page.items) {
+          if (record.organizationStatus === "pending") counts.pending += 1;
+          else if (record.organizationStatus === "failed") counts.failed += 1;
+          else if (record.organizationStatus === "merged") counts.merged += 1;
+          else if (record.organizationStatus === "organized") counts.organized += 1;
+        }
+        cursor = page.nextCursor;
+      } while (cursor);
+    }
+    return counts;
+  }
+
   async listTypeRecords(typeName: string): Promise<EntityRecord[]> {
     const type = await this.registry.resolveType(typeName);
     if (!type) return [];

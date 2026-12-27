@@ -30,6 +30,7 @@ export interface Store {
   seedTypes(types: Array<{ name: string; description?: string; aliases?: string[] }>): Promise<void>;
   rebuildIndex?(typeName?: string): Promise<{ rebuilt: string[] }>;
   listTypeRecords?(typeName: string): Promise<EntityRecord[]>;
+  countOrganizationStatuses?(): Promise<{ pending: number; failed: number; organized: number; merged: number }>;
   saveRecord?(record: EntityRecord): Promise<void>;
   syncIndex?(id: string, storageId?: string): Promise<void>;
   close(): Promise<void>;

@@ -1,4 +1,4 @@
-import type { SQSEvent, SQSBatchResponse, SQSRecord } from "aws-lambda";
+import type { Context, SQSEvent, SQSBatchResponse, SQSRecord } from "aws-lambda";
 import { loadConfig, type AppConfig } from "./config.js";
 import { log, setLogLevel } from "./log.js";
 import { createOrganizer, type OrganizerEngine } from "./organizer/index.js";
@@ -13,18 +13,35 @@ interface WorkerJob {
   storageId?: string;
 }
 
+export interface WorkerBatchOptions {
+  remainingTimeMs?: () => number;
+  minRemainingMs?: number;
+}
+
 export async function processWorkerBatch(
   event: SQSEvent,
   store: Store,
   organizer: OrganizerEngine | null,
   config: AppConfig,
+  options: WorkerBatchOptions = {},
 ): Promise<SQSBatchResponse> {
   const failures: SQSBatchResponse["batchItemFailures"] = [];
+  const minRemainingMs = options.minRemainingMs ?? Math.max(20000, config.organizerTimeoutMs);
 
-  for (const record of event.Records) {
+  for (let index = 0; index < event.Records.length; index += 1) {
+    const record = event.Records[index]!;
+    const remaining = options.remainingTimeMs?.();
+    if (remaining !== undefined && remaining < minRemainingMs) {
+      for (const leftover of event.Records.slice(index)) {
+        failures.push({ itemIdentifier: leftover.messageId });
+      }
+      log.error("organizer_batch_time_low", { remaining_ms: remaining, skipped: event.Records.length - index });
+      break;
+    }
+
     const receiveCount = Number(record.attributes?.ApproximateReceiveCount ?? "1");
     try {
-      await processWorkerRecord(record, store, organizer);
+      await runWithSearchDeadline(config.opensearchWorkerDeadlineMs, () => processWorkerRecord(record, store, organizer));
     } catch (error) {
       const name = error instanceof Error ? error.name : "Error";
       const message = error instanceof Error ? error.message : "failed";
@@ -70,16 +87,16 @@ async function processWorkerRecord(
   await organizer.organizeOne(job.id);
 }
 
-export async function handler(event: SQSEvent): Promise<SQSBatchResponse> {
+export async function handler(event: SQSEvent, context?: Context): Promise<SQSBatchResponse> {
   const config = loadConfig({ store: "dynamodb" });
   setLogLevel(config.logLevel);
-  return runWithSearchDeadline(config.opensearchWorkerDeadlineMs, async () => {
-    const store = await createStore(config);
-    const organizer = createOrganizer(store, config);
-    try {
-      return await processWorkerBatch(event, store, organizer, config);
-    } finally {
-      await store.close();
-    }
-  });
+  const store = await createStore(config);
+  const organizer = createOrganizer(store, config);
+  try {
+    return await processWorkerBatch(event, store, organizer, config, {
+      remainingTimeMs: context ? () => context.getRemainingTimeInMillis() : undefined,
+    });
+  } finally {
+    await store.close();
+  }
 }

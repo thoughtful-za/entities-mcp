@@ -6,6 +6,7 @@ import type { EntityRecord, FactHistoryEntry, OrganizedFact } from "../types.js"
 import { hashContent, organizedSearchText } from "./hash.js";
 import { buildAnswerPrompt, buildOrganizerPrompt, ORGANIZER_SYSTEM_PROMPT } from "./prompt.js";
 import type { OrganizerProvider } from "./providers.js";
+import { remainingSearchMs } from "../store/opensearch-deadline.js";
 import type { OrganizerQueue } from "./queue.js";
 import { extractJsonObject, validateOrganizerOutput } from "./validate.js";
 
@@ -72,6 +73,7 @@ export class OrganizerEngine {
     const rawText = await this.provider.complete(
       ORGANIZER_SYSTEM_PROMPT,
       buildOrganizerPrompt({ record, types, candidates }),
+      { timeoutMs: this.config.organizerTimeoutMs },
     );
     const validated = validateOrganizerOutput(extractJsonObject(rawText), {
       recordId: record.id,
@@ -258,33 +260,52 @@ export class OrganizerEngine {
         content: item.content,
       });
     }
-    const raw = await this.provider.complete(ORGANIZER_SYSTEM_PROMPT, buildAnswerPrompt(question, records));
-    let answer = raw;
-    try {
-      const parsed = extractJsonObject(raw) as { answer?: string };
-      if (typeof parsed.answer === "string") answer = parsed.answer;
-    } catch {
-      answer = raw.slice(0, 2000);
+    const recordIds = records.map((record) => record.id);
+    const remaining = remainingSearchMs(this.config.opensearchDeadlineMs);
+    const timeoutMs = Math.min(remaining, this.config.organizerTimeoutMs);
+    if (timeoutMs < 1500) {
+      return {
+        status: "ok" as const,
+        answer: null,
+        answer_available: false,
+        retryable: true,
+        records: recordIds,
+      };
     }
-    return { status: "ok" as const, answer, records: records.map((record) => record.id) };
+    try {
+      const raw = await this.provider.complete(
+        ORGANIZER_SYSTEM_PROMPT,
+        buildAnswerPrompt(question, records),
+        { timeoutMs },
+      );
+      let answer = raw;
+      try {
+        const parsed = extractJsonObject(raw) as { answer?: string };
+        if (typeof parsed.answer === "string") answer = parsed.answer;
+      } catch {
+        answer = raw.slice(0, 2000);
+      }
+      return { status: "ok" as const, answer, answer_available: true, records: recordIds };
+    } catch {
+      return {
+        status: "ok" as const,
+        answer: null,
+        answer_available: false,
+        retryable: true,
+        records: recordIds,
+      };
+    }
   }
 
   async status() {
     const queue = await this.queue.stats();
-    let pending = 0;
-    let failed = 0;
-    let organized = 0;
-    let merged = 0;
-    for (const type of await this.store.listTypes()) {
-      const records = (await this.store.listTypeRecords?.(type.name)) ?? [];
-      for (const record of records) {
-        if (record.organizationStatus === "pending") pending += 1;
-        else if (record.organizationStatus === "failed") failed += 1;
-        else if (record.organizationStatus === "merged") merged += 1;
-        else if (record.organizationStatus === "organized") organized += 1;
-      }
-    }
-    return { enabled: this.enabled(), pending, failed, organized, merged, queue };
+    const counts = (await this.store.countOrganizationStatuses?.()) ?? {
+      pending: 0,
+      failed: 0,
+      organized: 0,
+      merged: 0,
+    };
+    return { enabled: this.enabled(), ...counts, queue };
   }
 
   async rerun(id?: string): Promise<number> {

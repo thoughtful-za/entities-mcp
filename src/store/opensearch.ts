@@ -57,12 +57,22 @@ export function bulkActionChunks(lines: string[]): string[][] {
   return chunks;
 }
 
+function bulkErrorType(action: { status?: number; error?: unknown } | undefined): string {
+  const error = action?.error;
+  if (!error || typeof error !== "object") return "";
+  if ("type" in error && typeof (error as { type?: unknown }).type === "string") {
+    return (error as { type: string }).type;
+  }
+  return "";
+}
+
 export function bulkFailures(
-  json: { items?: Array<Record<string, { status?: number }>> },
+  json: { items?: Array<Record<string, { status?: number; error?: unknown }>> },
   lines: string[],
-): { retryable: string[]; fatal: string[] } {
+): { retryable: string[]; fatal: string[]; missingIndex: boolean } {
   const retryable: string[] = [];
   const fatal: string[] = [];
+  let missingIndex = false;
   const items = json.items ?? [];
   const chunks = bulkActionChunks(lines);
   for (let i = 0; i < items.length; i += 1) {
@@ -71,10 +81,12 @@ export function bulkFailures(
     if (status < 300) continue;
     const chunk = chunks[i];
     if (!chunk) continue;
-    if (status === 403 || status === 429 || status >= 500) retryable.push(...chunk);
+    const missing = bulkErrorType(action) === "index_not_found_exception";
+    if (missing) missingIndex = true;
+    if (missing || status === 403 || status === 429 || status >= 500) retryable.push(...chunk);
     else fatal.push(...chunk);
   }
-  return { retryable, fatal };
+  return { retryable, fatal, missingIndex };
 }
 
 export class OpenSearchIndex implements SearchIndex {
@@ -208,7 +220,7 @@ export class OpenSearchIndex implements SearchIndex {
         record_time: recordTime(record),
       }),
     ]);
-    await this.bulk(lines);
+    await this.bulk(lines, storageId);
   }
 
   async deleteDoc(storageId: string, id: string): Promise<void> {
@@ -257,7 +269,7 @@ export class OpenSearchIndex implements SearchIndex {
     await this.ensureIndex(storageId);
   }
 
-  private async bulk(lines: string[]): Promise<void> {
+  private async bulk(lines: string[], storageId: string): Promise<void> {
     let pending = lines;
     for (let attempt = 0; attempt <= this.config.retries; attempt += 1) {
       const timeout = this.timeoutForAttempt(attempt);
@@ -287,6 +299,10 @@ export class OpenSearchIndex implements SearchIndex {
         }
         if (failed.retryable.length === 0) return;
         pending = failed.retryable;
+        if (failed.missingIndex) {
+          this.knownIndexes.delete(this.index(storageId));
+          await this.ensureIndex(storageId);
+        }
         if (attempt < this.config.retries) await this.waitForRetry(attempt);
       } catch (error) {
         if (error instanceof AppError && (error.code === "search_failed" || error.code === "search_unavailable")) {

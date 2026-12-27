@@ -18,6 +18,7 @@ export async function startTestServer(options: {
   seedTypes?: boolean;
   extraClients?: string[];
   organizer?: boolean;
+  config?: Partial<AppConfig>;
 } = {}): Promise<TestServer> {
   const port = 20000 + Math.floor(Math.random() * 20000);
   const overrides: Partial<AppConfig> = {
@@ -34,6 +35,7 @@ export async function startTestServer(options: {
     rateLimitPerMinute: 1000,
     organizerProvider: options.organizer ? "fake" : "off",
     organizerPollMs: 50,
+    ...options.config,
   };
   const runtime = await createRuntime(overrides);
   const token = generateAccessKey();

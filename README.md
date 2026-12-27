@@ -247,7 +247,7 @@ aws opensearchserverless batch-get-collection --names entities
 
 Set `OPENSEARCH_ENDPOINT` to `collectionEndpoint`. `OPENSEARCH_COLLECTION_ENDPOINT` is accepted as an alias. NextGen endpoints look like `https://collection-id.aoss.REGION.on.aws`. Older endpoints look like `https://collection-id.REGION.aoss.amazonaws.com`. The server accepts any configured endpoint and does not require a particular hostname pattern. It signs requests with SigV4, service `aoss`, and includes `x-amz-content-sha256`. The signing region comes from `AWS_REGION`, or from either hostname form when the region is not set.
 
-The first search or index request after idle can take 10 to 30 seconds. The API path gives the first OpenSearch attempt enough time for that cold start, and every call and retry stays inside `OPENSEARCH_DEADLINE_MS` (default 45 seconds). If search cannot finish before that deadline, the server returns a retryable `search_unavailable` error saying search is warming up. The worker uses the longer `OPENSEARCH_WORKER_DEADLINE_MS` budget. A warm Lambda caches that an index exists so later requests skip `ensureIndex`.
+The first search or index request after idle can take 10 to 30 seconds. The API path gives the first OpenSearch attempt enough time for that cold start, and every OpenSearch call and retry stays inside `OPENSEARCH_DEADLINE_MS` (default 45 seconds). If search cannot finish before that deadline, the server returns a retryable `search_unavailable` error saying search is warming up. That 45 second figure is the OpenSearch and `ask_entities` model budget, not a hard cap on the whole API request. DynamoDB work, auth, and response handling still need time inside the Lambda and CloudFront timeouts. Each worker record uses the longer `OPENSEARCH_WORKER_DEADLINE_MS` budget. A warm Lambda caches that an index exists so later requests skip `ensureIndex`.
 
 ### IAM permissions
 
@@ -376,7 +376,7 @@ This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`.
 | `OPENSEARCH_TIMEOUT_MS` | `20000` | Timeout for OpenSearch retry attempts after the first try. |
 | `OPENSEARCH_RETRIES` | `2` | Retry count for waking or temporary OpenSearch failures, including transient 403, 429 and 5xx responses. |
 | `OPENSEARCH_DEADLINE_MS` | `45000` | Overall OpenSearch budget for one API request. Every call and retry stays inside this deadline. |
-| `OPENSEARCH_WORKER_DEADLINE_MS` | `120000` | Longer OpenSearch budget for the worker and CLI. |
+| `OPENSEARCH_WORKER_DEADLINE_MS` | `120000` | OpenSearch budget for one worker record and for CLI commands. Each SQS record gets its own budget. |
 | `OPENSEARCH_COLD_START_MS` | `35000` | Time given to the first OpenSearch attempt so a scale to zero collection can wake, still capped by the request deadline. |
 | `AWS_REGION` | from the runtime | AWS region for DynamoDB, OpenSearch and Secrets Manager. |
 | `HOST` | `127.0.0.1` | Local bind address. |
@@ -405,6 +405,7 @@ This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`.
 | `ORGANIZER_POLL_MS` | `250` | Local worker poll interval. |
 | `ORGANIZER_MAX_TOKENS` | `4096` | Bedrock Converse output token limit. Large enough for reasoning plus the organized JSON. |
 | `ORGANIZER_TEMPERATURE` | unset | Optional Bedrock temperature. Omitted by default. If a model rejects the field, the call is retried once without it. |
+| `ORGANIZER_TIMEOUT_MS` | `60000` | Timeout for one Bedrock or OpenAI-compatible organizer model call. On the API path, `ask_entities` also stays inside the remaining request deadline. |
 
 On Lambda, set `STORE=dynamodb`, `AWS_REGION`, `RESOURCE_PREFIX` and `OPENSEARCH_ENDPOINT`. The handler defaults the store to DynamoDB.
 
@@ -419,7 +420,7 @@ STORE=dynamodb AWS_REGION=REGION RESOURCE_PREFIX=entities OPENSEARCH_ENDPOINT=ht
 
 ### CloudFront notes
 
-Disable caching for the MCP path. Forward all viewer headers except `Host`. Set the CloudFront origin response timeout to 60 seconds. The API request path is kept within about 45 seconds by `OPENSEARCH_DEADLINE_MS`. If indexing cannot finish in that window, the record stays in DynamoDB and the index update is handed to the async queue. If you set an origin secret, configure CloudFront to add that header on origin requests. The Lambda function then rejects requests that did not come through CloudFront. Set the API Lambda timeout to at least 60 seconds. Set the worker Lambda timeout above `OPENSEARCH_WORKER_DEADLINE_MS`.
+Disable caching for the MCP path. Forward all viewer headers except `Host`. Set the CloudFront origin response timeout to 60 seconds. OpenSearch work and `ask_entities` model calls on the API path stay inside `OPENSEARCH_DEADLINE_MS` (default 45 seconds). The whole API request can still take longer than that because of DynamoDB, auth, and response handling, so keep the API Lambda timeout at least 60 seconds. If indexing cannot finish in the OpenSearch window, the record stays in DynamoDB and the index update is handed to the async queue. If `ORGANIZER_QUEUE_URL` is unset, the inline index fallback also stops when the request deadline is reached. If you set an origin secret, configure CloudFront to add that header on origin requests. The Lambda function then rejects requests that did not come through CloudFront.
 
 ## Limits
 
@@ -439,9 +440,9 @@ On a local run, an in-process worker drains the queue. On AWS, the API Lambda se
 
 ### Extra AWS resources
 
-- SQS queue, for example `entities-organizer`
+- SQS queue, for example `entities-organizer`. Set the queue visibility timeout to 1800 seconds.
 - SQS dead-letter queue, for example `entities-organizer-dlq`
-- Worker Lambda using handler `worker.handler`, triggered by the main queue
+- Worker Lambda using handler `worker.handler`, triggered by the main queue. Set the worker timeout to 300 seconds and the SQS batch size to 1. Each record gets its own OpenSearch budget. If a batch does arrive and Lambda remaining time is low, leftover records are returned as batch item failures.
 - Bedrock model access for the configured model id
 
 ### Extra IAM permissions

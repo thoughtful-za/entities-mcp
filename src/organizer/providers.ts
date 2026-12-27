@@ -3,9 +3,35 @@ import type { AppConfig } from "../config.js";
 import { AppError } from "../errors.js";
 import { converseText } from "./bedrock-text.js";
 
+export interface CompleteOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
 export interface OrganizerProvider {
   name: string;
-  complete(system: string, user: string): Promise<string>;
+  complete(system: string, user: string, options?: CompleteOptions): Promise<string>;
+}
+
+export function organizerTimeoutError(): AppError {
+  return new AppError("organizer_timeout", "The organizer model call timed out. Retry shortly.", 503, true);
+}
+
+function timeoutSignal(timeoutMs: number | undefined, signal?: AbortSignal): { signal: AbortSignal; cancel: () => void } {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
+  const timer = timeoutMs && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : undefined;
+  return {
+    signal: controller.signal,
+    cancel: () => {
+      if (timer) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    },
+  };
 }
 
 export function isTemperatureRejected(error: unknown): boolean {
@@ -17,7 +43,8 @@ export function isTemperatureRejected(error: unknown): boolean {
 class FakeProvider implements OrganizerProvider {
   name = "fake-organizer";
 
-  async complete(_system: string, user: string): Promise<string> {
+  async complete(_system: string, user: string, options?: CompleteOptions): Promise<string> {
+    if (options?.signal?.aborted) throw organizerTimeoutError();
     const payload = JSON.parse(user) as {
       task?: string;
       question?: string;
@@ -50,7 +77,7 @@ class FakeProvider implements OrganizerProvider {
   }
 }
 
-class OpenAICompatibleProvider implements OrganizerProvider {
+export class OpenAICompatibleProvider implements OrganizerProvider {
   name: string;
 
   constructor(
@@ -61,29 +88,38 @@ class OpenAICompatibleProvider implements OrganizerProvider {
     this.name = model;
   }
 
-  async complete(system: string, user: string): Promise<string> {
-    const response = await fetch(`${this.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${this.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: this.model,
-        temperature: 0,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-      }),
-    });
-    if (!response.ok) {
-      throw new AppError("organizer_provider", `OpenAI-compatible provider returned HTTP ${response.status}`, 502, true);
+  async complete(system: string, user: string, options?: CompleteOptions): Promise<string> {
+    const timeout = timeoutSignal(options?.timeoutMs, options?.signal);
+    try {
+      const response = await fetch(`${this.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${this.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: this.model,
+          temperature: 0,
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+        }),
+        signal: timeout.signal,
+      });
+      if (!response.ok) {
+        throw new AppError("organizer_provider", `OpenAI-compatible provider returned HTTP ${response.status}`, 502, true);
+      }
+      const json = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      const text = json.choices?.[0]?.message?.content;
+      if (!text) throw new AppError("organizer_provider", "OpenAI-compatible provider returned no content", 502, true);
+      return text;
+    } catch (error) {
+      if (timeout.signal.aborted) throw organizerTimeoutError();
+      throw error;
+    } finally {
+      timeout.cancel();
     }
-    const json = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
-    const text = json.choices?.[0]?.message?.content;
-    if (!text) throw new AppError("organizer_provider", "OpenAI-compatible provider returned no content", 502, true);
-    return text;
   }
 }
 
@@ -98,21 +134,30 @@ class BedrockProvider implements OrganizerProvider {
     private temperature?: number,
   ) {
     this.name = modelId;
-    this.client = new BedrockRuntimeClient({ region });
+    this.client = new BedrockRuntimeClient({ region, maxAttempts: 2 });
   }
 
-  async complete(system: string, user: string): Promise<string> {
+  async complete(system: string, user: string, options?: CompleteOptions): Promise<string> {
+    const timeout = timeoutSignal(options?.timeoutMs, options?.signal);
     try {
-      return await this.converse(system, user, this.temperature);
+      return await this.converse(system, user, this.temperature, timeout.signal);
     } catch (error) {
+      if (timeout.signal.aborted) throw organizerTimeoutError();
       if (this.temperature !== undefined && isTemperatureRejected(error)) {
-        return this.converse(system, user, undefined);
+        return this.converse(system, user, undefined, timeout.signal);
       }
       throw error;
+    } finally {
+      timeout.cancel();
     }
   }
 
-  private async converse(system: string, user: string, temperature: number | undefined): Promise<string> {
+  private async converse(
+    system: string,
+    user: string,
+    temperature: number | undefined,
+    abortSignal: AbortSignal,
+  ): Promise<string> {
     const result = await this.client.send(
       new ConverseCommand({
         modelId: this.name,
@@ -123,6 +168,7 @@ class BedrockProvider implements OrganizerProvider {
           ...(temperature === undefined ? {} : { temperature }),
         },
       }),
+      { abortSignal },
     );
     const text = converseText(result.output?.message?.content);
     if (!text) throw new AppError("organizer_provider", "Bedrock returned no content", 502, true);
