@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Sha256 } from "@aws-crypto/sha256-js";
 import { defaultProvider } from "@aws-sdk/credential-provider-node";
 import { HttpRequest } from "@smithy/protocol-http";
@@ -7,10 +8,11 @@ import { decodeCursor, encodeCursor, tokenizeQuery } from "../normalize.js";
 import type { EntityRecord, SearchQuery } from "../types.js";
 import type { SearchHit, SearchHitResult, SearchIndex } from "./interfaces.js";
 import { typeIndexName } from "./names.js";
+import { normalizeOpenSearchEndpoint, resolveOpenSearchRegion } from "./opensearch-endpoint.js";
 
 export interface OpenSearchConfig {
   endpoint: string;
-  region: string;
+  region?: string;
   prefix: string;
   timeoutMs: number;
   retries: number;
@@ -22,11 +24,14 @@ function sleep(ms: number): Promise<void> {
 
 export class OpenSearchIndex implements SearchIndex {
   private signer: SignatureV4;
+  private endpoint: string;
 
   constructor(private config: OpenSearchConfig) {
+    this.endpoint = normalizeOpenSearchEndpoint(config.endpoint);
+    const region = resolveOpenSearchRegion(config.region, config.endpoint);
     this.signer = new SignatureV4({
       credentials: defaultProvider(),
-      region: config.region,
+      region,
       service: "aoss",
       sha256: Sha256,
     });
@@ -37,28 +42,17 @@ export class OpenSearchIndex implements SearchIndex {
   }
 
   private async request(method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
-    const url = new URL(path, this.config.endpoint.endsWith("/") ? this.config.endpoint : `${this.config.endpoint}/`);
+    const url = new URL(path, this.endpoint);
     let lastError: unknown;
     for (let attempt = 0; attempt <= this.config.retries; attempt += 1) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
       try {
         const payload = body === undefined ? undefined : JSON.stringify(body);
-        const request = new HttpRequest({
-          method,
-          protocol: url.protocol,
-          hostname: url.hostname,
-          path: `${url.pathname}${url.search}`,
-          headers: {
-            host: url.hostname,
-            "content-type": "application/json",
-          },
-          body: payload,
-        });
-        const signed = await this.signer.sign(request);
+        const signed = await this.sign(method, url, payload, "application/json");
         const response = await fetch(url, {
           method,
-          headers: signed.headers as Record<string, string>,
+          headers: signed,
           body: payload,
           signal: controller.signal,
         });
@@ -166,22 +160,14 @@ export class OpenSearchIndex implements SearchIndex {
 
   private async bulk(lines: string[]): Promise<void> {
     const body = `${lines.join("\n")}\n`;
-    const url = new URL("/_bulk", this.config.endpoint.endsWith("/") ? this.config.endpoint : `${this.config.endpoint}/`);
-    const request = new HttpRequest({
-      method: "POST",
-      protocol: url.protocol,
-      hostname: url.hostname,
-      path: url.pathname,
-      headers: { host: url.hostname, "content-type": "application/x-ndjson" },
-      body,
-    });
-    const signed = await this.signer.sign(request);
+    const url = new URL("/_bulk", this.endpoint);
+    const signed = await this.sign("POST", url, body, "application/x-ndjson");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
     try {
       const response = await fetch(url, {
         method: "POST",
-        headers: signed.headers as Record<string, string>,
+        headers: signed,
         body,
         signal: controller.signal,
       });
@@ -194,6 +180,24 @@ export class OpenSearchIndex implements SearchIndex {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  private async sign(method: string, url: URL, body: string | undefined, contentType: string): Promise<Record<string, string>> {
+    const payload = body ?? "";
+    const request = new HttpRequest({
+      method,
+      protocol: url.protocol,
+      hostname: url.hostname,
+      path: `${url.pathname}${url.search}`,
+      headers: {
+        host: url.host,
+        "content-type": contentType,
+        "x-amz-content-sha256": createHash("sha256").update(payload).digest("hex"),
+      },
+      body,
+    });
+    const signed = await this.signer.sign(request);
+    return signed.headers as Record<string, string>;
   }
 
   async close(): Promise<void> {}

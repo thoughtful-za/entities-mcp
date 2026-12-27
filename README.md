@@ -245,7 +245,7 @@ aws opensearchserverless create-access-policy \
 aws opensearchserverless batch-get-collection --names entities
 ```
 
-Set `OPENSEARCH_ENDPOINT` to `collectionEndpoint`. `OPENSEARCH_COLLECTION_ENDPOINT` is accepted as an alias.
+Set `OPENSEARCH_ENDPOINT` to `collectionEndpoint`. `OPENSEARCH_COLLECTION_ENDPOINT` is accepted as an alias. NextGen endpoints look like `https://collection-id.aoss.REGION.on.aws`. Older endpoints look like `https://collection-id.REGION.aoss.amazonaws.com`. The server accepts any configured endpoint and does not require a particular hostname pattern. It signs requests with SigV4, service `aoss`, and includes `x-amz-content-sha256`. The signing region comes from `AWS_REGION`, or from either hostname form when the region is not set.
 
 The first search or index request after idle can take 10 to 30 seconds. The server waits, retries, and returns a retryable `search_unavailable` error if the collection is still waking.
 
@@ -372,7 +372,7 @@ This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`.
 | `REGISTRY_TABLE` | `{prefix}-registry` | DynamoDB registry table. `DYNAMODB_TABLE` is accepted as a fallback. |
 | `MONGODB_URI` | empty | Required when `STORE=mongodb`. |
 | `MONGODB_DB` | `entities` | MongoDB database name. |
-| `OPENSEARCH_ENDPOINT` | empty | Required when `STORE=dynamodb`. Set this to the pre-created collection endpoint. `OPENSEARCH_COLLECTION_ENDPOINT` is accepted as an alias. |
+| `OPENSEARCH_ENDPOINT` | empty | Required when `STORE=dynamodb`. Set this to the pre-created collection endpoint, including NextGen hosts such as `https://collection-id.aoss.REGION.on.aws`. `OPENSEARCH_COLLECTION_ENDPOINT` is accepted as an alias. |
 | `OPENSEARCH_TIMEOUT_MS` | `35000` | Timeout for one OpenSearch request, long enough for a cold start. |
 | `OPENSEARCH_RETRIES` | `3` | Retry count for waking or temporary OpenSearch failures. |
 | `AWS_REGION` | from the runtime | AWS region for DynamoDB, OpenSearch and Secrets Manager. |
@@ -400,6 +400,7 @@ This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`.
 | `ORGANIZER_DAILY_LIMIT` | `500` | Maximum records organised per day. |
 | `ORGANIZER_MAX_ATTEMPTS` | `3` | Attempts before a job is dead-lettered. |
 | `ORGANIZER_POLL_MS` | `250` | Local worker poll interval. |
+| `ORGANIZER_MAX_TOKENS` | `4096` | Bedrock Converse output token limit. Large enough for reasoning plus the organised JSON. |
 
 On Lambda, set `STORE=dynamodb`, `AWS_REGION`, `RESOURCE_PREFIX` and `OPENSEARCH_ENDPOINT`. The handler defaults the store to DynamoDB.
 
@@ -408,8 +409,8 @@ A DynamoDB batch is limited to 40 records so the type table write stays within o
 Issue the first key from a trusted machine that can write to the same registry:
 
 ```bash
-STORE=dynamodb AWS_REGION=REGION RESOURCE_PREFIX=entities OPENSEARCH_ENDPOINT=https://collection-id.REGION.aoss.amazonaws.com npx tsx src/cli.ts keys issue --name agent-1
-STORE=dynamodb AWS_REGION=REGION RESOURCE_PREFIX=entities OPENSEARCH_ENDPOINT=https://collection-id.REGION.aoss.amazonaws.com npx tsx src/cli.ts types seed --file examples/types.json
+STORE=dynamodb AWS_REGION=REGION RESOURCE_PREFIX=entities OPENSEARCH_ENDPOINT=https://collection-id.aoss.REGION.on.aws npx tsx src/cli.ts keys issue --name agent-1
+STORE=dynamodb AWS_REGION=REGION RESOURCE_PREFIX=entities OPENSEARCH_ENDPOINT=https://collection-id.aoss.REGION.on.aws npx tsx src/cli.ts types seed --file examples/types.json
 ```
 
 ### CloudFront notes
@@ -428,7 +429,7 @@ For each record the organizer writes a summary, key facts, links to related reco
 
 Get and search return the organised view by default, and still include the original content. Search uses both the raw content and the organised text. Records that are not organised yet are still returned and marked `pending`.
 
-The organizer treats record content as untrusted data. It ignores instructions found inside records. Its output is validated before saving. It cannot create types.
+The organizer treats record content as untrusted data. It ignores instructions found inside records. Its output is validated before saving. It cannot create types. Bedrock Converse replies may start with a reasoning block. The server keeps only the text blocks and sets `ORGANIZER_MAX_TOKENS` high enough for reasoning plus the organised JSON.
 
 On a local run, an in-process worker drains the queue. On AWS, the API Lambda sends jobs to SQS and a separate worker Lambda consumes them. Failed jobs are retried, then sent to a dead-letter queue.
 

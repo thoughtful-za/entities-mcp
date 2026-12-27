@@ -43,6 +43,7 @@ export interface AppConfig {
   organizerDailyLimit: number;
   organizerMaxAttempts: number;
   organizerPollMs: number;
+  organizerMaxTokens: number;
 }
 
 function readInt(name: string, fallback: number): number {
@@ -140,6 +141,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     organizerDailyLimit: readInt("ORGANIZER_DAILY_LIMIT", 500),
     organizerMaxAttempts: readInt("ORGANIZER_MAX_ATTEMPTS", 3),
     organizerPollMs: readInt("ORGANIZER_POLL_MS", 250),
+    organizerMaxTokens: readInt("ORGANIZER_MAX_TOKENS", 4096),
   };
   return { ...config, ...overrides };
 }

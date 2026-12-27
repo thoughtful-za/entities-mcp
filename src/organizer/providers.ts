@@ -1,6 +1,7 @@
 import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
 import type { AppConfig } from "../config.js";
 import { AppError } from "../errors.js";
+import { converseText } from "./bedrock-text.js";
 
 export interface OrganizerProvider {
   name: string;
@@ -84,7 +85,11 @@ class BedrockProvider implements OrganizerProvider {
   name: string;
   private client: BedrockRuntimeClient;
 
-  constructor(region: string, modelId: string) {
+  constructor(
+    region: string,
+    modelId: string,
+    private maxTokens: number,
+  ) {
     this.name = modelId;
     this.client = new BedrockRuntimeClient({ region });
   }
@@ -95,10 +100,10 @@ class BedrockProvider implements OrganizerProvider {
         modelId: this.name,
         system: [{ text: system }],
         messages: [{ role: "user", content: [{ text: user }] }],
-        inferenceConfig: { temperature: 0 },
+        inferenceConfig: { temperature: 0, maxTokens: this.maxTokens },
       }),
     );
-    const text = result.output?.message?.content?.map((part) => part.text ?? "").join("") ?? "";
+    const text = converseText(result.output?.message?.content);
     if (!text) throw new AppError("organizer_provider", "Bedrock returned no content", 502, true);
     return text;
   }
@@ -117,7 +122,7 @@ export function createOrganizerProvider(config: AppConfig): OrganizerProvider | 
     if (!config.organizerModel || !config.awsRegion) {
       throw new Error("ORGANIZER_MODEL and AWS_REGION are required when ORGANIZER_PROVIDER=bedrock");
     }
-    return new BedrockProvider(config.awsRegion, config.organizerModel);
+    return new BedrockProvider(config.awsRegion, config.organizerModel, config.organizerMaxTokens);
   }
   throw new Error("ORGANIZER_PROVIDER must be off, fake, bedrock, or openai");
 }
