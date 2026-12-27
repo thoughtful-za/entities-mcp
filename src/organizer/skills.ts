@@ -48,9 +48,7 @@ function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-function readSkillFile(path: string): LoadedSkill | null {
-  if (!existsSync(path)) return null;
-  const raw = readFileSync(path, "utf8");
+export function loadSkillMarkdown(raw: string): LoadedSkill | null {
   const { header, body } = parseHeader(raw);
   const id = header.skill;
   if (!id) return null;
@@ -64,6 +62,11 @@ function readSkillFile(path: string): LoadedSkill | null {
     specVersion: SPEC_VERSION,
     rules: parseSkillRules(header.skill ?? "", raw),
   };
+}
+
+function readSkillFile(path: string): LoadedSkill | null {
+  if (!existsSync(path)) return null;
+  return loadSkillMarkdown(readFileSync(path, "utf8"));
 }
 
 export function parseSkillRules(skillId: string, raw: string): SkillRules | undefined {

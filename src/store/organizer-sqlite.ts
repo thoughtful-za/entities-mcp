@@ -43,7 +43,8 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
       CREATE TABLE IF NOT EXISTS organizer_backlog (
         id TEXT PRIMARY KEY,
         enqueued_at TEXT NOT NULL,
-        reason TEXT NOT NULL
+        reason TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS organizer_cache (
         key TEXT PRIMARY KEY,
@@ -72,6 +73,11 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
         pair TEXT PRIMARY KEY
       );
     `);
+    try {
+      this.db.exec("ALTER TABLE organizer_backlog ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
+    } catch {
+      // Column already exists.
+    }
   }
 
   async putIdentifiers(originalId: string, entityId: string, entries: Array<{ kind: string; value: string }>): Promise<void> {
@@ -159,7 +165,12 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
 
   async enqueueBacklog(item: BacklogItem): Promise<void> {
     await this.ensure();
-    this.db.prepare("INSERT OR IGNORE INTO organizer_backlog (id, enqueued_at, reason) VALUES (?, ?, ?)").run(item.id, item.enqueuedAt, item.reason);
+    this.db
+      .prepare(
+        `INSERT INTO organizer_backlog (id, enqueued_at, reason, attempts) VALUES (?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET attempts = excluded.attempts, reason = excluded.reason`,
+      )
+      .run(item.id, item.enqueuedAt, item.reason, item.attempts ?? 0);
   }
 
   async removeBacklog(id: string): Promise<void> {
@@ -170,12 +181,22 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
   async listBacklog(limit = 50): Promise<BacklogItem[]> {
     await this.ensure();
     return (
-      this.db.prepare("SELECT id, enqueued_at, reason FROM organizer_backlog ORDER BY enqueued_at ASC, id ASC LIMIT ?").all(limit) as Array<{
+      this.db.prepare("SELECT id, enqueued_at, reason, attempts FROM organizer_backlog ORDER BY enqueued_at ASC, id ASC LIMIT ?").all(limit) as Array<{
         id: string;
         enqueued_at: string;
         reason: string;
+        attempts: number;
       }>
-    ).map((row) => ({ id: row.id, enqueuedAt: row.enqueued_at, reason: row.reason }));
+    ).map((row) => ({ id: row.id, enqueuedAt: row.enqueued_at, reason: row.reason, attempts: Number(row.attempts ?? 0) }));
+  }
+
+  async claimBacklog(limit: number, owner: string, ttlMs: number): Promise<BacklogItem[]> {
+    const claimed: BacklogItem[] = [];
+    for (const item of await this.listBacklog(limit * 2)) {
+      if (claimed.length >= limit) break;
+      if (await this.tryLock(`CLAIM#${item.id}`, owner, ttlMs)) claimed.push(item);
+    }
+    return claimed;
   }
 
   async backlogCount(): Promise<number> {

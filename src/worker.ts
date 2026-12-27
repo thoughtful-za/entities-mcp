@@ -124,7 +124,13 @@ export async function handler(event: SQSEvent | { kind?: string }, context?: Con
       minRemainingMs,
     });
     if (organizer) {
-      await organizer.drainBacklog(config.organizerBacklogDrain, { remainingTimeMs, minRemainingMs });
+      const remaining = remainingTimeMs?.();
+      const backlog = (await store.organizerStore?.backlogCount()) ?? 0;
+      if (backlog > 0 && (remaining === undefined || remaining >= minRemainingMs)) {
+        await organizer.scheduleDrainWake(0);
+      } else if (backlog > 0) {
+        await organizer.scheduleDrainWake(900);
+      }
     }
     return result;
   } finally {

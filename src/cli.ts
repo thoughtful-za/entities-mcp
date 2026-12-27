@@ -203,7 +203,17 @@ async function runCli(
         return;
       }
       if (runId && hasFlag("--resume")) {
-        const run = await executeRun(organizer, store, runId, { apply: false });
+        const existing = await store.organizerStore?.getRun(runId);
+        if (!existing) throw new Error(`Run ${runId} was not found`);
+        const resumeState = existing.mode === "apply" || existing.state === "applying" ? "applying" : "dry-run";
+        await store.organizerStore?.putRun({ ...existing, state: resumeState, updatedAt: new Date().toISOString() });
+        if (config.organizerQueueUrl) {
+          const ids = existing.snapshotIds ?? [];
+          await organizer.enqueueReprocess(runId, ids);
+          console.log(JSON.stringify({ runId, state: "queued" }, null, 2));
+          return;
+        }
+        const run = await executeRun(organizer, store, runId, { apply: resumeState === "applying" });
         console.log(JSON.stringify(run, null, 2));
         return;
       }
@@ -219,7 +229,7 @@ async function runCli(
         return;
       }
       if (runId && hasFlag("--apply")) {
-        console.log(JSON.stringify(await applyRun(organizer, store, runId), null, 2));
+        console.log(JSON.stringify(await applyRun(organizer, store, runId, { background: Boolean(config.organizerQueueUrl) }), null, 2));
         return;
       }
       const ids = arg("--ids")?.split(",").map((item) => item.trim()).filter(Boolean);
@@ -234,7 +244,7 @@ async function runCli(
           skillVersionBelow: arg("--skill-version-below"),
           all: hasFlag("--all"),
         },
-        { dryRun: true },
+        { dryRun: true, background: Boolean(config.organizerQueueUrl) },
       );
       console.log(JSON.stringify({ runId: run.id, state: run.state, preview: run.preview, progress: run.progress }, null, 2));
       return;

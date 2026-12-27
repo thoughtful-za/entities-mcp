@@ -91,7 +91,12 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
   }
 
   async enqueueBacklog(item: BacklogItem): Promise<void> {
-    if (!this.backlog.has(item.id)) this.backlog.set(item.id, { ...item });
+    const previous = this.backlog.get(item.id);
+    this.backlog.set(item.id, {
+      ...(previous ?? item),
+      ...item,
+      attempts: item.attempts ?? previous?.attempts ?? 0,
+    });
   }
 
   async removeBacklog(id: string): Promise<void> {
@@ -100,6 +105,15 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
 
   async listBacklog(limit = 50): Promise<BacklogItem[]> {
     return [...this.backlog.values()].sort((a, b) => a.enqueuedAt.localeCompare(b.enqueuedAt) || a.id.localeCompare(b.id)).slice(0, limit);
+  }
+
+  async claimBacklog(limit: number, owner: string, ttlMs: number): Promise<BacklogItem[]> {
+    const claimed: BacklogItem[] = [];
+    for (const item of await this.listBacklog(limit * 2)) {
+      if (claimed.length >= limit) break;
+      if (await this.tryLock(`CLAIM#${item.id}`, owner, ttlMs)) claimed.push({ ...item });
+    }
+    return claimed;
   }
 
   async backlogCount(): Promise<number> {

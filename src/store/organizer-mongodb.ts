@@ -80,7 +80,7 @@ export class MongoOrganizerStorage implements OrganizerStorage {
 
   async enqueueBacklog(item: BacklogItem): Promise<void> {
     await this.ensure();
-    await this.db.collection("organizer_backlog").updateOne({ id: item.id }, { $setOnInsert: item }, { upsert: true });
+    await this.db.collection("organizer_backlog").updateOne({ id: item.id }, { $set: item }, { upsert: true });
   }
 
   async removeBacklog(id: string): Promise<void> {
@@ -89,6 +89,15 @@ export class MongoOrganizerStorage implements OrganizerStorage {
 
   async listBacklog(limit = 50): Promise<BacklogItem[]> {
     return this.db.collection<BacklogItem>("organizer_backlog").find({}, { projection: { _id: 0 } }).sort({ enqueuedAt: 1, id: 1 }).limit(limit).toArray();
+  }
+
+  async claimBacklog(limit: number, owner: string, ttlMs: number): Promise<BacklogItem[]> {
+    const claimed: BacklogItem[] = [];
+    for (const item of await this.listBacklog(limit * 2)) {
+      if (claimed.length >= limit) break;
+      if (await this.tryLock(`CLAIM#${item.id}`, owner, ttlMs)) claimed.push(item);
+    }
+    return claimed;
   }
 
   async backlogCount(): Promise<number> {

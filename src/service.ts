@@ -279,7 +279,7 @@ export class EntityService {
       updatedAt: now,
       fedAt: now,
       updatedBy: input.client,
-      observedAt: input.observedAt === undefined ? now : parseTimestamp(input.observedAt, "observed_at") ?? now,
+      observedAt: input.observedAt === undefined ? existing.observedAt ?? null : parseTimestamp(input.observedAt, "observed_at") ?? existing.observedAt ?? null,
     };
     await this.store.updateEntity(
       {

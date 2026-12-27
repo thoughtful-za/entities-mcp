@@ -56,6 +56,8 @@ export interface ReprocessRun {
   preview?: unknown;
   snapshot?: unknown;
   dirtyIds?: string[];
+  snapshotIds?: string[];
+  mode?: "preview" | "apply";
   shadow?: unknown;
 }
 
@@ -75,6 +77,7 @@ export interface OrganizerStorage {
   enqueueBacklog(item: BacklogItem): Promise<void>;
   removeBacklog(id: string): Promise<void>;
   listBacklog(limit?: number): Promise<BacklogItem[]>;
+  claimBacklog(limit: number, owner: string, ttlMs: number): Promise<BacklogItem[]>;
   backlogCount(): Promise<number>;
   getCache(key: string): Promise<unknown | null>;
   putCache(key: string, value: unknown): Promise<void>;

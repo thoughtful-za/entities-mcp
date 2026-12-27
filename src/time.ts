@@ -13,6 +13,16 @@ export function recordTime(record: { observedAt?: string | null; fedAt?: string;
   return record.observedAt || record.fedAt || record.createdAt;
 }
 
+export function organizerTime(record: {
+  observedAt?: string | null;
+  fedAt?: string;
+  updatedAt?: string;
+  createdAt: string;
+}): string {
+  const values = [record.observedAt, record.fedAt, record.updatedAt, record.createdAt].filter((value): value is string => Boolean(value));
+  return values.sort().at(-1) ?? record.createdAt;
+}
+
 export function inTimeRange(timestamp: string, from?: string, to?: string): boolean {
   const time = new Date(timestamp).getTime();
   if (from && time < new Date(from).getTime()) return false;

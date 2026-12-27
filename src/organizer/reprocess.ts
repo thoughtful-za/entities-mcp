@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { Store } from "../store/types.js";
-import type { ReprocessRun } from "../store/organizer-types.js";
-import { recordTime } from "../time.js";
+import type { Membership, ReprocessRun } from "../store/organizer-types.js";
+import { organizerTime, recordTime } from "../time.js";
 import type { EntityRecord } from "../types.js";
 import type { OrganizerEngine } from "./engine.js";
 import { compareVersions, pickSkill } from "./skills.js";
 import { hashContent } from "./hash.js";
+import { extractRecord, identifierEntries } from "./extract.js";
 
 export interface ReprocessSelection {
   type?: string;
@@ -14,6 +15,15 @@ export interface ReprocessSelection {
   to?: string;
   skillVersionBelow?: string;
   all?: boolean;
+}
+
+interface SnapshotEntry {
+  organized?: EntityRecord["organized"] | null;
+  organizationStatus?: EntityRecord["organizationStatus"];
+  mergedInto?: string | null;
+  mergedFrom?: string[];
+  membership?: Membership | null;
+  contentHash?: string;
 }
 
 async function* streamRecords(store: Store, typeName?: string): AsyncGenerator<EntityRecord> {
@@ -63,11 +73,51 @@ export async function planSelection(store: Store, selection: ReprocessSelection)
   return [...expanded];
 }
 
+async function snapshotIdsFor(store: Store, run: ReprocessRun): Promise<string[]> {
+  if (run.snapshotIds?.length) return run.snapshotIds;
+  const ids: string[] = [];
+  const selection = run.selection as ReprocessSelection;
+  const planned = await planSelection(store, selection);
+  for (const id of planned) {
+    const cached = await store.organizerStore?.getCache(`snap:${run.id}:${id}`);
+    if (cached) ids.push(id);
+  }
+  return ids.length > 0 ? ids : planned;
+}
+
+async function loadSnapshot(store: Store, run: ReprocessRun): Promise<Record<string, SnapshotEntry>> {
+  const snapshot: Record<string, SnapshotEntry> = {};
+  const ids = await snapshotIdsFor(store, run);
+  for (const id of ids) {
+    const cached = (await store.organizerStore?.getCache(`snap:${run.id}:${id}`)) as SnapshotEntry | null;
+    if (cached) snapshot[id] = cached;
+  }
+  if (Object.keys(snapshot).length === 0 && run.snapshot && typeof run.snapshot === "object") {
+    Object.assign(snapshot, run.snapshot);
+  }
+  return snapshot;
+}
+
+async function withRunLock<T>(store: Store, runId: string, work: () => Promise<T>): Promise<T> {
+  const owner = randomUUID();
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    if (await store.organizerStore?.tryLock(`RUNPROGRESS#${runId}`, owner, 15000)) {
+      try {
+        return await work();
+      } finally {
+        await store.organizerStore?.unlock(`RUNPROGRESS#${runId}`, owner);
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return work();
+}
+
 export async function startReprocess(
   engine: OrganizerEngine,
   store: Store,
   selection: ReprocessSelection,
-  options: { dryRun?: boolean } = {},
+  options: { dryRun?: boolean; background?: boolean } = {},
 ): Promise<ReprocessRun> {
   const ids = await planSelection(store, selection);
   const records = [];
@@ -76,14 +126,15 @@ export async function startReprocess(
     if (record) records.push(record);
   }
   records.sort((a, b) => recordTime(a).localeCompare(recordTime(b)) || a.id.localeCompare(b.id));
-  const snapshot: Record<string, unknown> = {};
+  const snapshot: Record<string, SnapshotEntry> = {};
   for (const record of records) {
     snapshot[record.id] = {
-      organized: record.organized,
+      organized: record.organized ?? null,
       organizationStatus: record.organizationStatus,
-      mergedInto: record.mergedInto,
-      mergedFrom: record.mergedFrom,
-      membership: await store.organizerStore?.getMembership(record.id),
+      mergedInto: record.mergedInto ?? null,
+      mergedFrom: record.mergedFrom ?? [],
+      membership: (await store.organizerStore?.getMembership(record.id)) ?? null,
+      contentHash: hashContent(record.content),
     };
   }
   const run: ReprocessRun = {
@@ -91,14 +142,20 @@ export async function startReprocess(
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     state: options.dryRun === false ? "planned" : "dry-run",
+    mode: "preview",
     selection,
     progress: { total: records.length, done: 0, modelCalls: 0 },
     snapshot,
+    snapshotIds: records.map((record) => record.id),
     shadow: {},
   };
   await store.organizerStore?.putRun({ ...run, snapshot: undefined });
   for (const [id, payload] of Object.entries(snapshot)) {
     await store.organizerStore?.putCache(`snap:${run.id}:${id}`, payload);
+  }
+  if (options.background) {
+    await engine.enqueueReprocess(run.id, run.snapshotIds ?? []);
+    return (await store.organizerStore?.getRun(run.id)) ?? run;
   }
   await executeRun(engine, store, run.id, { apply: false });
   return (await store.organizerStore?.getRun(run.id)) ?? run;
@@ -113,45 +170,57 @@ export async function executeRun(
   const run = await store.organizerStore?.getRun(runId);
   if (!run) throw new Error(`Run ${runId} was not found`);
   if (run.state === "paused" || run.state === "cancelled") return run;
-  const ids = await planSelection(store, run.selection as ReprocessSelection);
+  const snapshot = await loadSnapshot(store, run);
   const records: EntityRecord[] = [];
-  for (const id of ids) {
+  for (const id of Object.keys(snapshot).length ? Object.keys(snapshot) : await snapshotIdsFor(store, run)) {
     const record = await store.getEntity(id);
     if (record) records.push(record);
   }
   records.sort((a, b) => recordTime(a).localeCompare(recordTime(b)) || a.id.localeCompare(b.id));
+  const apply = Boolean(options.apply || run.mode === "apply" || run.state === "applying");
   const start = Number(run.cursor ?? 0);
   for (let i = start; i < records.length; i += 1) {
     const latest = await store.organizerStore?.getRun(runId);
     if (latest?.state === "paused" || latest?.state === "cancelled") return latest;
-    await engine.organizeOne(records[i]!.id, {
-      shadowRunId: options.apply ? undefined : runId,
-      force: Boolean(options.apply),
-      consume: () => engine.consumeReprocess(),
-    });
+    const result = apply
+      ? await engine.applyShadowPlan(records[i]!.id, runId)
+      : await engine.organizeOne(records[i]!.id, {
+          shadowRunId: runId,
+          consume: () => engine.consumeReprocess(),
+        });
+    if (result === "backlogged") {
+      const paused = {
+        ...(latest ?? run),
+        cursor: String(i),
+        progress: { total: records.length, done: i, modelCalls: latest?.progress.modelCalls ?? 0 },
+        updatedAt: new Date().toISOString(),
+        state: "paused" as const,
+      };
+      await store.organizerStore?.putRun(paused);
+      return paused;
+    }
     await store.organizerStore?.putRun({
       ...(latest ?? run),
       cursor: String(i + 1),
       progress: { total: records.length, done: i + 1, modelCalls: (latest?.progress.modelCalls ?? 0) + 1 },
       updatedAt: new Date().toISOString(),
-      state: options.apply ? "applying" : "preview",
+      state: apply ? "applying" : "preview",
     });
   }
 
-  const preview = await buildPreview(store, records, runId);
+  const preview = await buildPreview(store, records, runId, snapshot);
   const finished = (await store.organizerStore?.getRun(runId))!;
   const next: ReprocessRun = {
     ...finished,
     preview,
-    state: options.apply ? "done" : "preview",
+    state: apply ? "done" : "preview",
     updatedAt: new Date().toISOString(),
   };
   await store.organizerStore?.putRun(next);
   return next;
 }
 
-async function buildPreview(store: Store, records: EntityRecord[], runId: string) {
-  const run = await store.organizerStore?.getRun(runId);
+async function buildPreview(store: Store, records: EntityRecord[], runId: string, snapshot: Record<string, SnapshotEntry>) {
   let mergesAdded = 0;
   let mergesRemoved = 0;
   const sample: unknown[] = [];
@@ -167,45 +236,70 @@ async function buildPreview(store: Store, records: EntityRecord[], runId: string
       sample.push({ id: record.id, beforeMergedInto: record.mergedInto ?? null, after: planned ?? null });
     }
   }
+  const originalsUnchanged = (
+    await Promise.all(
+      records.map(async (record) => {
+        const current = await store.getEntity(record.id);
+        const expected = snapshot[record.id]?.contentHash;
+        return Boolean(current && expected && hashContent(current.content) === expected);
+      }),
+    )
+  ).every(Boolean);
   return {
     records: records.length,
     mergesAdded,
     mergesRemoved,
     sample,
-    originalsUnchanged: records.every((record) => hashContent(record.content) === hashContent(record.content)),
+    originalsUnchanged,
   };
 }
 
-export async function applyRun(engine: OrganizerEngine, store: Store, runId: string): Promise<ReprocessRun> {
+export async function applyRun(
+  engine: OrganizerEngine,
+  store: Store,
+  runId: string,
+  options: { background?: boolean } = {},
+): Promise<ReprocessRun> {
   const run = await store.organizerStore?.getRun(runId);
   if (!run) throw new Error(`Run ${runId} was not found`);
-  await store.organizerStore?.putRun({ ...run, state: "applying", cursor: "0", updatedAt: new Date().toISOString() });
+  await store.organizerStore?.putRun({ ...run, state: "applying", mode: "apply", cursor: "0", updatedAt: new Date().toISOString() });
+  if (options.background) {
+    const ids = run.snapshotIds ?? Object.keys(await loadSnapshot(store, run));
+    await engine.enqueueReprocess(runId, ids);
+    return (await store.organizerStore?.getRun(runId)) ?? run;
+  }
   return executeRun(engine, store, runId, { apply: true });
 }
 
 export async function rollbackRun(store: Store, runId: string): Promise<ReprocessRun> {
   const run = await store.organizerStore?.getRun(runId);
   if (!run) throw new Error(`Run ${runId} was not found`);
-  const ids = await planSelection(store, run.selection as ReprocessSelection);
-  const snapshot: Record<string, { organized?: EntityRecord["organized"]; organizationStatus?: EntityRecord["organizationStatus"]; mergedInto?: string | null; mergedFrom?: string[] }> = {};
-  for (const id of ids) {
-    const cached = (await store.organizerStore?.getCache(`snap:${runId}:${id}`)) as (typeof snapshot)[string] | null;
-    if (cached) snapshot[id] = cached;
-  }
-  if (Object.keys(snapshot).length === 0 && run.snapshot) {
-    Object.assign(snapshot, run.snapshot);
-  }
+  const snapshot = await loadSnapshot(store, run);
   if (Object.keys(snapshot).length === 0) throw new Error(`Run ${runId} has no rollback snapshot`);
   for (const [id, previous] of Object.entries(snapshot)) {
     const record = await store.getEntity(id);
     if (!record) continue;
     await store.saveRecord?.({
       ...record,
-      organized: previous.organized ?? record.organized,
+      organized: previous.organized ?? null,
       organizationStatus: previous.organizationStatus ?? record.organizationStatus,
       mergedInto: previous.mergedInto ?? null,
       mergedFrom: previous.mergedFrom ?? [],
     });
+    if (previous.membership) await store.organizerStore?.setMembership(previous.membership);
+    else await store.organizerStore?.clearMembership(id);
+    const skillId = previous.organized?.skillId ?? record.type;
+    const extracted = extractRecord({
+      id: record.id,
+      type: record.type,
+      content: record.content,
+      source: record.createdBy,
+      recordTime: organizerTime(record),
+      fedAt: record.fedAt ?? record.createdAt,
+      skillId,
+    });
+    const entityId = previous.membership?.entityId ?? previous.mergedInto ?? id;
+    await store.organizerStore?.putIdentifiers(id, entityId, identifierEntries(extracted));
   }
   const next = { ...run, state: "rolled-back" as const, updatedAt: new Date().toISOString() };
   await store.organizerStore?.putRun(next);
@@ -215,20 +309,46 @@ export async function rollbackRun(store: Store, runId: string): Promise<Reproces
 export async function processReprocessJob(engine: OrganizerEngine, store: Store, runId: string, id: string): Promise<void> {
   const run = await store.organizerStore?.getRun(runId);
   if (!run || run.state === "paused" || run.state === "cancelled") return;
-  const apply = run.state === "applying";
-  await engine.organizeOne(id, {
-    shadowRunId: apply ? undefined : runId,
-    force: apply,
-    consume: () => engine.consumeReprocess(),
-  });
-  const latest = (await store.organizerStore?.getRun(runId)) ?? run;
-  const done = (latest.progress.done ?? 0) + 1;
-  const finished = done >= latest.progress.total;
-  await store.organizerStore?.putRun({
-    ...latest,
-    progress: { ...latest.progress, done, modelCalls: latest.progress.modelCalls + 1 },
-    updatedAt: new Date().toISOString(),
-    state: finished ? (apply ? "done" : "preview") : latest.state,
+  const apply = run.state === "applying" || run.mode === "apply";
+  const result = apply
+    ? await engine.applyShadowPlan(id, runId)
+    : await engine.organizeOne(id, {
+        shadowRunId: runId,
+        consume: () => engine.consumeReprocess(),
+      });
+  if (result === "backlogged") {
+    await store.organizerStore?.putRun({
+      ...run,
+      state: "paused",
+      updatedAt: new Date().toISOString(),
+    });
+    return;
+  }
+  await withRunLock(store, runId, async () => {
+    const latest = (await store.organizerStore?.getRun(runId)) ?? run;
+    if (latest.state === "paused" || latest.state === "cancelled") return;
+    const already = await store.organizerStore?.getCache(`reprocess-done:${runId}:${id}`);
+    if (already) return;
+    await store.organizerStore?.putCache(`reprocess-done:${runId}:${id}`, true);
+    const done = (latest.progress.done ?? 0) + 1;
+    const finished = done >= latest.progress.total;
+    let preview = latest.preview;
+    if (finished && !apply) {
+      const snapshot = await loadSnapshot(store, latest);
+      const records: EntityRecord[] = [];
+      for (const snapshotId of Object.keys(snapshot)) {
+        const record = await store.getEntity(snapshotId);
+        if (record) records.push(record);
+      }
+      preview = await buildPreview(store, records, runId, snapshot);
+    }
+    await store.organizerStore?.putRun({
+      ...latest,
+      preview,
+      progress: { ...latest.progress, done, modelCalls: latest.progress.modelCalls + 1 },
+      updatedAt: new Date().toISOString(),
+      state: finished ? (apply ? "done" : "preview") : latest.state,
+    });
   });
 }
 

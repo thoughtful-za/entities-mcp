@@ -66,8 +66,9 @@ export function scorePair(
   right: ExtractedRecord,
   skillId: string,
   counts: Record<string, number> = {},
+  rulesOverride?: SkillRules,
 ): PairScore {
-  const rules = rulesFor(skillId);
+  const rules = rulesOverride ?? rulesFor(skillId);
   const evidence: EvidenceItem[] = [];
   let score = 0;
   let strongIdentity = false;
@@ -119,7 +120,7 @@ export function scorePair(
   else if (score >= rules.sameAt && (strongIdentity || (!rules.mergeNeedsStrong && supportingSum >= 3))) decision = "same";
   else if (supportingSum >= 5 && !strongIdentity) decision = "uncertain";
   else if (score >= rules.uncertainMin && score <= rules.uncertainMax) decision = "uncertain";
-  else if (connection) decision = "related";
+  else if (connection && (score >= rules.relatedAt || (supportingSum === 0 && !strongIdentity))) decision = "related";
   else if (score >= 2 && supportingSum >= 2) decision = "separate";
   else decision = "separate";
 

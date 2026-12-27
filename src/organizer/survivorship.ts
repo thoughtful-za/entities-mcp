@@ -60,12 +60,19 @@ export function rebuildOrganizedView(input: {
   }
 
   const newest = [...input.members].sort((a, b) => b.extracted.recordTime.localeCompare(a.extracted.recordTime))[0];
+  const canonicalMember =
+    input.members.find((member) => !member.record.mergedInto) ??
+    input.members.find((member) => member.record.id === input.previous?.facts[0]?.sourceId) ??
+    newest;
   const summary =
+    canonicalMember?.extracted.summary ||
     facts
       .slice(0, 5)
       .map((fact) => `${fact.key}: ${fact.value}`)
       .join("; ")
-      .slice(0, 240) || newest?.extracted.summary || "Organized record";
+      .slice(0, 240) ||
+    newest?.extracted.summary ||
+    "Organized record";
 
   const related = [...input.related];
   const seenRel = new Set<string>();

@@ -199,11 +199,19 @@ class BedrockProvider implements OrganizerProvider {
   }
 }
 
+export function parseProviderSpec(spec: string, fallback: AppConfig["organizerProvider"]): { provider: AppConfig["organizerProvider"]; model: string } {
+  const trimmed = spec.trim();
+  for (const provider of ["bedrock", "openai", "fake"] as const) {
+    const prefix = `${provider}:`;
+    if (trimmed.startsWith(prefix)) {
+      return { provider, model: trimmed.slice(prefix.length) };
+    }
+  }
+  return { provider: fallback, model: trimmed };
+}
+
 export function createNamedProvider(config: AppConfig, spec: string): OrganizerProvider {
-  const [maybeProvider, ...rest] = spec.split(":");
-  const hasProvider = rest.length > 0 && (maybeProvider === "bedrock" || maybeProvider === "openai" || maybeProvider === "fake");
-  const provider = hasProvider ? maybeProvider : config.organizerProvider;
-  const model = hasProvider ? rest.join(":") : spec;
+  const { provider, model } = parseProviderSpec(spec, config.organizerProvider);
   if (provider === "fake") {
     const fake = new FakeProvider();
     fake.name = model || "fake-organizer";

@@ -3,7 +3,7 @@ import type { AppConfig } from "../config.js";
 import { AppError } from "../errors.js";
 import type { OrganizerStorage } from "../store/organizer-types.js";
 import type { Store } from "../store/types.js";
-import { recordTime } from "../time.js";
+import { organizerTime } from "../time.js";
 import type { EntityRecord, RelatedRecord } from "../types.js";
 import { extractRecord, identifierEntries } from "./extract.js";
 import { hashContent, organizedSearchText } from "./hash.js";
@@ -13,7 +13,7 @@ import { buildAnswerPrompt, ORGANIZER_SYSTEM_PROMPT } from "./prompt.js";
 import type { OrganizerProvider } from "./providers.js";
 import { remainingSearchMs } from "../store/opensearch-deadline.js";
 import type { OrganizerQueue } from "./queue.js";
-import { pickSkill, rulesFor, sharedSpec } from "./skills.js";
+import { loadSkillMarkdown, pickSkill, rulesFor, sharedSpec } from "./skills.js";
 import type { ExtractedRecord, LoadedSkill, PairScore } from "./skill-types.js";
 import { rebuildOrganizedView } from "./survivorship.js";
 import { extractJsonObject } from "./validate.js";
@@ -79,19 +79,45 @@ export class OrganizerEngine {
   }
 
   private async consumePanel(): Promise<boolean> {
+    if (!(await this.consumeLive())) return false;
     const share = Math.max(1, Math.floor(this.config.organizerDailyLimit * this.config.organizerPanelShare));
-    if (!(await this.internals().consumeShare(this.day(), "panel", share))) return false;
-    return this.consumeLive();
+    return this.internals().consumeShare(this.day(), "panel", share);
   }
 
   async consumeReprocess(): Promise<boolean> {
+    if (!(await this.consumeLive())) return false;
     const share = Math.max(1, Math.floor(this.config.organizerDailyLimit * this.config.organizerReprocessShare));
-    if (!(await this.internals().consumeShare(this.day(), "reprocess", share))) return false;
-    return this.consumeLive();
+    return this.internals().consumeShare(this.day(), "reprocess", share);
+  }
+
+  private skillOverrides: LoadedSkill[] = [];
+  private skillsLoaded = false;
+
+  private async loadSkillOverrides(): Promise<void> {
+    if (this.skillsLoaded) return;
+    const loaded: LoadedSkill[] = [];
+    for (const id of ["people", "organization", "product", "generic", "shared-spec"]) {
+      const markdown = await this.store.organizerStore?.getSkillOverride(id);
+      if (!markdown) continue;
+      const skill = loadSkillMarkdown(markdown);
+      if (skill) loaded.push(skill);
+    }
+    this.skillOverrides = loaded;
+    this.skillsLoaded = true;
   }
 
   private skillFor(typeName: string): LoadedSkill {
-    return pickSkill(typeName);
+    return pickSkill(typeName, this.skillOverrides);
+  }
+
+  usesExternalQueue(): boolean {
+    return Boolean(this.config.organizerQueueUrl);
+  }
+
+  async enqueueReprocess(runId: string, ids: string[]): Promise<void> {
+    for (const id of ids) {
+      await this.queue.enqueue({ id, attempt: 0, kind: "reprocess", runId });
+    }
   }
 
   private codeExtract(record: EntityRecord, skill: LoadedSkill): ExtractedRecord {
@@ -100,13 +126,14 @@ export class OrganizerEngine {
       type: record.type,
       content: record.content,
       source: record.createdBy,
-      recordTime: recordTime(record),
+      recordTime: organizerTime(record),
       fedAt: record.fedAt ?? record.createdAt,
       skillId: skill.id,
     });
   }
 
   async ensureIndexed(record: EntityRecord): Promise<void> {
+    await this.loadSkillOverrides();
     const skill = this.skillFor(record.type);
     const extracted = this.codeExtract(record, skill);
     const entityId = record.mergedInto || record.id;
@@ -152,7 +179,7 @@ export class OrganizerEngine {
   ): Promise<ExtractedRecord> {
     const cacheKey = `${hashContent(record.content)}:${skill.id}@${skill.version}`;
     const cached = (await this.internals().getCache(cacheKey)) as ExtractedRecord | null;
-    if (cached?.facts) return { ...cached, id: record.id, recordTime: recordTime(record), fedAt: record.fedAt ?? record.createdAt };
+    if (cached?.facts) return { ...cached, id: record.id, recordTime: organizerTime(record), fedAt: record.fedAt ?? record.createdAt };
     if (options.allowModel === false) return this.codeExtract(record, skill);
 
     let modelFacts: Array<{ key: string; value: string }> = [];
@@ -196,14 +223,7 @@ export class OrganizerEngine {
       type: record.type,
       content: record.content,
       source: record.createdBy,
-      recordTime: Math.max(
-        Date.parse(recordTime(record)),
-        Date.parse(record.updatedAt || record.fedAt || record.createdAt),
-      )
-        ? new Date(
-            Math.max(Date.parse(recordTime(record)) || 0, Date.parse(record.fedAt || record.createdAt) || 0),
-          ).toISOString()
-        : recordTime(record),
+      recordTime: organizerTime(record),
       fedAt: record.fedAt ?? record.createdAt,
       skillId: skill.id,
       modelFacts,
@@ -248,7 +268,7 @@ export class OrganizerEngine {
         if (item.id !== record.id && entityId !== selfEntity && entityId !== record.id) ids.add(entityId);
       }
     }
-    const rules = rulesFor(skill.id);
+    const rules = skill.rules ?? rulesFor(skill.id);
     const records: EntityRecord[] = [];
     for (const id of ids) {
       const item = await this.store.getEntity(id);
@@ -276,8 +296,12 @@ export class OrganizerEngine {
     id: string,
     options: { shadowRunId?: string; consume?: () => Promise<boolean>; force?: boolean } = {},
   ): Promise<"organized" | "backlogged" | "skipped"> {
+    await this.loadSkillOverrides();
     const record = await this.store.getEntity(id);
-    if (!record) return "skipped";
+    if (!record) {
+      if (!options.shadowRunId) await this.internals().removeBacklog(id);
+      return "skipped";
+    }
     const consume = options.consume ?? (() => this.consumeLive());
     const sourceHash = hashContent(record.content);
     if (
@@ -295,7 +319,9 @@ export class OrganizerEngine {
     const owner = randomUUID();
     const locked = await this.internals().tryLock(`REC#${id}`, owner, 120000);
     if (!locked) {
-      await this.internals().enqueueBacklog({ id, enqueuedAt: new Date().toISOString(), reason: "lock" });
+      if (!options.shadowRunId) {
+        await this.internals().enqueueBacklog({ id, enqueuedAt: new Date().toISOString(), reason: "lock" });
+      }
       return "backlogged";
     }
     try {
@@ -318,11 +344,13 @@ export class OrganizerEngine {
     const cacheKey = `${hashContent(record.content)}:${skill.id}@${skill.version}`;
     const cached = await this.internals().getCache(cacheKey);
     if (!cached && !(await consume())) {
-      await this.internals().enqueueBacklog({ id, enqueuedAt: new Date().toISOString(), reason: "budget" });
-      if (!record.mergedInto) {
-        await this.store.saveRecord?.({ ...record, organizationStatus: "pending", sourceHash });
+      if (!options.shadowRunId) {
+        await this.internals().enqueueBacklog({ id, enqueuedAt: new Date().toISOString(), reason: "budget" });
+        if (!record.mergedInto) {
+          await this.store.saveRecord?.({ ...record, organizationStatus: "pending", sourceHash });
+        }
+        await this.scheduleDrainWake(900);
       }
-      await this.scheduleDrainWake(900);
       return "backlogged";
     }
     const extracted = await this.extractOne(record, skill, async () => true);
@@ -342,7 +370,7 @@ export class OrganizerEngine {
     for (const candidate of candidateRecords) {
       const otherSkill = this.skillFor(candidate.organized?.organizedType ?? candidate.type);
       const other = await this.extractOne(candidate, otherSkill, consume, { allowModel: false });
-      const scored = scorePair(extracted, other, matchSkill.id, counts);
+      const scored = scorePair(extracted, other, matchSkill.id, counts, matchSkill.rules);
       let decision = scored.decision;
       let votes: unknown;
       if (needsPanel(scored) || scored.decision === "uncertain") {
@@ -401,13 +429,18 @@ export class OrganizerEngine {
 
     if (mergeTarget) {
       await this.mergeInto(record.id, mergeTarget, extracted, matchSkill, spec, related);
-    } else if (record.mergedInto || (record.mergedFrom?.length ?? 0) > 0) {
-      await this.rebuildEntity(record.mergedInto || record.id);
+    } else if (record.mergedInto) {
+      const previousCanonical = record.mergedInto;
+      await this.internals().clearMembership(record.id);
+      await this.writeStandalone(record, extracted, matchSkill, spec, related);
+      await this.rebuildEntity(previousCanonical);
+    } else if ((record.mergedFrom?.length ?? 0) > 0) {
+      await this.rebuildEntity(record.id);
       const rebuilt = await this.store.getEntity(record.id);
       if (rebuilt) {
         await this.store.saveRecord?.({
           ...rebuilt,
-          organizationStatus: rebuilt.mergedInto ? "merged" : "organized",
+          organizationStatus: "organized",
           sourceHash: extracted.contentHash,
         });
       }
@@ -430,6 +463,34 @@ export class OrganizerEngine {
     return "organized";
   }
 
+  async applyShadowPlan(id: string, runId: string): Promise<"organized" | "skipped"> {
+    await this.loadSkillOverrides();
+    const record = await this.store.getEntity(id);
+    if (!record) return "skipped";
+    const planned = (await this.internals().getCache(`shadow:${runId}:${id}`)) as
+      | { mergeTarget?: string; related?: RelatedRecord[]; extracted?: ExtractedRecord }
+      | null;
+    if (!planned) {
+      await this.organizeOne(id, { force: true, consume: () => this.consumeReprocess() });
+      return "organized";
+    }
+    const skill = this.skillFor(record.organized?.organizedType ?? record.type);
+    const spec = sharedSpec();
+    const extracted = planned.extracted ?? (await this.extractOne(record, skill, async () => true, { allowModel: false }));
+    const related = planned.related ?? [];
+    if (planned.mergeTarget) {
+      await this.mergeInto(record.id, planned.mergeTarget, extracted, skill, spec, related);
+    } else if (record.mergedInto) {
+      const previousCanonical = record.mergedInto;
+      await this.internals().clearMembership(record.id);
+      await this.writeStandalone(record, extracted, skill, spec, related);
+      await this.rebuildEntity(previousCanonical);
+    } else {
+      await this.writeStandalone(record, extracted, skill, spec, related);
+    }
+    return "organized";
+  }
+
   private async canJoin(
     recordId: string,
     candidateId: string,
@@ -444,7 +505,7 @@ export class OrganizerEngine {
       const member = await this.store.getEntity(memberId);
       if (!member) continue;
       const other = await this.extractOne(member, skill, async () => true, { allowModel: false });
-      const scored = scorePair(extracted, other, skill.id);
+      const scored = scorePair(extracted, other, skill.id, {}, skill.rules);
       if (scored.decision === "separate" && scored.contradiction) return { ok: false };
       if (scored.decision === "same") sameCount += 1;
       if (scored.decision === "separate" && scored.clearlyDifferentName && scored.strongIdentity) return { ok: false };
@@ -452,7 +513,7 @@ export class OrganizerEngine {
     const representative = await this.store.getEntity(candidateId);
     if (!representative) return { ok: false };
     const repExtracted = await this.extractOne(representative, skill, async () => true, { allowModel: false });
-    const vsRep = scorePair(extracted, repExtracted, skill.id);
+    const vsRep = scorePair(extracted, repExtracted, skill.id, {}, skill.rules);
     if (vsRep.decision === "same") return { ok: true };
     if (sameCount >= 2 && vsRep.decision !== "separate") return { ok: true };
     return { ok: false };
@@ -502,23 +563,25 @@ export class OrganizerEngine {
       await this.rebuildEntity(canonicalId);
       return;
     }
+    const targetId = await this.resolveCanonicalId(canonicalId);
+    if (duplicateId === targetId) {
+      await this.rebuildEntity(targetId);
+      return;
+    }
     const owner = randomUUID();
-    const lockKey = `CLUSTER#${[duplicateId, canonicalId].sort().join(":")}`;
+    const lockKey = `CLUSTER#${[duplicateId, targetId].sort().join(":")}`;
     const locked = await this.internals().tryLock(lockKey, owner, 120000);
-    const clusterLocked = locked ? await this.internals().tryLock(`CLUSTER#${canonicalId}`, owner, 120000) : false;
+    const clusterLocked = locked ? await this.internals().tryLock(`CLUSTER#${targetId}`, owner, 120000) : false;
     if (locked && !clusterLocked) await this.internals().unlock(lockKey, owner);
     if (!locked || !clusterLocked) {
       await this.internals().enqueueBacklog({ id: duplicateId, enqueuedAt: new Date().toISOString(), reason: "lock" });
       return;
     }
-    let lockedCanonical = canonicalId;
     try {
       const duplicate = await this.store.getEntity(duplicateId);
-      const canonical = await this.store.getEntity(canonicalId);
+      const canonical = await this.store.getEntity(targetId);
       if (!duplicate || !canonical) return;
-      const targetId = canonical.mergedInto || canonical.id;
-      lockedCanonical = targetId;
-      const target = (await this.store.getEntity(targetId)) ?? canonical;
+      const target = canonical;
       const loadedSkill = skill ?? this.skillFor(target.type);
       const loadedSpec = spec ?? sharedSpec();
       await this.store.saveRecord?.({
@@ -573,12 +636,25 @@ export class OrganizerEngine {
         });
       }
     } finally {
-      await this.internals().unlock(`CLUSTER#${lockedCanonical}`, owner);
+      await this.internals().unlock(`CLUSTER#${targetId}`, owner);
       await this.internals().unlock(lockKey, owner);
     }
   }
 
+  private async resolveCanonicalId(id: string): Promise<string> {
+    const seen = new Set<string>();
+    let current = id;
+    while (!seen.has(current)) {
+      seen.add(current);
+      const record = await this.store.getEntity(current);
+      if (!record?.mergedInto) return record?.id ?? current;
+      current = record.mergedInto;
+    }
+    return current;
+  }
+
   async rebuildEntity(entityId: string): Promise<void> {
+    await this.loadSkillOverrides();
     const owner = randomUUID();
     const locked = await this.internals().tryLock(`CLUSTER#${entityId}`, owner, 120000);
     if (!locked) return;
@@ -622,6 +698,7 @@ export class OrganizerEngine {
   }
 
   async unmerge(id: string): Promise<EntityRecord> {
+    await this.loadSkillOverrides();
     const record = await this.store.getEntity(id);
     if (!record) throw new AppError("not_found", `Record "${id}" was not found`, 404);
     const canonicalId = record.mergedInto || (record.mergedFrom?.length ? record.id : null);
@@ -662,43 +739,50 @@ export class OrganizerEngine {
     options: { remainingTimeMs?: () => number; minRemainingMs?: number } = {},
   ): Promise<number> {
     await this.internals().unlock("DRAIN_WAKE", "drain");
-    const items = await this.internals().listBacklog(limit);
+    const owner = randomUUID();
     let done = 0;
     let budgetGone = false;
-    for (const item of items) {
+    while (true) {
       const remaining = options.remainingTimeMs?.();
       if (remaining !== undefined && remaining < (options.minRemainingMs ?? 20000)) break;
-      try {
-        const result = await this.organizeOne(item.id);
-        if (result === "backlogged") {
-          budgetGone = true;
+      const items = await this.internals().claimBacklog(limit, owner, 120000);
+      if (items.length === 0) break;
+      for (const item of items) {
+        const stillRemaining = options.remainingTimeMs?.();
+        if (stillRemaining !== undefined && stillRemaining < (options.minRemainingMs ?? 20000)) {
+          await this.internals().unlock(`CLAIM#${item.id}`, owner);
           break;
         }
-        done += 1;
-      } catch (error) {
-        const attempts = (item.attempts ?? 0) + 1;
-        await this.internals().removeBacklog(item.id);
-        if (attempts >= this.config.organizerMaxAttempts) {
-          await this.internals().putCache(`poison:${item.id}`, {
-            ...item,
-            attempts,
-            reason: error instanceof Error ? error.message : "failed",
-          });
-          const record = await this.store.getEntity(item.id);
-          if (record) await this.store.saveRecord?.({ ...record, organizationStatus: "failed" });
-        } else {
-          await this.internals().enqueueBacklog({ ...item, attempts, reason: "retry" });
+        try {
+          const result = await this.organizeOne(item.id);
+          if (result === "backlogged") {
+            budgetGone = true;
+            break;
+          }
+          done += 1;
+        } catch (error) {
+          const attempts = (item.attempts ?? 0) + 1;
+          await this.internals().removeBacklog(item.id);
+          if (attempts >= this.config.organizerMaxAttempts) {
+            await this.internals().putCache(`poison:${item.id}`, {
+              ...item,
+              attempts,
+              reason: error instanceof Error ? error.message : "failed",
+            });
+            const record = await this.store.getEntity(item.id);
+            if (record) await this.store.saveRecord?.({ ...record, organizationStatus: "failed" });
+          } else {
+            await this.internals().enqueueBacklog({ ...item, attempts, reason: "retry" });
+          }
+        } finally {
+          await this.internals().unlock(`CLAIM#${item.id}`, owner);
         }
       }
+      if (budgetGone) break;
     }
     const remainingBacklog = await this.internals().backlogCount();
-    if (remainingBacklog > 0 && !budgetGone) {
-      const pending = await this.internals().listBacklog(Math.max(limit, 100));
-      for (const item of pending) {
-        await this.queue.enqueue({ id: item.id, attempt: item.attempts ?? 0, kind: "organize" });
-      }
-    } else if (remainingBacklog > 0) {
-      await this.scheduleDrainWake(900);
+    if (remainingBacklog > 0) {
+      await this.scheduleDrainWake(budgetGone ? 900 : 0);
     }
     return done;
   }

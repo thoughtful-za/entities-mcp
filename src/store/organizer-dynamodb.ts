@@ -199,12 +199,23 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
       await this.doc.send(
         new PutCommand({
           TableName: this.table,
-          Item: { pk: `BACKLOGID#${item.id}`, sk: "META", ...item, shard: this.backlogShard(item.id) },
+          Item: { pk: `BACKLOGID#${item.id}`, sk: "META", ...item, attempts: item.attempts ?? 0, shard: this.backlogShard(item.id) },
           ConditionExpression: "attribute_not_exists(pk)",
         }),
       );
     } catch (error) {
       if (error && typeof error === "object" && "name" in error && (error as { name: string }).name === "ConditionalCheckFailedException") {
+        const existing = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: `BACKLOGID#${item.id}`, sk: "META" } }));
+        const current = existing.Item as (BacklogItem & { shard?: string }) | undefined;
+        if (!current) return;
+        const next = { ...current, ...item, attempts: item.attempts ?? current.attempts ?? 0, shard: current.shard ?? this.backlogShard(item.id) };
+        await this.doc.send(new PutCommand({ TableName: this.table, Item: { pk: `BACKLOGID#${item.id}`, sk: "META", ...next } }));
+        await this.doc.send(
+          new PutCommand({
+            TableName: this.table,
+            Item: { pk: next.shard, sk: `${current.enqueuedAt}#${item.id}`, ...next },
+          }),
+        );
         return;
       }
       throw error;
@@ -212,7 +223,7 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     await this.doc.send(
       new PutCommand({
         TableName: this.table,
-        Item: { pk: this.backlogShard(item.id), sk: `${item.enqueuedAt}#${item.id}`, ...item },
+        Item: { pk: this.backlogShard(item.id), sk: `${item.enqueuedAt}#${item.id}`, ...item, attempts: item.attempts ?? 0 },
       }),
     );
   }
@@ -242,9 +253,25 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
           Limit: limit,
         }),
       );
-      items.push(...((result.Items ?? []) as BacklogItem[]).map((item) => ({ id: item.id, enqueuedAt: item.enqueuedAt, reason: item.reason })));
+      items.push(
+        ...((result.Items ?? []) as BacklogItem[]).map((item) => ({
+          id: item.id,
+          enqueuedAt: item.enqueuedAt,
+          reason: item.reason,
+          attempts: item.attempts ?? 0,
+        })),
+      );
     }
     return items.sort((a, b) => a.enqueuedAt.localeCompare(b.enqueuedAt) || a.id.localeCompare(b.id)).slice(0, limit);
+  }
+
+  async claimBacklog(limit: number, owner: string, ttlMs: number): Promise<BacklogItem[]> {
+    const claimed: BacklogItem[] = [];
+    for (const item of await this.listBacklog(limit * 2)) {
+      if (claimed.length >= limit) break;
+      if (await this.tryLock(`CLAIM#${item.id}`, owner, ttlMs)) claimed.push(item);
+    }
+    return claimed;
   }
 
   async backlogCount(): Promise<number> {

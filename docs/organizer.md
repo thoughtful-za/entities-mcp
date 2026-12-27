@@ -25,13 +25,13 @@ When the rules are unsure, the panel votes. A merge needs a majority. Unresolved
 
 ## Originals and updates
 
-Organizing never changes original content. An update writes the previous content as a version, refreshes `fed_at`, and rebuilds the organized view from every member original. Newest time wins for single-value facts. Multi-value facts are united. Older values stay in fact history.
+Organizing never changes original content. An update writes the previous content as a version, refreshes `fed_at`, and rebuilds the organized view from every member original. If the caller omits `observed_at`, the stored caller timestamp stays as it was. Survivorship uses the newest of `observed_at`, `fed_at` and `updated_at`. Multi-value facts are united. Older values stay in fact history.
 
 ## Daily budget and backlog
 
 `ORGANIZER_DAILY_LIMIT` counts model calls. When the day's budget is gone, leftover records stay `pending` in a durable backlog. They are not marked failed, they do not burn SQS retries, and they are not left only in SQS.
 
-The worker drains the backlog on later invocations. If work remains, it enqueues a delayed drain job (at most 15 minutes). The backlog itself lives in organizer storage, so a redeploy does not lose it.
+The worker drains the backlog on later invocations. Drain claims each backlog item before processing it, then keeps a single continuation wake-up. If work remains, it enqueues at most one drain job. The backlog itself lives in organizer storage, so a redeploy does not lose it.
 
 If no new records arrive, the delayed drain job is what wakes the worker the next day. If that ping is lost, create an EventBridge Scheduler schedule that invokes the worker every 15 minutes with `{"kind":"organizer-drain"}`. The runtime role is not assumed to create that schedule.
 
@@ -62,7 +62,7 @@ entities-mcp organizer reprocess --run RUN_ID --cancel
 entities-mcp organizer reprocess --run RUN_ID --rollback
 ```
 
-Dry-run writes a preview and does not change live organized views. Apply rebuilds from originals.
+Dry-run writes a preview and does not change live organized views or the live backlog. Apply follows that preview, including merges the preview removes. When `ORGANIZER_QUEUE_URL` is set, the CLI queues reprocess jobs for the worker instead of running them inline. Rollback restores the snapshot memberships, identifier links and organized views.
 
 ## Environment variables
 
