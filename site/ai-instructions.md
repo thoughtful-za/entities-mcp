@@ -2,7 +2,7 @@
 
 Entities MCP: the AI server that organizes your data, with zero human involvement.
 
-Agents feed in raw data. The server organizes it with AI, without people doing that work.
+From the outside, the server looks like a database. Agents store free-form records and look them up. When the organizer is on, organization happens in the background, out of sight of those agents.
 
 These instructions match the Entities MCP server in https://github.com/thoughtful-za/entities-mcp. Use them when you connect to a running server. Example host: `https://mcp.example.com`. Placeholder key: `ent_replace_with_issued_key`.
 

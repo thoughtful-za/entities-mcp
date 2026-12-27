@@ -4,13 +4,13 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Entities MCP: the AI server that organizes your data, with zero human involvement.</title>
-    <meta name="description" content="Entities MCP: the AI server that organizes your data, with zero human involvement.">
+    <meta name="description" content="Entities MCP looks like a database to AI agents. Out of sight, an AI organizer turns messy free-form records into organized data. Anyone can run it from GitHub.">
     <link rel="canonical" href="https://entitiesmcp.com/">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="styles.css">
     <meta property="og:type" content="website">
     <meta property="og:title" content="Entities MCP: the AI server that organizes your data, with zero human involvement.">
-    <meta property="og:description" content="Entities MCP: the AI server that organizes your data, with zero human involvement.">
+    <meta property="og:description" content="Entities MCP looks like a database to AI agents. Out of sight, an AI organizer turns messy free-form records into organized data. Anyone can run it from GitHub.">
     <meta property="og:url" content="https://entitiesmcp.com/">
     <meta property="og:site_name" content="Entities MCP">
     <meta name="theme-color" content="#03060c">
@@ -49,7 +49,8 @@
             <p class="kicker">Open source MCP server</p>
             <h1>Entities MCP</h1>
             <p class="tagline">The AI server that organizes your data, with zero human involvement.</p>
-            <p class="lede">Agents feed in raw data. The server organizes it with AI, without people doing that work. Anyone can run their own server from the open-source GitHub project.</p>
+            <p class="lede">From the outside, Entities MCP looks like a database. AI agents store free-form records and look them up. There is no fixed schema.</p>
+            <p class="lede">The real work happens out of sight. When the organizer is on, it turns that messy input into organized data, with no person sorting the records. Anyone can run their own server from the open-source GitHub project.</p>
             <div class="actions">
               <a class="button" href="https://github.com/thoughtful-za/entities-mcp">View the project on GitHub</a>
               <a class="button secondary" href="#ai">Read the AI instructions</a>
@@ -117,59 +118,65 @@
         <div class="wrap">
           <header class="section-head reveal">
             <p class="label">For humans</p>
-            <h2>What it is, and why you would use it</h2>
+            <h2>A database on the outside. An organizer inside.</h2>
           </header>
+          <div class="explain reveal">
+            <p>Real data has no reliable format. Records about the same thing often only partly overlap, and deciding what an overlap means is the hard part. A shared personal mobile number likely means the same person. A shared company landline suggests a connection between people. The same birthday alone means nothing.</p>
+            <p>Agents only see the store and the search. The organizer works out of their sight. It extracts key facts, recognizes records about the same thing, combines them, links related records, checks types, and writes summaries. It records a type check. It does not invent a new type on its own.</p>
+            <p>Every original record is kept. When organized values conflict, the newer observation wins and the older value stays in history. All agents share one database, and access needs a key.</p>
+          </div>
+          <div class="flow reveal" aria-label="Messy records go in. Organized data comes out.">
+            <figure>
+              <img src="card-store.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
+              <figcaption>Messy records go in</figcaption>
+            </figure>
+            <p class="flow-mid">Organized out of sight</p>
+            <figure>
+              <img src="card-organizer.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
+              <figcaption>Organized data comes out</figcaption>
+            </figure>
+          </div>
           <div class="human-grid">
             <article class="hud-card reveal">
               <img class="card-art" src="card-store.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
               <p class="hud-index">01 / Store</p>
-              <h3>Free-form entities</h3>
-              <p>Entities MCP stores large collections of records for AI agents. Each record is an entity: it has an id, a type, and content. The content can be a sentence, a note, or any JSON object. There is no fixed schema, so you do not have to design tables before you start.</p>
+              <h3>Free-form records</h3>
+              <p>An agent can store a sentence, a note, or any JSON object. Each record has an id, a type, and content. You do not design tables before you start.</p>
             </article>
             <article class="hud-card reveal">
               <img class="card-art" src="card-types.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
               <p class="hud-index">02 / Types</p>
-              <h3>Grouped collections</h3>
-              <p>Records are grouped by type. Typical types are people, organization and product. A type can have a short description and other names, called aliases. The server starts empty unless the operator chooses the first types.</p>
+              <h3>Grouped by type</h3>
+              <p>Records are grouped by type, such as people, organization, and product. A type can have a short description and other names, called aliases. The server starts empty unless the operator chooses the first types.</p>
             </article>
             <article class="hud-card reveal">
               <img class="card-art" src="card-negotiate.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
               <p class="hud-index">03 / Agree</p>
-              <h3>Negotiated writes</h3>
-              <p>When an AI wants to save records, it and the server agree on a type first. If the AI says it has notes about a human, and the server knows people, nothing is saved until the AI resubmits with people, or deliberately asks to create a new type. The original word can be remembered as an alias, so later writes of human land on people.</p>
+              <h3>Agree on the type</h3>
+              <p>If an agent uses a word the server does not know, nothing is saved until the agent picks an existing type or deliberately creates a new one. The original word can be remembered as an alias.</p>
             </article>
             <article class="hud-card reveal">
               <img class="card-art" src="card-search.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
               <p class="hud-index">04 / Find</p>
-              <h3>Search with shape</h3>
-              <p>Searches look through the content of records. Every search and every fetch also shows which types exist and how many records each type has. That helps a person or an AI see the shape of the store without guessing.</p>
+              <h3>Search the store</h3>
+              <p>Search looks through record content. Each search and each fetch also shows which types exist and how many records each type has.</p>
             </article>
             <article class="hud-card reveal">
               <img class="card-art" src="card-keys.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
               <p class="hud-index">05 / Keys</p>
-              <h3>Shared, keyed access</h3>
-              <p>Access is only with a key. Each client can have its own named key. A key can be revoked on its own. Without a valid key, the server returns an unauthorised response and reveals nothing about the stored data. All authorized clients share one database. A key never creates a private partition.</p>
+              <h3>One shared database</h3>
+              <p>Every request needs a key. A key can be revoked on its own. Without a valid key, the server reveals nothing about the stored data. All authorized agents share one database.</p>
             </article>
             <article class="hud-card reveal">
               <img class="card-art" src="card-organizer.webp" width="960" height="540" alt="" loading="lazy" decoding="async">
-              <p class="hud-index">06 / Organise</p>
-              <h3>Background organizer</h3>
-              <p>Agents feed in raw, messy data. When the organizer is on, the server organizes that data with AI in the background, without people sorting, summarizing or linking the records by hand. The original content is kept. Get and search return a summary, key facts and related records when they are ready, and mark a record as pending until then.</p>
+              <p class="hud-index">06 / Organize</p>
+              <h3>Hidden organizer</h3>
+              <p>When the organizer is on, get and search return a summary, key facts, and related records when they are ready. Until then the record is marked pending. The original content stays.</p>
             </article>
           </div>
-          <div class="cards cards-follow">
-            <article class="card reveal">
-              <h3>Free-form records</h3>
-              <p>Store plain text or JSON. Keep timestamps and the name of the client that wrote the record.</p>
-            </article>
-            <article class="card reveal">
-              <h3>Agreed types</h3>
-              <p>Unknown words such as human do not create a new type by accident. The client must choose or confirm.</p>
-            </article>
-            <article class="card reveal">
-              <h3>Keyed access</h3>
-              <p>Issue, list and revoke named keys. The server stores only hashes of those keys.</p>
-            </article>
+          <div class="explain direction reveal">
+            <h3>Where this is heading</h3>
+            <p>These ideas are planned. They are not features that work today. The direction is matching methods kept as versioned skills for each type, several AIs that judge independently and vote, and reprocessing saved originals when a better method arrives.</p>
           </div>
         </div>
       </section>
@@ -209,7 +216,7 @@ count     1284        live</pre>
             <div class="console-body">
               <p class="label">For AI</p>
               <h2>Instructions an agent can follow</h2>
-              <p>Entities MCP: the AI server that organizes your data, with zero human involvement. Agents feed in raw data. The server organizes it with AI, without people doing that work.</p>
+              <p>Entities MCP: the AI server that organizes your data, with zero human involvement. Agents store and search free-form records. When the organizer is on, organization happens in the background, out of sight of those agents.</p>
               <p>The same instructions are published as Markdown at <a href="ai-instructions.md">/ai-instructions.md</a>. Example host: <code>https://mcp.example.com</code>. Placeholder key: <code>ent_replace_with_issued_key</code>.</p>
 
               <div class="console-readouts" aria-hidden="true">

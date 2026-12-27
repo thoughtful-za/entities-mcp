@@ -2,11 +2,15 @@
 
 Entities MCP: the AI server that organizes your data, with zero human involvement.
 
-Agents feed in raw data. The server organizes it with AI, without people doing that work.
+From the outside, Entities MCP looks like a database. AI agents store free-form records and look them up. There is no fixed schema.
 
-Entities MCP is an open-source MCP server for storing and searching free-form records grouped by type. Anyone can run their own server from the GitHub project.
+The real work happens out of sight. When the organizer is on, it turns messy input into organized data. It extracts key facts, recognizes records about the same thing, combines them, links related records, checks types, and writes summaries. Every original record is kept. When organized values conflict, the newer observation wins and the older value stays in history.
 
-The server keeps records with an id, a type, and plain text or JSON content. Types such as people, organization and product are a managed list. If a client writes with an unknown type, nothing is stored until the client and the server agree on a type. Search and get responses include the current types and counts. Access requires a client key. All authorized clients share one database. Keys identify clients and never partition data. Operators can choose SQLite, MongoDB, or DynamoDB with OpenSearch. Each type has its own storage unit. An optional organizer can tidy records in the background while keeping the original content. Records keep both the server fed-in time and an optional observed-at time.
+Real data has no reliable format, so records often only partly overlap. A shared personal mobile number likely means the same person. A shared company landline suggests a connection between people. The same birthday alone means nothing.
+
+All authorized agents share one database. Access needs a key. Anyone can run their own server from the GitHub project.
+
+Planned, and not available yet: matching methods kept as versioned skills for each type, several AIs that judge independently and vote, and reprocessing saved originals when a better method arrives.
 
 ## Instructions
 

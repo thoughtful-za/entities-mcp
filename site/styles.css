@@ -434,6 +434,11 @@
   .lede {
     max-width: 38rem;
     font-size: 1.08rem;
+    text-wrap: pretty;
+  }
+
+  .lede + .lede {
+    margin-top: 0.75rem;
   }
 
   .actions {
@@ -629,6 +634,73 @@
 
   .section-head {
     margin-bottom: var(--space-4);
+  }
+
+  .explain {
+    max-width: 46rem;
+    margin-bottom: var(--space-4);
+  }
+
+  .explain p {
+    text-wrap: pretty;
+  }
+
+  .direction {
+    margin-top: var(--space-4);
+    margin-bottom: 0;
+    padding: var(--space-3);
+    border: 1px solid var(--amber-line);
+    background: rgb(18 12 6 / 0.55);
+  }
+
+  .direction h3 {
+    margin-top: 0;
+    color: var(--amber-soft);
+  }
+
+  .flow {
+    display: grid;
+    gap: var(--space-3);
+    align-items: center;
+    margin-bottom: var(--space-4);
+  }
+
+  .flow figure {
+    margin: 0;
+    min-width: 0;
+  }
+
+  .flow img {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+    border: 1px solid rgb(62 224 255 / 0.18);
+    background: #04080e;
+  }
+
+  .flow figcaption,
+  .flow-mid {
+    margin-top: 0.55rem;
+    color: var(--cyan-soft);
+    font-size: 0.92rem;
+    letter-spacing: 0.04em;
+    text-align: center;
+  }
+
+  .flow-mid {
+    margin: 0;
+    color: var(--amber-soft);
+  }
+
+  @media (min-width: 760px) {
+    .flow {
+      grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    }
+
+    .flow-mid {
+      max-width: 8rem;
+    }
   }
 
   .human-grid {
