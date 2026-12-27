@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+const mcpSource = readFileSync(new URL("../src/mcp.ts", import.meta.url), "utf8");
+const html = readFileSync(new URL("../site/index.html", import.meta.url), "utf8");
+const markdown = readFileSync(new URL("../site/ai-instructions.md", import.meta.url), "utf8");
+const robots = readFileSync(new URL("../site/robots.txt", import.meta.url), "utf8");
+const sitemap = readFileSync(new URL("../site/sitemap.xml", import.meta.url), "utf8");
+const llms = readFileSync(new URL("../site/llms.txt", import.meta.url), "utf8");
+const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+const dynamoSource = readFileSync(new URL("../src/store/dynamodb.ts", import.meta.url), "utf8");
+const openSearchSource = readFileSync(new URL("../src/store/opensearch.ts", import.meta.url), "utf8");
+const tagline = "Entities MCP: the AI server that organizes your data, with zero human involvement.";
+const siteLine = "The AI server that organizes your data, with zero human involvement.";
+const taglinePattern = tagline.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const siteLinePattern = siteLine.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function toolNames(): string[] {
+  return [...mcpSource.matchAll(/server\.registerTool\(\s*"([^"]+)"/g)].map((match) => match[1]);
+}
+
+describe("public site", () => {
+  it("lists every MCP tool from the server code", () => {
+    const tools = toolNames();
+    assert.ok(tools.length >= 9);
+    for (const tool of tools) {
+      assert.equal(html.includes(tool), true, `${tool} is missing from site/index.html`);
+      assert.equal(markdown.includes(tool), true, `${tool} is missing from site/ai-instructions.md`);
+    }
+  });
+
+  it("keeps robots, sitemap and llms in sync", () => {
+    assert.match(robots, /Sitemap: https:\/\/entitiesmcp\.com\/sitemap\.xml/);
+    assert.match(sitemap, /https:\/\/entitiesmcp\.com\/llms\.txt/);
+    assert.match(llms, /https:\/\/entitiesmcp\.com\/ai-instructions\.md/);
+    assert.match(llms, /https:\/\/github\.com\/thoughtful-za\/entities-mcp/);
+  });
+
+  it("keeps both reader sections in the HTML and avoids dash punctuation", () => {
+    assert.match(html, /class="table-wrap"/);
+    assert.match(html, /id="humans"/);
+    assert.match(html, /id="ai"/);
+    assert.match(html, /rel="canonical" href="https:\/\/entitiesmcp.com\/"/);
+    assert.match(html, /Entities MCP is open source and self-supported through its/);
+    assert.match(html, /Entities MCP is an open-source AI data server project by/);
+    assert.match(html, /© 2026/);
+    assert.match(html, /https:\/\/thoughtful\.co\.za\//);
+    assert.match(html, /thoughtful-za\/entities-mcp/);
+    assert.match(html, /AI instructions \(Markdown\)/);
+    assert.equal(html.includes("Privacy Policy"), false);
+    assert.equal(html.includes("Terms of Service"), false);
+    assert.match(html, new RegExp(`<title>${taglinePattern}</title>`));
+    assert.match(html, new RegExp(`<meta name="description" content="${taglinePattern}">`));
+    assert.match(html, new RegExp(`<meta property="og:description" content="${taglinePattern}">`));
+    assert.match(html, /<h1>Entities MCP<\/h1>/);
+    assert.match(html, new RegExp(`<p class="tagline">${siteLinePattern}</p>`));
+    assert.equal(html.includes("organizes"), true);
+    assert.equal(readme.startsWith(`# Entities MCP\n\n${tagline}`), true);
+    assert.equal(llms.startsWith(`# Entities MCP\n\n${tagline}`), true);
+    assert.equal(dynamoSource.includes("DeleteTable"), false);
+    assert.equal(dynamoSource.includes("ListTables"), false);
+    assert.equal(openSearchSource.includes("dropIndex"), true);
+    assert.equal(openSearchSource.includes("_delete_by_query"), false);
+    assert.match(readme, /OPENSEARCH_ENDPOINT/);
+    assert.match(readme, /create-collection-group/);
+    assert.equal(readme.includes("dynamodb:DeleteTable"), false);
+    assert.equal(readme.includes("dynamodb:ListTables"), false);
+    for (const text of [html, markdown, llms, robots, readme]) {
+      assert.equal(/[\u2013\u2014]/.test(text), false);
+    }
+  });
+});

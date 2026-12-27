@@ -1,0 +1,11 @@
+node_modules/
+dist/
+data/
+coverage/
+*.db
+*.db-journal
+*.zip
+.env
+.env.*
+!.env.example
+.DS_Store
