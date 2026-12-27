@@ -166,14 +166,14 @@ Search for one type touches only that type. Search across types queries each typ
 The production shape is:
 
 - Node.js 22 on arm64
-- One Lambda function
-- A Lambda function URL
+- An API Lambda function with a function URL
+- An optional worker Lambda when the organizer is on
 - CloudFront in front, with caching disabled and all viewer headers except `Host` forwarded
 - DynamoDB as the source of truth
-- OpenSearch Serverless for search
+- One pre-created OpenSearch Serverless NextGen SEARCH collection
 - Optional shared secret header so direct calls to the function URL are rejected
 
-API Gateway, EC2, and containers are not required.
+API Gateway, EC2, and containers are not required. The runtime does not create the OpenSearch collection, IAM roles, queues, or secrets.
 
 ### Names
 
@@ -193,31 +193,83 @@ Each OpenSearch index maps only `id`, `search_text` and `updated_at`. Arbitrary 
 
 ### OpenSearch Serverless
 
-Create a next-generation collection group that can scale to zero, then a search collection in that group. Use IAM and SigV4. Do not use a public username and password.
+Create the collection ahead of time. The server never creates a collection, collection group, or access policy. It only uses the collection endpoint from configuration and creates per-type indexes on that collection.
+
+Use IAM and SigV4. Do not use a public username and password. Replace `RUNTIME_ROLE_ARN` and `DEPLOYER_ROLE_ARN` with your role ARNs. Do not put account ids or real ARNs in this repository.
+
+1. Create an encryption policy:
+
+```bash
+aws opensearchserverless create-security-policy \
+  --name entities-encryption \
+  --type encryption \
+  --policy "{\"Rules\":[{\"ResourceType\":\"collection\",\"Resource\":[\"collection/entities\"]}],\"AWSOwnedKey\":true}"
+```
+
+2. Create a network policy. Public access is shown here. Use a VPC endpoint instead if the deployment is private.
+
+```bash
+aws opensearchserverless create-security-policy \
+  --name entities-network \
+  --type network \
+  --policy "[{\"Description\":\"Entities MCP collection access\",\"Rules\":[{\"ResourceType\":\"collection\",\"Resource\":[\"collection/entities\"]}],\"AllowFromPublic\":true}]"
+```
+
+3. Create a NextGen collection group that can scale to zero, then a SEARCH collection in that group:
 
 ```bash
 aws opensearchserverless create-collection-group \
   --name entities-search \
   --generation NEXTGEN \
   --standby-replicas ENABLED \
-  --capacity-limits '{"minIndexingCapacityInOCU":0,"maxIndexingCapacityInOCU":8,"minSearchCapacityInOCU":0,"maxSearchCapacityInOCU":8}'
+  --capacity-limits minIndexingCapacityInOCU=0,maxIndexingCapacityInOCU=8,minSearchCapacityInOCU=0,maxSearchCapacityInOCU=8
 
 aws opensearchserverless create-collection \
   --name entities \
   --type SEARCH \
-  --collection-group-name entities-search \
-  --standby-replicas ENABLED
+  --collection-group-name entities-search
 ```
 
-Also create encryption, network and data access policies for the collection. The first search or index request after idle can take 10 to 30 seconds. The server waits, retries, and returns a retryable `search_unavailable` error if the collection is still waking.
+4. Create a data access policy for the runtime and deployer roles. The runtime creates indexes named `entities-t-*` and reads and writes documents in them. It does not delete indexes.
 
-Set `OPENSEARCH_ENDPOINT` to the collection endpoint.
+```bash
+aws opensearchserverless create-access-policy \
+  --name entities-data \
+  --type data \
+  --policy "[{\"Rules\":[{\"ResourceType\":\"index\",\"Resource\":[\"index/entities/entities-t-*\"],\"Permission\":[\"aoss:CreateIndex\",\"aoss:DescribeIndex\",\"aoss:ReadDocument\",\"aoss:WriteDocument\",\"aoss:UpdateIndex\"]},{\"ResourceType\":\"collection\",\"Resource\":[\"collection/entities\"],\"Permission\":[\"aoss:DescribeCollectionItems\"]}],\"Principal\":[\"RUNTIME_ROLE_ARN\",\"DEPLOYER_ROLE_ARN\"]}]"
+```
+
+5. Wait until the collection is `ACTIVE`, then read the endpoint:
+
+```bash
+aws opensearchserverless batch-get-collection --names entities
+```
+
+Set `OPENSEARCH_ENDPOINT` to `collectionEndpoint`. `OPENSEARCH_COLLECTION_ENDPOINT` is accepted as an alias.
+
+The first search or index request after idle can take 10 to 30 seconds. The server waits, retries, and returns a retryable `search_unavailable` error if the collection is still waking.
 
 ### IAM permissions
 
 Use a name prefix such as `entities`. Replace `REGION`, `ACCOUNT_ID` and `COLLECTION_ID` with your values. Do not put those values in this repository.
 
-Runtime role, used by Lambda:
+The Lambda runtime role can:
+
+- Read and write DynamoDB items and indexes
+- Create, describe, update and tag DynamoDB tables under the deployment prefix
+- Use `ConditionCheckItem`
+- Manage TTL and point-in-time recovery
+- Read DynamoDB streams
+- Send and receive SQS messages
+- Read Secrets Manager secrets
+- Read and write an S3 prefix bucket
+- Invoke other functions under the prefix
+- Call the OpenSearch Serverless data plane with SigV4, service `aoss`, on the pre-created collection, and create indexes there
+- Call Bedrock `InvokeModel` and `Converse`, including cross-region inference profiles
+
+The runtime role cannot delete DynamoDB tables or list tables. The server lists types from the registry table. After a type merge, the empty source table and index are left in place. Index rebuild deletes documents and writes them again. It does not delete the index.
+
+Runtime role, used by the API and worker Lambdas:
 
 ```json
 {
@@ -228,8 +280,16 @@ Runtime role, used by Lambda:
       "Action": [
         "dynamodb:CreateTable",
         "dynamodb:DescribeTable",
-        "dynamodb:DeleteTable",
+        "dynamodb:UpdateTable",
+        "dynamodb:TagResource",
+        "dynamodb:DescribeTimeToLive",
         "dynamodb:UpdateTimeToLive",
+        "dynamodb:UpdateContinuousBackups",
+        "dynamodb:DescribeContinuousBackups",
+        "dynamodb:DescribeStream",
+        "dynamodb:GetRecords",
+        "dynamodb:GetShardIterator",
+        "dynamodb:ListStreams",
         "dynamodb:PutItem",
         "dynamodb:GetItem",
         "dynamodb:UpdateItem",
@@ -243,7 +303,8 @@ Runtime role, used by Lambda:
       ],
       "Resource": [
         "arn:aws:dynamodb:REGION:ACCOUNT_ID:table/entities-*",
-        "arn:aws:dynamodb:REGION:ACCOUNT_ID:table/entities-*/index/*"
+        "arn:aws:dynamodb:REGION:ACCOUNT_ID:table/entities-*/index/*",
+        "arn:aws:dynamodb:REGION:ACCOUNT_ID:table/entities-*/stream/*"
       ]
     },
     {
@@ -255,23 +316,42 @@ Runtime role, used by Lambda:
       "Effect": "Allow",
       "Action": ["secretsmanager:GetSecretValue"],
       "Resource": "arn:aws:secretsmanager:REGION:ACCOUNT_ID:secret:entities-*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "sqs:SendMessage",
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:GetQueueAttributes",
+        "sqs:ChangeMessageVisibility"
+      ],
+      "Resource": "arn:aws:sqs:REGION:ACCOUNT_ID:entities-*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["bedrock:InvokeModel", "bedrock:Converse"],
+      "Resource": [
+        "arn:aws:bedrock:REGION:ACCOUNT_ID:inference-profile/*",
+        "arn:aws:bedrock:*::foundation-model/*"
+      ]
     }
   ]
 }
 ```
 
-The OpenSearch data access policy must allow the same runtime role to create, describe, read, write, update and delete indexes named `entities-t-*` in the collection.
+`bedrock:Converse` is authorised by `bedrock:InvokeModel`. If `ORGANIZER_MODEL` is a cross-region inference profile, allow the profile and the foundation model in each region the profile can use.
+
+The current runtime uses DynamoDB item access, table create, describe and tag, TTL, SQS, Secrets Manager, the OpenSearch data plane, and Bedrock Converse. It does not call S3, Lambda invoke, DynamoDB streams, or table delete.
 
 Deployer permissions, used by a person or pipeline that creates the account resources:
 
-- `dynamodb:CreateTable`, `dynamodb:DescribeTable`, `dynamodb:UpdateTimeToLive` on `table/entities-*`
-- `aoss:CreateCollectionGroup`, `aoss:CreateCollection`, `aoss:BatchGetCollection`, `aoss:CreateSecurityPolicy`, `aoss:CreateAccessPolicy`, `aoss:APIAccessAll`
-- Permission to create or update the Lambda function, its URL, and its execution role
-- `secretsmanager:CreateSecret` and `secretsmanager:PutSecretValue` if the origin secret is stored there
+- Full DynamoDB, Lambda, SQS, Scheduler and Secrets Manager access under the name prefix
+- The same OpenSearch Serverless control plane and data plane access needed to create the collection group, collection, encryption policy, network policy and data access policy
+- The same Bedrock invoke access as the runtime
+- Permission to create or update the Lambda functions, the function URL, the event source mapping, and the execution roles
 
-The runtime creates per-type tables and indexes. It does not create IAM roles.
-
-### Build the Lambda zip
+The runtime creates per-type tables and indexes. It does not create IAM roles, the OpenSearch collection, or queues.
 
 ### Build the Lambda zip
 
@@ -292,7 +372,7 @@ This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`.
 | `REGISTRY_TABLE` | `{prefix}-registry` | DynamoDB registry table. `DYNAMODB_TABLE` is accepted as a fallback. |
 | `MONGODB_URI` | empty | Required when `STORE=mongodb`. |
 | `MONGODB_DB` | `entities` | MongoDB database name. |
-| `OPENSEARCH_ENDPOINT` | empty | Required when `STORE=dynamodb`. |
+| `OPENSEARCH_ENDPOINT` | empty | Required when `STORE=dynamodb`. Set this to the pre-created collection endpoint. `OPENSEARCH_COLLECTION_ENDPOINT` is accepted as an alias. |
 | `OPENSEARCH_TIMEOUT_MS` | `35000` | Timeout for one OpenSearch request, long enough for a cold start. |
 | `OPENSEARCH_RETRIES` | `3` | Retry count for waking or temporary OpenSearch failures. |
 | `AWS_REGION` | from the runtime | AWS region for DynamoDB, OpenSearch and Secrets Manager. |
@@ -311,7 +391,7 @@ This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`.
 | `INITIAL_TYPES` | empty | Optional JSON array of types to seed when the store has none. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
 | `ORGANIZER_PROVIDER` | `off` | `off`, `fake`, `bedrock`, or `openai`. |
-| `ORGANIZER_MODEL` | empty | Bedrock model id, or the OpenAI-compatible model name. |
+| `ORGANIZER_MODEL` | empty | Bedrock model id or cross-region inference profile id, or the OpenAI-compatible model name. |
 | `OPENAI_BASE_URL` | empty | Base URL for an OpenAI-compatible provider. |
 | `OPENAI_API_KEY` | empty | Key for an OpenAI-compatible provider. |
 | `ORGANIZER_QUEUE_URL` | empty | SQS queue URL. If empty, a local in-process queue is used. |
@@ -361,16 +441,7 @@ On a local run, an in-process worker drains the queue. On AWS, the API Lambda se
 
 ### Extra IAM permissions
 
-API Lambda role:
-
-- `sqs:SendMessage` on the organizer queue
-
-Worker Lambda role:
-
-- The same DynamoDB and OpenSearch permissions as the API runtime, scoped to the name prefix
-- `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes`, `sqs:ChangeMessageVisibility` on the organizer queue
-- `sqs:SendMessage` on the dead-letter queue
-- `bedrock:InvokeModel` and `bedrock:Converse` on the configured model
+Use the runtime role above for both Lambdas. The API Lambda sends jobs to the organizer queue. The worker Lambda receives those jobs, writes organised output, and can send failed jobs to the dead-letter queue.
 
 ## Public website
 

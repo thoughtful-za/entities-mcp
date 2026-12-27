@@ -9,6 +9,8 @@ const robots = readFileSync(new URL("../site/robots.txt", import.meta.url), "utf
 const sitemap = readFileSync(new URL("../site/sitemap.xml", import.meta.url), "utf8");
 const llms = readFileSync(new URL("../site/llms.txt", import.meta.url), "utf8");
 const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+const dynamoSource = readFileSync(new URL("../src/store/dynamodb.ts", import.meta.url), "utf8");
+const openSearchSource = readFileSync(new URL("../src/store/opensearch.ts", import.meta.url), "utf8");
 const tagline = "Entities MCP: the AI server that organizes your data, with zero human involvement.";
 const siteLine = "The AI server that organizes your data, with zero human involvement.";
 const taglinePattern = tagline.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -47,6 +49,13 @@ describe("public site", () => {
     assert.equal(html.includes("organizes"), true);
     assert.equal(readme.startsWith(`# Entities MCP\n\n${tagline}`), true);
     assert.equal(llms.startsWith(`# Entities MCP\n\n${tagline}`), true);
+    assert.equal(dynamoSource.includes("DeleteTable"), false);
+    assert.equal(dynamoSource.includes("ListTables"), false);
+    assert.equal(/request\("DELETE", `\/\$\{this\.index\(storageId\)\}`\)/.test(openSearchSource), false);
+    assert.match(readme, /OPENSEARCH_ENDPOINT/);
+    assert.match(readme, /create-collection-group/);
+    assert.equal(readme.includes("dynamodb:DeleteTable"), false);
+    assert.equal(readme.includes("dynamodb:ListTables"), false);
     for (const text of [html, markdown, llms, robots, readme]) {
       assert.equal(/[\u2013\u2014]/.test(text), false);
     }

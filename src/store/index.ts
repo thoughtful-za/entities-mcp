@@ -18,10 +18,12 @@ export async function createStore(config: AppConfig): Promise<Store> {
     return MongoStore.connect(config.mongodbUri, config.mongodbDb, config.resourcePrefix);
   }
   if (config.store === "dynamodb") {
-    if (!config.opensearchEndpoint) throw new Error("OPENSEARCH_ENDPOINT is required when STORE=dynamodb");
+    if (!config.opensearchEndpoint) {
+      throw new Error("OPENSEARCH_ENDPOINT is required when STORE=dynamodb. Set it to the pre-created OpenSearch Serverless collection endpoint.");
+    }
     if (!config.awsRegion) throw new Error("AWS_REGION is required when STORE=dynamodb");
     const { client, doc } = createDynamoClients(config.awsRegion);
-    await ensureRegistryTable(client, config.registryTable);
+    await ensureRegistryTable(client, config.registryTable, config.resourcePrefix);
     return new CompositeStore(
       new DynamoRegistry(doc, config.registryTable),
       new DynamoRecords(client, doc, config.resourcePrefix),

@@ -104,7 +104,7 @@ export class OpenSearchIndex implements SearchIndex {
   }
 
   async dropIndex(storageId: string): Promise<void> {
-    await this.request("DELETE", `/${this.index(storageId)}`);
+    await this.clearIndex(storageId);
   }
 
   async indexMany(storageId: string, records: EntityRecord[]): Promise<void> {
@@ -114,37 +114,7 @@ export class OpenSearchIndex implements SearchIndex {
       JSON.stringify({ index: { _index: this.index(storageId), _id: record.id } }),
       JSON.stringify({ id: record.id, search_text: record.searchText, updated_at: record.updatedAt }),
     ]);
-    await this.request("POST", "/_bulk", undefined);
-    const urlPath = "/_bulk";
-    const body = `${lines.join("\n")}\n`;
-    const url = new URL(urlPath, this.config.endpoint.endsWith("/") ? this.config.endpoint : `${this.config.endpoint}/`);
-    const request = new HttpRequest({
-      method: "POST",
-      protocol: url.protocol,
-      hostname: url.hostname,
-      path: url.pathname,
-      headers: { host: url.hostname, "content-type": "application/x-ndjson" },
-      body,
-    });
-    const signed = await this.signer.sign(request);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
-    try {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: signed.headers as Record<string, string>,
-        body,
-        signal: controller.signal,
-      });
-      if (!response.ok) {
-        throw new AppError("search_unavailable", "Search indexing failed. Retry shortly.", 503, true);
-      }
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      throw new AppError("search_unavailable", "Search indexing failed. Retry shortly.", 503, true);
-    } finally {
-      clearTimeout(timer);
-    }
+    await this.bulk(lines);
   }
 
   async deleteDoc(storageId: string, id: string): Promise<void> {
@@ -179,8 +149,51 @@ export class OpenSearchIndex implements SearchIndex {
   }
 
   async clearIndex(storageId: string): Promise<void> {
-    await this.dropIndex(storageId);
     await this.ensureIndex(storageId);
+    const index = this.index(storageId);
+    for (let round = 0; round < 1000; round += 1) {
+      const result = await this.request("POST", `/${index}/_search`, {
+        size: 100,
+        query: { match_all: {} },
+        _source: false,
+      });
+      const hits: Array<{ _id: string }> = result.json?.hits?.hits ?? [];
+      if (hits.length === 0) return;
+      await this.bulk(hits.map((hit) => JSON.stringify({ delete: { _index: index, _id: hit._id } })));
+    }
+    throw new AppError("search_unavailable", "Search index could not be cleared. Retry shortly.", 503, true);
+  }
+
+  private async bulk(lines: string[]): Promise<void> {
+    const body = `${lines.join("\n")}\n`;
+    const url = new URL("/_bulk", this.config.endpoint.endsWith("/") ? this.config.endpoint : `${this.config.endpoint}/`);
+    const request = new HttpRequest({
+      method: "POST",
+      protocol: url.protocol,
+      hostname: url.hostname,
+      path: url.pathname,
+      headers: { host: url.hostname, "content-type": "application/x-ndjson" },
+      body,
+    });
+    const signed = await this.signer.sign(request);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: signed.headers as Record<string, string>,
+        body,
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new AppError("search_unavailable", "Search indexing failed. Retry shortly.", 503, true);
+      }
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      throw new AppError("search_unavailable", "Search indexing failed. Retry shortly.", 503, true);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async close(): Promise<void> {}

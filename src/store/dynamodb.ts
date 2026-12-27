@@ -1,8 +1,11 @@
 import {
   CreateTableCommand,
   DescribeTableCommand,
+  DescribeTimeToLiveCommand,
   DynamoDBClient,
   ResourceInUseException,
+  ResourceNotFoundException,
+  UpdateTimeToLiveCommand,
   waitUntilTableExists,
 } from "@aws-sdk/client-dynamodb";
 import {
@@ -362,8 +365,8 @@ export class DynamoRecords implements RecordStorage {
     try {
       await this.client.send(new DescribeTableCommand({ TableName }));
       return;
-    } catch {
-      // Create the per-type table on first use.
+    } catch (error) {
+      if (!(error instanceof ResourceNotFoundException)) throw error;
     }
     try {
       await this.client.send(
@@ -372,6 +375,10 @@ export class DynamoRecords implements RecordStorage {
           BillingMode: "PAY_PER_REQUEST",
           AttributeDefinitions: [{ AttributeName: "id", AttributeType: "S" }],
           KeySchema: [{ AttributeName: "id", KeyType: "HASH" }],
+          Tags: [
+            { Key: "app", Value: "entities-mcp" },
+            { Key: "prefix", Value: this.prefix },
+          ],
         }),
       );
     } catch (error) {
@@ -380,13 +387,8 @@ export class DynamoRecords implements RecordStorage {
     await waitUntilTableExists({ client: this.client, maxWaitTime: 60 }, { TableName });
   }
 
-  async dropUnit(storageId: string): Promise<void> {
-    const { DeleteTableCommand } = await import("@aws-sdk/client-dynamodb");
-    try {
-      await this.client.send(new DeleteTableCommand({ TableName: this.table(storageId) }));
-    } catch {
-      // The table may already be gone.
-    }
+  async dropUnit(_storageId: string): Promise<void> {
+    // The runtime role cannot delete tables. After a merge the empty table is left in place.
   }
 
   async putMany(storageId: string, records: EntityRecord[]): Promise<void> {
@@ -436,33 +438,50 @@ export class DynamoRecords implements RecordStorage {
   async close(): Promise<void> {}
 }
 
-export async function ensureRegistryTable(client: DynamoDBClient, table: string): Promise<void> {
+export async function ensureRegistryTable(client: DynamoDBClient, table: string, prefix = "entities"): Promise<void> {
+  let exists = false;
   try {
     await client.send(new DescribeTableCommand({ TableName: table }));
-    return;
-  } catch {
-    // Create the registry table if the deployer has not created it yet.
-  }
-  try {
-    await client.send(
-      new CreateTableCommand({
-        TableName: table,
-        BillingMode: "PAY_PER_REQUEST",
-        AttributeDefinitions: [
-          { AttributeName: "pk", AttributeType: "S" },
-          { AttributeName: "sk", AttributeType: "S" },
-        ],
-        KeySchema: [
-          { AttributeName: "pk", KeyType: "HASH" },
-          { AttributeName: "sk", KeyType: "RANGE" },
-        ],
-      }),
-    );
+    exists = true;
   } catch (error) {
-    if (!(error instanceof ResourceInUseException)) throw error;
+    if (!(error instanceof ResourceNotFoundException)) throw error;
   }
-  await waitUntilTableExists({ client, maxWaitTime: 60 }, { TableName: table });
-  const { UpdateTimeToLiveCommand } = await import("@aws-sdk/client-dynamodb");
+  if (!exists) {
+    try {
+      await client.send(
+        new CreateTableCommand({
+          TableName: table,
+          BillingMode: "PAY_PER_REQUEST",
+          AttributeDefinitions: [
+            { AttributeName: "pk", AttributeType: "S" },
+            { AttributeName: "sk", AttributeType: "S" },
+          ],
+          KeySchema: [
+            { AttributeName: "pk", KeyType: "HASH" },
+            { AttributeName: "sk", KeyType: "RANGE" },
+          ],
+          Tags: [
+            { Key: "app", Value: "entities-mcp" },
+            { Key: "prefix", Value: prefix },
+          ],
+        }),
+      );
+    } catch (error) {
+      if (!(error instanceof ResourceInUseException)) throw error;
+    }
+    await waitUntilTableExists({ client, maxWaitTime: 60 }, { TableName: table });
+  }
+  await enableRegistryTtl(client, table);
+}
+
+async function enableRegistryTtl(client: DynamoDBClient, table: string): Promise<void> {
+  try {
+    const current = await client.send(new DescribeTimeToLiveCommand({ TableName: table }));
+    const status = current.TimeToLiveDescription?.TimeToLiveStatus;
+    if (status === "ENABLED" || status === "ENABLING") return;
+  } catch {
+    // DescribeTimeToLive can fail briefly while a new table is still activating.
+  }
   try {
     await client.send(
       new UpdateTimeToLiveCommand({

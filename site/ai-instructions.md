@@ -318,4 +318,4 @@ Other operator commands:
 
 Storage is chosen with `STORE`: `sqlite`, `memory`, `dynamodb` or `mongodb`. Each type gets its own table, collection or index. Search for one type touches only that type. If search returns `search_unavailable` with `retryable` true, wait 10 to 30 seconds and retry.
 
-The same project can run on AWS Lambda with DynamoDB and OpenSearch Serverless. See the repository README for names, environment variables, IAM permissions and the Lambda zip build. Do not put real keys in client config examples.
+The same project can run on AWS Lambda with DynamoDB and OpenSearch Serverless. Create the SEARCH collection ahead of time and set `OPENSEARCH_ENDPOINT` to that collection endpoint. See the repository README for names, environment variables, IAM permissions, collection setup and the Lambda zip build. Do not put real keys in client config examples.

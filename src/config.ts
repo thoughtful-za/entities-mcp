@@ -112,7 +112,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     dynamodbTable: registryTable,
     mongodbUri: process.env.MONGODB_URI ?? "",
     mongodbDb: process.env.MONGODB_DB ?? "entities",
-    opensearchEndpoint: process.env.OPENSEARCH_ENDPOINT ?? "",
+    opensearchEndpoint: process.env.OPENSEARCH_ENDPOINT || process.env.OPENSEARCH_COLLECTION_ENDPOINT || "",
     opensearchTimeoutMs: readInt("OPENSEARCH_TIMEOUT_MS", 35000),
     opensearchRetries: readInt("OPENSEARCH_RETRIES", 3),
     awsRegion: process.env.AWS_REGION,

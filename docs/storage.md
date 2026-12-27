@@ -23,6 +23,8 @@ Set `RESOURCE_PREFIX`, default `entities`.
 
 When a type is created, the server assigns a stable `storageId`. Renaming the type changes only the registry. Records stay in the same table, collection or index.
 
+On DynamoDB, the runtime lists types from the registry. It never lists tables and never deletes tables. Merging a type leaves the empty source table in place.
+
 - Registry table: `REGISTRY_TABLE`, default `{prefix}-registry`
 - DynamoDB type table: `{prefix}-t-{storageId}`
 - OpenSearch type index: `{prefix}-t-{storageId}`
