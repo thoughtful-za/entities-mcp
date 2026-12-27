@@ -288,8 +288,8 @@ export class DynamoRegistry implements Registry {
         new UpdateCommand({
           TableName: this.table,
           Key: { pk: countPk(storageId, shard), sk: "META" },
-          UpdateExpression: "SET kind = :kind, storageId = :storageId, shard = :shard ADD #count :delta",
-          ExpressionAttributeNames: { "#count": "count" },
+          UpdateExpression: "SET kind = :kind, storageId = :storageId, #shard = :shard ADD #count :delta",
+          ExpressionAttributeNames: { "#count": "count", "#shard": "shard" },
           ExpressionAttributeValues: { ":kind": "count", ":storageId": storageId, ":shard": shard, ":delta": delta },
         }),
       );
