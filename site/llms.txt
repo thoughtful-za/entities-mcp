@@ -2,11 +2,15 @@
 
 Entities MCP: the AI server that organizes your data, with zero human involvement.
 
-Agents feed in raw data. The server organizes it with AI, without people doing that work.
+From the outside, Entities MCP looks like a database. AI agents store free-form records and look them up. There is no fixed schema.
 
-Entities MCP is an open-source MCP server for storing and searching free-form records grouped by type. Anyone can run their own server from the GitHub project.
+The real work happens out of sight. The real magic stays out of sight. The organizer turns messy input into organized data. It pulls out key facts, notices when records describe the same thing, combines them, links related records, checks whether the type looks right, and writes a short summary. Every original record is kept. If two organized values disagree, the newer observation is the one that counts, and the older value stays in the history.
 
-The server keeps records with an id, a type, and plain text or JSON content. Types such as people, organization and product are a managed list. If a client writes with an unknown type, nothing is stored until the client and the server agree on a type. Search and get responses include the current types and counts. Access requires a client key. All authorized clients share one database. Keys identify clients and never partition data. Operators can choose SQLite, MongoDB, or DynamoDB with OpenSearch. Each type has its own storage unit. An optional organizer can tidy records in the background while keeping the original content. Records keep both the server fed-in time and an optional observed-at time.
+Real data rarely arrives in a reliable format, so records often share only part of what they say. A shared personal mobile number likely means the same person. A shared company landline suggests a connection between people. The same birthday alone means nothing.
+
+All authorized agents share one database. Access needs a key. Anyone can run their own server from the GitHub project.
+
+Coming next: matching methods kept as versioned skills for each type, several AIs that judge independently and vote, and organizing the saved originals again when a better method arrives.
 
 ## Instructions
 
