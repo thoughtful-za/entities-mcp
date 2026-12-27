@@ -9,9 +9,10 @@ import { runWithSearchDeadline } from "./store/opensearch-deadline.js";
 
 function usage(): never {
   console.error(`Usage:
-  entities-mcp keys issue --name <client>
+  entities-mcp keys issue --name <client> [--no-rate-limit]
   entities-mcp keys list
   entities-mcp keys revoke --name <client>
+  entities-mcp keys rate-limit --name <client> --off|--on
   entities-mcp types seed --file <path>
   entities-mcp types seed --name <type> [--description <text>] [--alias <alias>]
   entities-mcp types list
@@ -26,6 +27,10 @@ function arg(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
   if (index === -1) return undefined;
   return process.argv[index + 1];
+}
+
+function hasFlag(flag: string): boolean {
+  return process.argv.includes(flag);
 }
 
 function args(flag: string): string[] {
@@ -66,13 +71,16 @@ async function runCli(
         throw new Error(`An active key named "${name}" already exists. Revoke it first.`);
       }
       const token = generateAccessKey();
+      const noRateLimit = hasFlag("--no-rate-limit");
       await store.putKey({
         name,
         hash: hashKey(token),
         createdAt: new Date().toISOString(),
         revokedAt: null,
+        noRateLimit,
       });
       console.log(`Issued key for ${name}`);
+      if (noRateLimit) console.log("Rate limit is off for this key.");
       console.log("Store this token now. It will not be shown again.");
       console.log(token);
       return;
@@ -86,7 +94,8 @@ async function runCli(
       }
       for (const key of keys) {
         const state = key.revokedAt ? `revoked ${key.revokedAt}` : "active";
-        console.log(`${key.name}\t${state}\tcreated ${key.createdAt}`);
+        const rateLimit = key.noRateLimit ? "rate-limit off" : "rate-limit on";
+        console.log(`${key.name}\t${state}\tcreated ${key.createdAt}\t${rateLimit}`);
       }
       return;
     }
@@ -97,6 +106,17 @@ async function runCli(
       const revoked = await store.revokeKey(name);
       if (!revoked) throw new Error(`No active key named "${name}"`);
       console.log(`Revoked key ${name}`);
+      return;
+    }
+
+    if (group === "keys" && action === "rate-limit") {
+      const name = arg("--name");
+      const off = hasFlag("--off");
+      const on = hasFlag("--on");
+      if (!name || off === on) usage();
+      const updated = await store.setKeyNoRateLimit(name, off);
+      if (!updated) throw new Error(`No active key named "${name}"`);
+      console.log(off ? `Rate limit is off for key ${name}` : `Rate limit is on for key ${name}`);
       return;
     }
 

@@ -344,6 +344,10 @@ export class CompositeStore implements Store {
     return this.registry.revokeKey(name);
   }
 
+  setKeyNoRateLimit(name: string, noRateLimit: boolean): Promise<boolean> {
+    return this.registry.setKeyNoRateLimit(name, noRateLimit);
+  }
+
   consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean> {
     return this.registry.consumeRateLimit(client, windowId, limit);
   }

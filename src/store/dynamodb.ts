@@ -21,7 +21,7 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 import { AppError } from "../errors.js";
 import { decodeCursor, encodeCursor } from "../normalize.js";
-import type { EntityRecord, KeyRecord } from "../types.js";
+import { normalizeKeyRecord, type EntityRecord, type KeyRecord } from "../types.js";
 import type { IdLocation, RecordStorage, Registry, TypeStorageInfo } from "./interfaces.js";
 import { COUNT_SHARDS, countShard, typeTableName } from "./names.js";
 
@@ -323,7 +323,7 @@ export class DynamoRegistry implements Registry {
   async listKeys(): Promise<KeyRecord[]> {
     const items = await this.queryPartition<KeyRecord>("DIR#KEYS");
     return items
-      .map((item) => ({ name: item.name, hash: item.hash, createdAt: item.createdAt, revokedAt: item.revokedAt ?? null }))
+      .map((item) => normalizeKeyRecord(item))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
@@ -332,7 +332,7 @@ export class DynamoRegistry implements Registry {
     if (!pointer) return null;
     const item = await this.get<KeyRecord>(keyPk(pointer.name));
     if (!item || item.hash !== hash) return null;
-    return { name: item.name, hash: item.hash, createdAt: item.createdAt, revokedAt: item.revokedAt ?? null };
+    return normalizeKeyRecord(item);
   }
 
   async hasActiveKeys(): Promise<boolean> {
@@ -341,12 +341,13 @@ export class DynamoRegistry implements Registry {
   }
 
   async putKey(record: KeyRecord): Promise<void> {
+    const stored = normalizeKeyRecord(record);
     await this.doc.send(
       new TransactWriteCommand({
         TransactItems: [
-          { Put: { TableName: this.table, Item: { pk: keyPk(record.name), sk: "META", kind: "key", ...record } } },
-          { Put: { TableName: this.table, Item: { pk: hashPk(record.hash), sk: "META", kind: "keyhash", name: record.name, hash: record.hash } } },
-          { Put: { TableName: this.table, Item: { pk: "DIR#KEYS", sk: record.name, kind: "key", ...record } } },
+          { Put: { TableName: this.table, Item: { pk: keyPk(stored.name), sk: "META", kind: "key", ...stored } } },
+          { Put: { TableName: this.table, Item: { pk: hashPk(stored.hash), sk: "META", kind: "keyhash", name: stored.name, hash: stored.hash } } },
+          { Put: { TableName: this.table, Item: { pk: "DIR#KEYS", sk: stored.name, kind: "key", ...stored } } },
         ],
       }),
     );
@@ -370,6 +371,28 @@ export class DynamoRegistry implements Registry {
         Key: { pk: "DIR#KEYS", sk: name },
         UpdateExpression: "SET revokedAt = :revokedAt",
         ExpressionAttributeValues: { ":revokedAt": revokedAt },
+      }),
+    );
+    return true;
+  }
+
+  async setKeyNoRateLimit(name: string, noRateLimit: boolean): Promise<boolean> {
+    const existing = await this.get<KeyRecord>(keyPk(name));
+    if (!existing || existing.revokedAt) return false;
+    await this.doc.send(
+      new UpdateCommand({
+        TableName: this.table,
+        Key: { pk: keyPk(name), sk: "META" },
+        UpdateExpression: "SET noRateLimit = :noRateLimit",
+        ExpressionAttributeValues: { ":noRateLimit": noRateLimit },
+      }),
+    );
+    await this.doc.send(
+      new UpdateCommand({
+        TableName: this.table,
+        Key: { pk: "DIR#KEYS", sk: name },
+        UpdateExpression: "SET noRateLimit = :noRateLimit",
+        ExpressionAttributeValues: { ":noRateLimit": noRateLimit },
       }),
     );
     return true;

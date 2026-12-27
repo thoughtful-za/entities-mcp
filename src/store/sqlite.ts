@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { AppError } from "../errors.js";
 import { decodeCursor, encodeCursor, tokenizeQuery } from "../normalize.js";
 import { recordTime } from "../time.js";
-import type { EntityRecord, KeyRecord, SearchQuery } from "../types.js";
+import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery } from "../types.js";
 
 import { CompositeStore } from "./facade.js";
 import type { IdLocation, RecordStorage, Registry, SearchHitResult, SearchIndex, TypeStorageInfo } from "./interfaces.js";
@@ -53,7 +53,8 @@ class SqliteRegistry implements Registry {
         name TEXT PRIMARY KEY,
         hash TEXT NOT NULL,
         created_at TEXT NOT NULL,
-        revoked_at TEXT
+        revoked_at TEXT,
+        no_rate_limit INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS rate_limits (
         client TEXT NOT NULL,
@@ -67,6 +68,20 @@ class SqliteRegistry implements Registry {
       );
       CREATE INDEX IF NOT EXISTS keys_hash ON keys (hash);
     `);
+    const keyColumns = this.db.prepare("PRAGMA table_info(keys)").all() as Array<{ name: string }>;
+    if (!keyColumns.some((column) => column.name === "no_rate_limit")) {
+      this.db.exec("ALTER TABLE keys ADD COLUMN no_rate_limit INTEGER NOT NULL DEFAULT 0");
+    }
+  }
+
+  private readKey(row: Record<string, unknown>): KeyRecord {
+    return normalizeKeyRecord({
+      name: String(row.name),
+      hash: String(row.hash),
+      createdAt: String(row.created_at),
+      revokedAt: row.revoked_at ? String(row.revoked_at) : null,
+      noRateLimit: Number(row.no_rate_limit) === 1,
+    });
   }
 
   private readType(row: Record<string, unknown> | undefined): TypeStorageInfo | null {
@@ -216,12 +231,7 @@ class SqliteRegistry implements Registry {
   async findKeyByHash(hash: string): Promise<KeyRecord | null> {
     const row = this.db.prepare("SELECT * FROM keys WHERE hash = ?").get(hash) as Record<string, unknown> | undefined;
     if (!row) return null;
-    return {
-      name: String(row.name),
-      hash: String(row.hash),
-      createdAt: String(row.created_at),
-      revokedAt: row.revoked_at ? String(row.revoked_at) : null,
-    };
+    return this.readKey(row);
   }
 
   async hasActiveKeys(): Promise<boolean> {
@@ -236,26 +246,29 @@ class SqliteRegistry implements Registry {
   }
 
   async listKeys(): Promise<KeyRecord[]> {
-    return (this.db.prepare("SELECT * FROM keys ORDER BY name").all() as Record<string, unknown>[]).map((row) => ({
-      name: String(row.name),
-      hash: String(row.hash),
-      createdAt: String(row.created_at),
-      revokedAt: row.revoked_at ? String(row.revoked_at) : null,
-    }));
+    return (this.db.prepare("SELECT * FROM keys ORDER BY name").all() as Record<string, unknown>[]).map((row) => this.readKey(row));
   }
 
   async putKey(record: KeyRecord): Promise<void> {
+    const stored = normalizeKeyRecord(record);
     this.db
       .prepare(
-        `INSERT INTO keys (name, hash, created_at, revoked_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT(name) DO UPDATE SET hash = excluded.hash, created_at = excluded.created_at, revoked_at = excluded.revoked_at`,
+        `INSERT INTO keys (name, hash, created_at, revoked_at, no_rate_limit) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(name) DO UPDATE SET hash = excluded.hash, created_at = excluded.created_at, revoked_at = excluded.revoked_at, no_rate_limit = excluded.no_rate_limit`,
       )
-      .run(record.name, record.hash, record.createdAt, record.revokedAt);
+      .run(stored.name, stored.hash, stored.createdAt, stored.revokedAt, stored.noRateLimit ? 1 : 0);
   }
 
   async revokeKey(name: string): Promise<boolean> {
     const result = this.db.prepare("UPDATE keys SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL").run(new Date().toISOString(), name);
     return Number(result.changes) > 0;
+  }
+
+  async setKeyNoRateLimit(name: string, noRateLimit: boolean): Promise<boolean> {
+    const existing = this.db.prepare("SELECT name FROM keys WHERE name = ? AND revoked_at IS NULL").get(name);
+    if (!existing) return false;
+    this.db.prepare("UPDATE keys SET no_rate_limit = ? WHERE name = ? AND revoked_at IS NULL").run(noRateLimit ? 1 : 0, name);
+    return true;
   }
 
   async consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean> {

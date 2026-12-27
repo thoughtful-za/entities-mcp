@@ -83,6 +83,27 @@ export interface KeyRecord {
   hash: string;
   createdAt: string;
   revokedAt: string | null;
+  noRateLimit?: boolean;
+}
+
+export function keyHasNoRateLimit(key: Pick<KeyRecord, "noRateLimit"> | null | undefined): boolean {
+  return key?.noRateLimit === true;
+}
+
+export function normalizeKeyRecord(item: {
+  name: string;
+  hash: string;
+  createdAt: string;
+  revokedAt?: string | null;
+  noRateLimit?: boolean | number | null;
+}): KeyRecord {
+  return {
+    name: item.name,
+    hash: item.hash,
+    createdAt: item.createdAt,
+    revokedAt: item.revokedAt ?? null,
+    noRateLimit: item.noRateLimit === true || item.noRateLimit === 1,
+  };
 }
 
 export interface SearchQuery {

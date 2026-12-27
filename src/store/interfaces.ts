@@ -45,6 +45,7 @@ export interface Registry {
   hasActiveKeys(): Promise<boolean>;
   putKey(record: KeyRecord): Promise<void>;
   revokeKey(name: string): Promise<boolean>;
+  setKeyNoRateLimit(name: string, noRateLimit: boolean): Promise<boolean>;
   consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean>;
   consumeOrganizerBudget(day: string, limit: number): Promise<boolean>;
   close(): Promise<void>;

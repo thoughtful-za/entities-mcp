@@ -1,7 +1,7 @@
 import { AppError } from "../errors.js";
 import { decodeCursor, encodeCursor, matchesQuery } from "../normalize.js";
 import { inTimeRange, recordTime } from "../time.js";
-import type { EntityRecord, KeyRecord, SearchQuery } from "../types.js";
+import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery } from "../types.js";
 import { CompositeStore } from "./facade.js";
 import type { IdLocation, RecordStorage, Registry, SearchHitResult, SearchIndex, TypeStorageInfo } from "./interfaces.js";
 import { COUNT_SHARDS, countShard } from "./names.js";
@@ -127,7 +127,7 @@ class MemoryRegistry implements Registry {
 
   async findKeyByHash(hash: string): Promise<KeyRecord | null> {
     const key = [...this.keys.values()].find((item) => item.hash === hash);
-    return key ? { ...key } : null;
+    return key ? normalizeKeyRecord(key) : null;
   }
 
   async hasActiveKeys(): Promise<boolean> {
@@ -142,17 +142,24 @@ class MemoryRegistry implements Registry {
   }
 
   async listKeys(): Promise<KeyRecord[]> {
-    return [...this.keys.values()].map((key) => ({ ...key })).sort((a, b) => a.name.localeCompare(b.name));
+    return [...this.keys.values()].map((key) => normalizeKeyRecord(key)).sort((a, b) => a.name.localeCompare(b.name));
   }
 
   async putKey(record: KeyRecord): Promise<void> {
-    this.keys.set(record.name, { ...record });
+    this.keys.set(record.name, normalizeKeyRecord(record));
   }
 
   async revokeKey(name: string): Promise<boolean> {
     const key = this.keys.get(name);
     if (!key || key.revokedAt) return false;
     key.revokedAt = new Date().toISOString();
+    return true;
+  }
+
+  async setKeyNoRateLimit(name: string, noRateLimit: boolean): Promise<boolean> {
+    const key = this.keys.get(name);
+    if (!key || key.revokedAt) return false;
+    key.noRateLimit = noRateLimit;
     return true;
   }
 
