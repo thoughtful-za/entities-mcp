@@ -12,6 +12,7 @@ function record(id: string, type: string, content: string): EntityRecord {
     searchText: content.toLowerCase(),
     createdAt: now,
     updatedAt: now,
+    fedAt: now,
     createdBy: "tester",
     updatedBy: "tester",
   };

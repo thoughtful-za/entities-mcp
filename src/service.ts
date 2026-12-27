@@ -10,20 +10,38 @@ import {
 } from "./normalize.js";
 import type { OrganizerEngine } from "./organizer/engine.js";
 import type { Store } from "./store/types.js";
+import { inTimeRange, isOutdated, parseTimestamp, recordTime } from "./time.js";
 import type { EntityRecord, TypeSummary } from "./types.js";
 
 export interface IncomingRecord {
   id?: string;
   content: string | unknown;
+  observedAt?: string;
 }
 
-function publicEntity(record: EntityRecord) {
+function publicEntity(record: EntityRecord, freshnessSeconds?: number) {
   const organized = record.organized ?? null;
+  const fedAt = record.fedAt ?? record.createdAt;
+  const observedAt = record.observedAt ?? null;
+  const stamp = recordTime({ observedAt, fedAt, createdAt: record.createdAt });
+  const facts = (organized?.facts ?? []).map((fact) => ({
+    key: fact.key,
+    value: fact.value,
+    observed_at: fact.observedAt,
+    source_id: fact.sourceId,
+    outdated: isOutdated(fact.observedAt, freshnessSeconds),
+  }));
   return {
     id: record.id,
     type: record.type,
     summary: organized?.summary ?? null,
-    facts: organized?.facts ?? [],
+    facts,
+    fact_history: (organized?.factHistory ?? []).map((fact) => ({
+      key: fact.key,
+      value: fact.value,
+      observed_at: fact.observedAt,
+      source_id: fact.sourceId,
+    })),
     related: organized?.related ?? [],
     type_check: organized?.typeCheck ?? null,
     content: record.content,
@@ -34,6 +52,9 @@ function publicEntity(record: EntityRecord) {
     model: organized?.model ?? null,
     merged_into: record.mergedInto ?? null,
     merged_from: record.mergedFrom ?? [],
+    fed_at: fedAt,
+    observed_at: observedAt,
+    outdated: isOutdated(stamp, freshnessSeconds),
     created_at: record.createdAt,
     updated_at: record.updatedAt,
     created_by: record.createdBy,
@@ -55,6 +76,7 @@ export class EntityService {
       description: type.description,
       aliases: type.aliases,
       count: type.count,
+      freshnessSeconds: type.freshnessSeconds,
     }));
   }
 
@@ -80,9 +102,15 @@ export class EntityService {
       searchText: contentToSearchText(serialized.stored, serialized.kind),
       createdAt: now,
       updatedAt: now,
+      fedAt: now,
+      observedAt: parseTimestamp(input.observedAt, "observed_at") ?? null,
       createdBy: client,
       updatedBy: client,
     };
+  }
+
+  private async freshnessFor(typeName: string): Promise<number | undefined> {
+    return (await this.store.getType(typeName))?.freshnessSeconds;
   }
 
   async storeEntities(input: {
@@ -147,7 +175,15 @@ export class EntityService {
     };
   }
 
-  async searchEntities(input: { query: string; type?: string; limit?: number; cursor?: string }) {
+  async searchEntities(input: {
+    query: string;
+    type?: string;
+    limit?: number;
+    cursor?: string;
+    from?: string;
+    to?: string;
+    includeOutdated?: boolean;
+  }) {
     const limit = Math.min(input.limit ?? this.config.searchDefaultLimit, this.config.searchMaxLimit);
     let type: string | undefined;
     if (input.type) {
@@ -162,6 +198,9 @@ export class EntityService {
       }
       type = resolved.name;
     }
+    const from = parseTimestamp(input.from, "from");
+    const to = parseTimestamp(input.to, "to");
+    const includeOutdated = input.includeOutdated !== false;
     const result = await this.store.search({
       text: input.query ?? "",
       type,
@@ -177,11 +216,23 @@ export class EntityService {
       }
       visible.push(item);
     }
+    const filtered: EntityRecord[] = [];
+    for (const item of visible) {
+      const stamp = recordTime(item);
+      if (!inTimeRange(stamp, from, to)) continue;
+      const freshness = await this.freshnessFor(item.type);
+      if (!includeOutdated && isOutdated(stamp, freshness)) continue;
+      filtered.push(item);
+    }
+    const results = [];
+    for (const item of filtered) {
+      results.push(publicEntity(item, await this.freshnessFor(item.type)));
+    }
     return {
       status: "ok" as const,
       query: input.query ?? "",
       type: type ?? null,
-      results: visible.map(publicEntity),
+      results,
       next_cursor: result.nextCursor ?? null,
       types: await this.typeSummaries(),
     };
@@ -196,15 +247,17 @@ export class EntityService {
     return {
       status: "ok" as const,
       record: {
-        ...publicEntity(view),
+        ...publicEntity(view, await this.freshnessFor(view.type)),
         requested_id: id,
         original_content: record.content,
+        fed_at: record.fedAt ?? record.createdAt,
+        observed_at: record.observedAt ?? null,
       },
       types: await this.typeSummaries(),
     };
   }
 
-  async updateEntity(input: { id: string; content?: string | unknown; type?: string; client: string }) {
+  async updateEntity(input: { id: string; content?: string | unknown; type?: string; observedAt?: string; client: string }) {
     const existing = await this.store.getEntity(input.id);
     if (!existing) {
       return { status: "not_found" as const, record: null, types: await this.typeSummaries() };
@@ -233,6 +286,7 @@ export class EntityService {
       searchText: contentToSearchText(serialized.stored, serialized.kind),
       updatedAt: new Date().toISOString(),
       updatedBy: input.client,
+      observedAt: input.observedAt === undefined ? existing.observedAt : parseTimestamp(input.observedAt, "observed_at") ?? null,
     };
     await this.store.updateEntity(
       {
@@ -265,10 +319,15 @@ export class EntityService {
     return { types: await this.typeSummaries() };
   }
 
-  async createType(input: { name: string; description?: string; aliases?: string[] }) {
+  async createType(input: { name: string; description?: string; aliases?: string[]; freshnessSeconds?: number }) {
     const name = this.requireTypeName(input.name);
     const aliases = (input.aliases ?? []).map((alias) => this.requireTypeName(alias));
-    const type = await this.store.createType({ name, description: input.description, aliases });
+    const type = await this.store.createType({
+      name,
+      description: input.description,
+      aliases,
+      freshnessSeconds: input.freshnessSeconds,
+    });
     return { status: "created" as const, type, types: await this.typeSummaries() };
   }
 

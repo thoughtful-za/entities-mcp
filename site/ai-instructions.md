@@ -252,10 +252,15 @@ Each returned record has:
 - `content_kind`: `text` or `json`
 - `created_at`
 - `updated_at`
+- `fed_at`: server time when the record was fed in
+- `observed_at`: optional time when the information was true
+- `outdated`: true when the type has a freshness period and the record is older than that
 - `created_by`
 - `updated_by`
 
-When the organizer is on, records also include `summary`, `facts`, `related`, `type_check`, `organization_status`, `organized_at` and `model`. Search uses both the raw content and the organised text. Duplicate merges keep every original record and can be reversed with `unmerge_entity`.
+When the organizer is on, records also include `summary`, `facts`, `fact_history`, `related`, `type_check`, `organization_status`, `organized_at` and `model`. Each fact has `key`, `value`, `observed_at` and `source_id`. Search uses both the raw content and the organised text. Search accepts `from`, `to` and `include_outdated`. Duplicate merges keep every original record, prefer the newest fact values, keep older values in `fact_history`, and can be reversed with `unmerge_entity`.
+
+On `store_entities`, each record may include optional `observed_at`. On `create_type`, you may set `freshness_seconds`.
 
 If you omit `id` on store, the server creates a UUID. If you supply an id that already exists, the whole batch fails and nothing from that call is stored.
 

@@ -21,6 +21,7 @@ describe("sqlite store", () => {
           searchText: "katherine johnson",
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
+          fedAt: new Date().toISOString(),
           createdBy: "tester",
           updatedBy: "tester",
         },

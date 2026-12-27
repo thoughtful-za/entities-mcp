@@ -27,7 +27,7 @@ class MemoryRegistry implements Registry {
     return (await this.getType(nameOrAlias)) ?? (this.aliases.has(nameOrAlias) ? this.getType(this.aliases.get(nameOrAlias)!) : null);
   }
 
-  async createType(input: { name: string; storageId: string; description?: string; aliases?: string[] }): Promise<TypeStorageInfo> {
+  async createType(input: { name: string; storageId: string; description?: string; aliases?: string[]; freshnessSeconds?: number }): Promise<TypeStorageInfo> {
     if (await this.resolveType(input.name)) throw new AppError("type_exists", `Type or alias "${input.name}" already exists`);
     const now = new Date().toISOString();
     const aliases: string[] = [];
@@ -43,6 +43,7 @@ class MemoryRegistry implements Registry {
       storageId: input.storageId,
       description: input.description ?? "",
       aliases,
+      freshnessSeconds: input.freshnessSeconds,
       createdAt: now,
       updatedAt: now,
     };

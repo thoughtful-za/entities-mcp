@@ -54,6 +54,9 @@ describe("organizer", () => {
     assert.equal(record.original_content, "Ada Lovelace works with Analytical Engine Co");
     assert.ok(record.summary);
     assert.equal(record.model, "fake-organizer");
+    assert.ok((organised.parsed as { record: { fed_at: string } }).record.fed_at);
+    const facts = (organised.parsed as { record: { facts: Array<{ source_id: string; observed_at: string }> } }).record.facts;
+    assert.ok(facts.every((fact) => fact.source_id === "ada-1" && fact.observed_at));
 
     const search = await callTool(server.url, server.token, "search_entities", { query: "Lovelace", type: "people" });
     assert.equal((search.parsed as { results: Array<{ id: string }> }).results[0]?.id, "ada-1");
@@ -93,5 +96,89 @@ describe("organizer", () => {
     assert.equal(valid.organized.related.length, 0);
     assert.equal(valid.organized.typeCheck.suggestedType, undefined);
     assert.equal(valid.duplicateOf, undefined);
+  });
+
+  it("keeps fed-in and observed-at times and can hide outdated records", async () => {
+    server = await startTestServer();
+    await callTool(server.url, server.token, "create_type", {
+      name: "briefing",
+      description: "A short-lived note",
+      freshness_seconds: 60,
+    });
+    await callTool(server.url, server.token, "store_entities", {
+      type: "briefing",
+      records: [
+        {
+          id: "old-brief",
+          content: "Yesterday the river was high",
+          observed_at: "2020-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    const got = await callTool(server.url, server.token, "get_entity", { id: "old-brief" });
+    const record = (got.parsed as { record: { fed_at: string; observed_at: string; outdated: boolean } }).record;
+    assert.ok(record.fed_at);
+    assert.equal(record.observed_at, "2020-01-01T00:00:00.000Z");
+    assert.equal(record.outdated, true);
+
+    const hidden = await callTool(server.url, server.token, "search_entities", {
+      query: "river",
+      type: "briefing",
+      include_outdated: false,
+    });
+    assert.equal((hidden.parsed as { results: unknown[] }).results.length, 0);
+
+    const ranged = await callTool(server.url, server.token, "search_entities", {
+      query: "river",
+      type: "briefing",
+      from: "2019-01-01T00:00:00.000Z",
+      to: "2021-01-01T00:00:00.000Z",
+    });
+    assert.equal((ranged.parsed as { results: Array<{ id: string }> }).results[0]?.id, "old-brief");
+  });
+
+  it("merges duplicate facts by recency and keeps older values as history", async () => {
+    server = await startTestServer({ organizer: true });
+    await callTool(server.url, server.token, "store_entities", {
+      type: "people",
+      records: [
+        {
+          id: "ada-old",
+          content: "Ada Lovelace role: clerk",
+          observed_at: "2020-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    await waitForOrganized(server, "ada-old");
+    await callTool(server.url, server.token, "store_entities", {
+      type: "people",
+      records: [
+        {
+          id: "ada-new",
+          content: "Ada Lovelace role: analyst",
+          observed_at: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    await waitForOrganized(server, "ada-new");
+    const newest = await callTool(server.url, server.token, "get_entity", { id: "ada-new" });
+    const oldest = await callTool(server.url, server.token, "get_entity", { id: "ada-old" });
+    type MergeRecord = {
+      id: string;
+      facts: Array<{ key: string; value: string }>;
+      fact_history: Array<{ key: string; value: string; source_id: string }>;
+      merged_into: string | null;
+    };
+    const newestRecord = (newest.parsed as { record: MergeRecord }).record;
+    const oldestRecord = (oldest.parsed as { record: MergeRecord }).record;
+    assert.equal(newestRecord.id, oldestRecord.id);
+    const role = newestRecord.facts.find((fact) => fact.key === "role");
+    assert.equal(role?.value, "analyst");
+    assert.ok(newestRecord.fact_history.some((fact) => fact.key === "role" && fact.value === "clerk"));
+    const rawOld = await server.runtime.store.getEntity("ada-old");
+    const rawNew = await server.runtime.store.getEntity("ada-new");
+    assert.ok(rawOld?.mergedInto || rawNew?.mergedInto);
+    assert.equal(rawOld?.content, "Ada Lovelace role: clerk");
+    assert.equal(rawNew?.content, "Ada Lovelace role: analyst");
   });
 });

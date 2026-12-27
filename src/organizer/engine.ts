@@ -1,7 +1,8 @@
 import type { AppConfig } from "../config.js";
 import { AppError } from "../errors.js";
 import type { Store } from "../store/types.js";
-import type { EntityRecord } from "../types.js";
+import { recordTime } from "../time.js";
+import type { EntityRecord, FactHistoryEntry, OrganizedFact } from "../types.js";
 import { hashContent, organizedSearchText } from "./hash.js";
 import { buildAnswerPrompt, buildOrganizerPrompt, ORGANIZER_SYSTEM_PROMPT } from "./prompt.js";
 import type { OrganizerProvider } from "./providers.js";
@@ -92,14 +93,21 @@ export class OrganizerEngine {
       sourceHash,
     });
 
+    const stamp = recordTime(record);
+    const facts = validated.organized.facts.map((fact) => ({
+      ...fact,
+      observedAt: stamp,
+      sourceId: record.id,
+    }));
+    const organized = { ...validated.organized, facts, factHistory: record.organized?.factHistory ?? [] };
     const organizedRecord: EntityRecord = {
       ...record,
-      organized: validated.organized,
+      organized,
       organizationStatus: "organized",
       sourceHash,
       searchText: organizedSearchText(
         typeof record.content === "string" ? record.content.toLowerCase() : JSON.stringify(record.content).toLowerCase(),
-        validated.organized,
+        organized,
       ),
     };
     await this.store.saveRecord?.(organizedRecord);
@@ -107,6 +115,31 @@ export class OrganizerEngine {
     if (validated.duplicateOf) {
       await this.mergeInto(record.id, validated.duplicateOf);
     }
+  }
+
+  private mergeFacts(records: EntityRecord[]): { facts: OrganizedFact[]; factHistory: FactHistoryEntry[] } {
+    const grouped = new Map<string, OrganizedFact[]>();
+    const history: FactHistoryEntry[] = [];
+    for (const record of records) {
+      for (const fact of record.organized?.facts ?? []) {
+        const list = grouped.get(fact.key) ?? [];
+        list.push(fact);
+        grouped.set(fact.key, list);
+      }
+      history.push(...(record.organized?.factHistory ?? []));
+    }
+    const facts: OrganizedFact[] = [];
+    for (const [key, values] of grouped) {
+      const sorted = [...values].sort((a, b) => b.observedAt.localeCompare(a.observedAt) || b.sourceId.localeCompare(a.sourceId));
+      const winner = sorted[0]!;
+      facts.push(winner);
+      for (const older of sorted.slice(1)) {
+        if (older.value !== winner.value || older.sourceId !== winner.sourceId) {
+          history.push({ key, value: older.value, observedAt: older.observedAt, sourceId: older.sourceId });
+        }
+      }
+    }
+    return { facts, factHistory: history };
   }
 
   async mergeInto(duplicateId: string, canonicalId: string): Promise<void> {
@@ -122,9 +155,25 @@ export class OrganizerEngine {
       organizationStatus: "merged",
     });
     const mergedFrom = [...new Set([...(target.mergedFrom ?? []), duplicate.id, ...(duplicate.mergedFrom ?? [])])];
+    const members = [target, duplicate];
+    for (const memberId of mergedFrom) {
+      const member = await this.store.getEntity(memberId);
+      if (member) members.push(member);
+    }
+    const merged = this.mergeFacts(members);
+    const newest = [target, duplicate].sort((a, b) => recordTime(b).localeCompare(recordTime(a)))[0]!;
     await this.store.saveRecord?.({
       ...target,
       mergedFrom,
+      observedAt: newest.observedAt ?? target.observedAt,
+      organized: target.organized
+        ? {
+            ...target.organized,
+            summary: newest.organized?.summary ?? target.organized.summary,
+            facts: merged.facts,
+            factHistory: merged.factHistory,
+          }
+        : target.organized,
     });
   }
 

@@ -37,9 +37,9 @@ export function validateOrganizerOutput(
           if (!item || typeof item !== "object") return null;
           const key = asString((item as { key?: unknown }).key, 80);
           const value = asString((item as { value?: unknown }).value, 300);
-          return key && value ? { key, value } : null;
+          return key && value ? { key, value, observedAt: "", sourceId: "" } : null;
         })
-        .filter((item): item is { key: string; value: string } => Boolean(item))
+        .filter((item): item is { key: string; value: string; observedAt: string; sourceId: string } => Boolean(item))
         .slice(0, 20)
     : [];
 
@@ -79,6 +79,7 @@ export function validateOrganizerOutput(
     organized: {
       summary,
       facts,
+      factHistory: [],
       related,
       typeCheck,
       model: input.model,

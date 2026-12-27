@@ -4,6 +4,16 @@ export type OrganizationStatus = "off" | "pending" | "organized" | "failed" | "m
 export interface OrganizedFact {
   key: string;
   value: string;
+  observedAt: string;
+  sourceId: string;
+  outdated?: boolean;
+}
+
+export interface FactHistoryEntry {
+  key: string;
+  value: string;
+  observedAt: string;
+  sourceId: string;
 }
 
 export interface RelatedRecord {
@@ -15,6 +25,7 @@ export interface RelatedRecord {
 export interface OrganizedView {
   summary: string;
   facts: OrganizedFact[];
+  factHistory: FactHistoryEntry[];
   related: RelatedRecord[];
   typeCheck: {
     ok: boolean;
@@ -34,8 +45,11 @@ export interface EntityRecord {
   searchText: string;
   createdAt: string;
   updatedAt: string;
+  fedAt: string;
+  observedAt?: string | null;
   createdBy: string;
   updatedBy: string;
+  outdated?: boolean;
   organizationStatus?: OrganizationStatus;
   organized?: OrganizedView | null;
   sourceHash?: string;
@@ -48,6 +62,7 @@ export interface TypeRecord {
   description: string;
   aliases: string[];
   count: number;
+  freshnessSeconds?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -57,6 +72,7 @@ export interface TypeSummary {
   description: string;
   aliases: string[];
   count: number;
+  freshnessSeconds?: number;
 }
 
 export interface KeyRecord {
@@ -71,6 +87,9 @@ export interface SearchQuery {
   type?: string;
   limit: number;
   cursor?: string;
+  from?: string;
+  to?: string;
+  includeOutdated?: boolean;
 }
 
 export interface SearchResult {

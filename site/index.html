@@ -123,6 +123,7 @@
             <li>Endpoint path: <code>/mcp</code></li>
             <li>Example URL: <code>https://mcp.example.com/mcp</code></li>
             <li>Every MCP request must send <code>Authorization: Bearer ent_replace_with_issued_key</code></li>
+            <li>Each stored record may include optional <code>observed_at</code>. The server always sets <code>fed_at</code>. Get and search return both times, plus <code>outdated</code> when a type has a freshness period.</li>
             <li>Unauthenticated requests receive HTTP 401 and learn nothing about stored data.</li>
             <li>All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. <code>created_by</code> and <code>updated_by</code> are metadata only.</li>
             <li>If the operator configured an origin secret, direct calls that lack the shared header receive HTTP 403.</li>
@@ -164,7 +165,7 @@
           <article class="tool" id="tool-search_entities">
             <h3>search_entities</h3>
             <p>Search records by free text across content. All query tokens must appear in the record content.</p>
-            <p>Parameters: <code>query</code> (string, required), <code>type</code> (string, optional), <code>limit</code> (positive integer, optional, default 20, maximum 100 unless the operator changed those limits), <code>cursor</code> (string, optional).</p>
+            <p>Parameters: <code>query</code> (string, required), <code>type</code> (string, optional), <code>limit</code> (positive integer, optional, default 20, maximum 100 unless the operator changed those limits), <code>cursor</code> (string, optional), <code>from</code> and <code>to</code> (optional ISO-8601 times), <code>include_outdated</code> (optional boolean).</p>
             <p>Success: <code>status</code> is <code>ok</code>, with <code>query</code>, <code>type</code>, <code>results</code>, <code>next_cursor</code> and <code>types</code>. If the type is unknown: <code>status</code> is <code>unknown_type</code>, <code>results</code> is empty, and <code>types</code> is included. Every search response includes the current types and counts.</p>
           </article>
 
@@ -219,7 +220,7 @@
           </article>
 
           <h3>Record shape</h3>
-          <p>Each returned record has <code>id</code>, <code>type</code>, <code>content</code>, <code>original_content</code>, <code>content_kind</code> (<code>text</code> or <code>json</code>), <code>created_at</code>, <code>updated_at</code>, <code>created_by</code> and <code>updated_by</code>. When the organizer is on, records also include <code>summary</code>, <code>facts</code>, <code>related</code>, <code>type_check</code>, <code>organization_status</code>, <code>organized_at</code> and <code>model</code>. <code>organization_status</code> is <code>pending</code> until organisation finishes. Original content is never overwritten. If you omit <code>id</code> on store, the server creates a UUID. If you supply an id that already exists, the whole batch fails and nothing from that call is stored.</p>
+          <p>Each returned record has <code>id</code>, <code>type</code>, <code>content</code>, <code>original_content</code>, <code>content_kind</code> (<code>text</code> or <code>json</code>), <code>fed_at</code>, <code>observed_at</code>, <code>outdated</code>, <code>created_at</code>, <code>updated_at</code>, <code>created_by</code> and <code>updated_by</code>. When the organizer is on, records also include <code>summary</code>, <code>facts</code>, <code>fact_history</code>, <code>related</code>, <code>type_check</code>, <code>organization_status</code>, <code>organized_at</code> and <code>model</code>. Each fact carries <code>observed_at</code> and <code>source_id</code>. Duplicate merges prefer the newest fact values and keep older values in history. <code>organization_status</code> is <code>pending</code> until organisation finishes. Original content is never overwritten. If you omit <code>id</code> on store, the server creates a UUID. If you supply an id that already exists, the whole batch fails and nothing from that call is stored.</p>
 
           <h3>Aliases</h3>
           <ul>

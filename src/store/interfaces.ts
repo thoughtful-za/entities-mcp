@@ -5,6 +5,7 @@ export interface TypeStorageInfo {
   storageId: string;
   description: string;
   aliases: string[];
+  freshnessSeconds?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -30,7 +31,7 @@ export interface Registry {
   listTypes(): Promise<TypeStorageInfo[]>;
   getType(name: string): Promise<TypeStorageInfo | null>;
   resolveType(nameOrAlias: string): Promise<TypeStorageInfo | null>;
-  createType(input: { name: string; storageId: string; description?: string; aliases?: string[] }): Promise<TypeStorageInfo>;
+  createType(input: { name: string; storageId: string; description?: string; aliases?: string[]; freshnessSeconds?: number }): Promise<TypeStorageInfo>;
   addAlias(typeName: string, alias: string): Promise<TypeStorageInfo>;
   renameType(from: string, to: string): Promise<TypeStorageInfo>;
   deleteType(name: string): Promise<void>;

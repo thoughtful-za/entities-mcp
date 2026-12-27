@@ -30,6 +30,7 @@ class SqliteRegistry implements Registry {
         storage_id TEXT NOT NULL UNIQUE,
         description TEXT NOT NULL DEFAULT '',
         aliases TEXT NOT NULL DEFAULT '[]',
+        freshness_seconds INTEGER,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -70,6 +71,7 @@ class SqliteRegistry implements Registry {
       storageId: String(row.storage_id),
       description: String(row.description ?? ""),
       aliases: parseJson<string[]>(String(row.aliases ?? "[]")),
+      freshnessSeconds: row.freshness_seconds == null ? undefined : Number(row.freshness_seconds),
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
     };
@@ -90,7 +92,7 @@ class SqliteRegistry implements Registry {
     return alias ? this.getType(alias.type_name) : null;
   }
 
-  async createType(input: { name: string; storageId: string; description?: string; aliases?: string[] }): Promise<TypeStorageInfo> {
+  async createType(input: { name: string; storageId: string; description?: string; aliases?: string[]; freshnessSeconds?: number }): Promise<TypeStorageInfo> {
     if (await this.resolveType(input.name)) throw new AppError("type_exists", `Type or alias "${input.name}" already exists`);
     const aliases: string[] = [];
     for (const alias of input.aliases ?? []) {
@@ -104,8 +106,8 @@ class SqliteRegistry implements Registry {
     this.db.exec("BEGIN");
     try {
       this.db
-        .prepare("INSERT INTO types (name, storage_id, description, aliases, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(input.name, input.storageId, input.description ?? "", JSON.stringify(aliases), now, now);
+        .prepare("INSERT INTO types (name, storage_id, description, aliases, freshness_seconds, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(input.name, input.storageId, input.description ?? "", JSON.stringify(aliases), input.freshnessSeconds ?? null, now, now);
       const insertAlias = this.db.prepare("INSERT INTO aliases (alias, type_name) VALUES (?, ?)");
       for (const alias of aliases) insertAlias.run(alias, input.name);
       const insertCount = this.db.prepare("INSERT INTO counts (storage_id, shard, count) VALUES (?, ?, 0)");
@@ -140,8 +142,8 @@ class SqliteRegistry implements Registry {
     try {
       this.db.prepare("DELETE FROM types WHERE name = ?").run(from);
       this.db
-        .prepare("INSERT INTO types (name, storage_id, description, aliases, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(to, source.storageId, source.description, JSON.stringify(aliases), source.createdAt, now);
+        .prepare("INSERT INTO types (name, storage_id, description, aliases, freshness_seconds, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(to, source.storageId, source.description, JSON.stringify(aliases), source.freshnessSeconds ?? null, source.createdAt, now);
       this.db.prepare("UPDATE aliases SET type_name = ? WHERE type_name = ?").run(to, from);
       this.db.prepare("INSERT OR REPLACE INTO aliases (alias, type_name) VALUES (?, ?)").run(from, to);
       this.db.prepare("UPDATE ids SET type_name = ? WHERE type_name = ?").run(to, from);
@@ -259,6 +261,8 @@ function readEntity(row: Record<string, unknown> | undefined): EntityRecord | nu
     searchText: String(row.search_text),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
+    fedAt: String(row.fed_at ?? row.created_at),
+    observedAt: row.observed_at ? String(row.observed_at) : null,
     createdBy: String(row.created_by),
     updatedBy: String(row.updated_by),
     organizationStatus: row.organization_status ? (String(row.organization_status) as EntityRecord["organizationStatus"]) : undefined,
@@ -289,10 +293,12 @@ class SqliteRecords implements RecordStorage {
         organized_json TEXT,
         source_hash TEXT,
         merged_into TEXT,
-        merged_from TEXT
+        merged_from TEXT,
+        fed_at TEXT,
+        observed_at TEXT
       );
     `);
-    for (const column of ["organization_status", "organized_json", "source_hash", "merged_into", "merged_from"]) {
+    for (const column of ["organization_status", "organized_json", "source_hash", "merged_into", "merged_from", "fed_at", "observed_at"]) {
       try {
         this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
       } catch {
@@ -309,8 +315,8 @@ class SqliteRecords implements RecordStorage {
     await this.ensureUnit(storageId);
     const table = sqliteRecordTable(storageId);
     const stmt = this.db.prepare(`
-      INSERT INTO ${table} (id, type, content, content_kind, search_text, created_at, updated_at, created_by, updated_by, organization_status, organized_json, source_hash, merged_into, merged_from)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO ${table} (id, type, content, content_kind, search_text, created_at, updated_at, created_by, updated_by, organization_status, organized_json, source_hash, merged_into, merged_from, fed_at, observed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         type = excluded.type,
         content = excluded.content,
@@ -322,7 +328,9 @@ class SqliteRecords implements RecordStorage {
         organized_json = excluded.organized_json,
         source_hash = excluded.source_hash,
         merged_into = excluded.merged_into,
-        merged_from = excluded.merged_from
+        merged_from = excluded.merged_from,
+        fed_at = excluded.fed_at,
+        observed_at = excluded.observed_at
     `);
     this.db.exec("BEGIN");
     try {
@@ -343,6 +351,8 @@ class SqliteRecords implements RecordStorage {
           record.sourceHash ?? null,
           record.mergedInto ?? null,
           JSON.stringify(record.mergedFrom ?? []),
+          record.fedAt ?? record.createdAt,
+          record.observedAt ?? null,
         );
       }
       this.db.exec("COMMIT");

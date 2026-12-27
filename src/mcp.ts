@@ -48,6 +48,7 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
                 z.object({
                   id: z.string().optional().describe("Optional stable id. A UUID is created when omitted."),
                   content: contentSchema.describe("Plain text or arbitrary JSON"),
+                  observed_at: z.string().optional().describe("Optional ISO-8601 time when the information was true."),
                 }),
               )
               .min(1)
@@ -68,7 +69,11 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
             return toolResult(
               await service.storeEntities({
                 type: args.type,
-                records: args.records,
+                records: args.records.map((record) => ({
+                  id: record.id,
+                  content: record.content,
+                  observedAt: record.observed_at,
+                })),
                 createType: args.create_type,
                 typeDescription: args.type_description,
                 rememberAlias: args.remember_alias,
@@ -91,11 +96,24 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
             type: z.string().optional().describe("Optional type name or alias"),
             limit: z.number().int().positive().optional(),
             cursor: z.string().optional().describe("Pagination cursor from a previous response"),
+            from: z.string().optional().describe("Optional ISO-8601 start of the observed or fed-in time range."),
+            to: z.string().optional().describe("Optional ISO-8601 end of the observed or fed-in time range."),
+            include_outdated: z.boolean().optional().describe("Set false to hide records older than the type freshness period."),
           }),
         },
         async (args) => {
           try {
-            return toolResult(await service.searchEntities(args));
+            return toolResult(
+              await service.searchEntities({
+                query: args.query,
+                type: args.type,
+                limit: args.limit,
+                cursor: args.cursor,
+                from: args.from,
+                to: args.to,
+                includeOutdated: args.include_outdated,
+              }),
+            );
           } catch (error) {
             return toolError(error);
           }
@@ -127,11 +145,12 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
             id: z.string(),
             content: contentSchema.optional(),
             type: z.string().optional(),
+            observed_at: z.string().optional(),
           }),
         },
         async (args) => {
           try {
-            return toolResult(await service.updateEntity({ ...args, client }));
+            return toolResult(await service.updateEntity({ id: args.id, content: args.content, type: args.type, observedAt: args.observed_at, client }));
           } catch (error) {
             return toolError(error);
           }
@@ -178,11 +197,19 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
             name: z.string(),
             description: z.string().optional(),
             aliases: z.array(z.string()).optional(),
+            freshness_seconds: z.number().int().positive().optional(),
           }),
         },
         async (args) => {
           try {
-            return toolResult(await service.createType(args));
+            return toolResult(
+              await service.createType({
+                name: args.name,
+                description: args.description,
+                aliases: args.aliases,
+                freshnessSeconds: args.freshness_seconds,
+              }),
+            );
           } catch (error) {
             return toolError(error);
           }

@@ -23,14 +23,19 @@ class FakeProvider implements OrganizerProvider {
       return JSON.stringify({ answer: bits || "No organised records matched." });
     }
     const content = typeof payload.record?.content === "string" ? payload.record.content : JSON.stringify(payload.record?.content ?? "");
-    const duplicate = (payload.candidates ?? []).find((candidate) => candidate.summary && content.toLowerCase().includes(candidate.summary.toLowerCase().slice(0, 24)));
+    const head = content.toLowerCase().split(/\s+/).slice(0, 2).join(" ");
+    const duplicate = (payload.candidates ?? []).find((candidate) => candidate.summary.toLowerCase().startsWith(head) && head.length > 3);
     const related = (payload.candidates ?? [])
       .filter((candidate) => candidate.id !== payload.record?.id && content.toLowerCase().includes(candidate.summary.toLowerCase().split(" ")[0] ?? "___"))
       .slice(0, 3)
       .map((candidate) => ({ id: candidate.id, type: candidate.type, reason: "Mentioned in the record content" }));
+    const role = /role:\s*([a-z0-9-]+)/i.exec(content)?.[1];
     return JSON.stringify({
       summary: content.slice(0, 160) || "Empty record",
-      facts: [{ key: "type", value: payload.record?.type ?? "unknown" }],
+      facts: [
+        { key: "type", value: payload.record?.type ?? "unknown" },
+        ...(role ? [{ key: "role", value: role }] : []),
+      ],
       related,
       type_check: { ok: true, reason: "Current type is acceptable" },
       duplicate_of: duplicate?.id ?? null,
