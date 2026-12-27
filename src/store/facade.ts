@@ -22,6 +22,8 @@ export class CompositeStore implements Store {
     private searchIndex: SearchIndex,
   ) {}
 
+  private indexRetry?: (records: EntityRecord[]) => Promise<void>;
+
   private async toTypeRecord(info: TypeStorageInfo): Promise<TypeRecord> {
     return {
       name: info.name,
@@ -127,6 +129,10 @@ export class CompositeStore implements Store {
     try {
       await this.searchIndex.indexMany(type.storageId, records);
     } catch (error) {
+      if (this.indexRetry) {
+        await this.indexRetry(records);
+        return;
+      }
       if (error instanceof AppError) throw error;
       throw new AppError(
         "search_unavailable",
@@ -140,10 +146,10 @@ export class CompositeStore implements Store {
   async getEntity(id: string): Promise<EntityRecord | null> {
     const location = await this.registry.lookupId(id);
     if (!location) return null;
-    const type = await this.registry.getType(location.typeName) ?? await this.registry.resolveType(location.typeName);
     const record = await this.records.get(location.storageId, id);
     if (!record) return null;
-    return withType(record, type?.name ?? location.typeName);
+    const type = await this.registry.resolveType(record.type);
+    return withType(record, type?.name ?? record.type);
   }
 
   async updateEntity(record: EntityRecord, previousType: string): Promise<void> {
@@ -176,8 +182,8 @@ export class CompositeStore implements Store {
     await this.searchIndex.deleteDoc(location.storageId, id);
     await this.registry.deleteId(id);
     await this.registry.adjustCount(location.storageId, -1);
-    const type = await this.registry.getType(location.typeName);
-    return withType(deleted, type?.name ?? location.typeName);
+    const type = await this.registry.resolveType(deleted.type);
+    return withType(deleted, type?.name ?? deleted.type);
   }
 
   async search(query: SearchQuery): Promise<SearchResult> {
@@ -249,6 +255,22 @@ export class CompositeStore implements Store {
 
   listKeys(): Promise<KeyRecord[]> {
     return this.registry.listKeys();
+  }
+
+  findKeyByHash(hash: string): Promise<KeyRecord | null> {
+    return this.registry.findKeyByHash(hash);
+  }
+
+  hasActiveKeys(): Promise<boolean> {
+    return this.registry.hasActiveKeys();
+  }
+
+  consumeOrganizerBudget(day: string, limit: number): Promise<boolean> {
+    return this.registry.consumeOrganizerBudget(day, limit);
+  }
+
+  setIndexRetry(handler: (records: EntityRecord[]) => Promise<void>): void {
+    this.indexRetry = handler;
   }
 
   putKey(record: KeyRecord): Promise<void> {

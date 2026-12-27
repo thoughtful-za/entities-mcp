@@ -10,7 +10,7 @@ import {
 } from "./normalize.js";
 import type { OrganizerEngine } from "./organizer/engine.js";
 import type { Store } from "./store/types.js";
-import { inTimeRange, parseTimestamp, recordTime } from "./time.js";
+import { parseTimestamp } from "./time.js";
 import type { EntityRecord, TypeSummary } from "./types.js";
 
 export interface IncomingRecord {
@@ -196,6 +196,8 @@ export class EntityService {
       type,
       limit,
       cursor: input.cursor,
+      from,
+      to,
     });
     const visible: EntityRecord[] = [];
     for (const item of result.items) {
@@ -206,13 +208,7 @@ export class EntityService {
       }
       visible.push(item);
     }
-    const filtered: EntityRecord[] = [];
-    for (const item of visible) {
-      const stamp = recordTime(item);
-      if (!inTimeRange(stamp, from, to)) continue;
-      filtered.push(item);
-    }
-    const results = filtered.map(publicEntity);
+    const results = visible.map(publicEntity);
     return {
       status: "ok" as const,
       query: input.query ?? "",

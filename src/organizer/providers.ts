@@ -8,6 +8,12 @@ export interface OrganizerProvider {
   complete(system: string, user: string): Promise<string>;
 }
 
+export function isTemperatureRejected(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  const name = error && typeof error === "object" && "name" in error ? String((error as { name: string }).name) : "";
+  return name === "ValidationException" && /temperature/i.test(message);
+}
+
 class FakeProvider implements OrganizerProvider {
   name = "fake-organizer";
 
@@ -89,18 +95,33 @@ class BedrockProvider implements OrganizerProvider {
     region: string,
     modelId: string,
     private maxTokens: number,
+    private temperature?: number,
   ) {
     this.name = modelId;
     this.client = new BedrockRuntimeClient({ region });
   }
 
   async complete(system: string, user: string): Promise<string> {
+    try {
+      return await this.converse(system, user, this.temperature);
+    } catch (error) {
+      if (this.temperature !== undefined && isTemperatureRejected(error)) {
+        return this.converse(system, user, undefined);
+      }
+      throw error;
+    }
+  }
+
+  private async converse(system: string, user: string, temperature: number | undefined): Promise<string> {
     const result = await this.client.send(
       new ConverseCommand({
         modelId: this.name,
         system: [{ text: system }],
         messages: [{ role: "user", content: [{ text: user }] }],
-        inferenceConfig: { temperature: 0, maxTokens: this.maxTokens },
+        inferenceConfig: {
+          maxTokens: this.maxTokens,
+          ...(temperature === undefined ? {} : { temperature }),
+        },
       }),
     );
     const text = converseText(result.output?.message?.content);
@@ -122,7 +143,7 @@ export function createOrganizerProvider(config: AppConfig): OrganizerProvider | 
     if (!config.organizerModel || !config.awsRegion) {
       throw new Error("ORGANIZER_MODEL and AWS_REGION are required when ORGANIZER_PROVIDER=bedrock");
     }
-    return new BedrockProvider(config.awsRegion, config.organizerModel, config.organizerMaxTokens);
+    return new BedrockProvider(config.awsRegion, config.organizerModel, config.organizerMaxTokens, config.organizerTemperature);
   }
   throw new Error("ORGANIZER_PROVIDER must be off, fake, bedrock, or openai");
 }

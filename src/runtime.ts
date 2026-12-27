@@ -5,6 +5,7 @@ import { createStore } from "./store/index.js";
 import type { Store } from "./store/types.js";
 import { isValidTypeName, normalizeTypeName } from "./normalize.js";
 import { createOrganizer, startLocalOrganizer, type OrganizerEngine } from "./organizer/index.js";
+import { createOrganizerQueue } from "./organizer/queue.js";
 
 export interface Runtime {
   config: AppConfig;
@@ -34,6 +35,16 @@ export async function createRuntime(overrides: Partial<AppConfig> = {}, storeOve
     );
   }
   const originSecret = await resolveOriginSecret(config);
+  store.setIndexRetry?.(async (records) => {
+    if (config.organizerQueueUrl) {
+      const queue = createOrganizerQueue({ ...config, organizerProvider: config.organizerProvider === "off" ? "fake" : config.organizerProvider });
+      if (queue) {
+        for (const record of records) await queue.enqueue({ id: record.id, attempt: 0, kind: "index" });
+        return;
+      }
+    }
+    for (const record of records) await store.saveRecord?.(record);
+  });
   const organizer = createOrganizer(store, config);
   const app = createHttpApp(store, config, originSecret, organizer);
   const stopOrganizer =

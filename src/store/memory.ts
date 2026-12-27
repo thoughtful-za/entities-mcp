@@ -1,5 +1,6 @@
 import { AppError } from "../errors.js";
 import { decodeCursor, encodeCursor, matchesQuery } from "../normalize.js";
+import { inTimeRange, recordTime } from "../time.js";
 import type { EntityRecord, KeyRecord, SearchQuery } from "../types.js";
 import { CompositeStore } from "./facade.js";
 import type { IdLocation, RecordStorage, Registry, SearchHitResult, SearchIndex, TypeStorageInfo } from "./interfaces.js";
@@ -13,6 +14,7 @@ class MemoryRegistry implements Registry {
   counts = new Map<string, number[]>();
   keys = new Map<string, KeyRecord>();
   rates = new Map<string, number>();
+  budgets = new Map<string, number>();
 
   async listTypes(): Promise<TypeStorageInfo[]> {
     return [...this.types.values()].map((type) => ({ ...type, aliases: [...type.aliases] }));
@@ -78,9 +80,6 @@ class MemoryRegistry implements Registry {
       if (typeName === from) this.aliases.set(alias, to);
     }
     this.aliases.set(from, to);
-    for (const location of this.ids.values()) {
-      if (location.typeName === from) location.typeName = to;
-    }
     return { ...renamed, aliases: [...renamed.aliases] };
   }
 
@@ -104,14 +103,7 @@ class MemoryRegistry implements Registry {
     this.ids.delete(id);
   }
 
-  async reassignIds(fromType: string, toType: string, toStorageId: string): Promise<void> {
-    for (const location of this.ids.values()) {
-      if (location.typeName === fromType) {
-        location.typeName = toType;
-        location.storageId = toStorageId;
-      }
-    }
-  }
+  async reassignIds(_fromType: string, _toType: string, _toStorageId: string): Promise<void> {}
 
   async adjustCount(storageId: string, delta: number): Promise<void> {
     const shards = this.counts.get(storageId) ?? Array.from({ length: COUNT_SHARDS }, () => 0);
@@ -131,6 +123,22 @@ class MemoryRegistry implements Registry {
 
   async getCount(storageId: string): Promise<number> {
     return (this.counts.get(storageId) ?? []).reduce((sum, value) => sum + value, 0);
+  }
+
+  async findKeyByHash(hash: string): Promise<KeyRecord | null> {
+    const key = [...this.keys.values()].find((item) => item.hash === hash);
+    return key ? { ...key } : null;
+  }
+
+  async hasActiveKeys(): Promise<boolean> {
+    return [...this.keys.values()].some((key) => !key.revokedAt);
+  }
+
+  async consumeOrganizerBudget(day: string, limit: number): Promise<boolean> {
+    const next = (this.budgets.get(day) ?? 0) + 1;
+    if (next > limit) return false;
+    this.budgets.set(day, next);
+    return true;
   }
 
   async listKeys(): Promise<KeyRecord[]> {
@@ -231,6 +239,7 @@ class MemorySearch implements SearchIndex {
       .flatMap((storageId) =>
         [...(this.units.get(storageId)?.values() ?? [])]
           .filter((record) => matchesQuery(record.searchText, query.text))
+          .filter((record) => inTimeRange(recordTime(record), query.from, query.to))
           .map((record) => ({ id: record.id, storageId, updatedAt: record.updatedAt })),
       )
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))

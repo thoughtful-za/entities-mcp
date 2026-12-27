@@ -53,6 +53,13 @@ export interface EntityRecord {
   sourceHash?: string;
   mergedInto?: string | null;
   mergedFrom?: string[];
+  preMerge?: {
+    organized?: OrganizedView | null;
+    organizationStatus?: OrganizationStatus;
+    observedAt?: string | null;
+    mergedFrom?: string[];
+    mergedInto?: string | null;
+  };
 }
 
 export interface TypeRecord {

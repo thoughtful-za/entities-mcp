@@ -44,6 +44,15 @@ export interface AppConfig {
   organizerMaxAttempts: number;
   organizerPollMs: number;
   organizerMaxTokens: number;
+  organizerTemperature?: number;
+}
+
+function readOptionalNumber(name: string): number | undefined {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return undefined;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) throw new Error(`${name} must be a number`);
+  return value;
 }
 
 function readInt(name: string, fallback: number): number {
@@ -104,6 +113,9 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const store = readStore();
   const resourcePrefix = (process.env.RESOURCE_PREFIX ?? "entities").toLowerCase();
   const registryTable = process.env.REGISTRY_TABLE || process.env.DYNAMODB_TABLE || `${resourcePrefix}-registry`;
+  if (!registryTable.startsWith(`${resourcePrefix}-`) && registryTable !== resourcePrefix) {
+    throw new Error("REGISTRY_TABLE and DYNAMODB_TABLE must start with RESOURCE_PREFIX.");
+  }
   const defaultBatch = store === "dynamodb" ? 40 : 50;
   const config: AppConfig = {
     store,
@@ -114,8 +126,8 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     mongodbUri: process.env.MONGODB_URI ?? "",
     mongodbDb: process.env.MONGODB_DB ?? "entities",
     opensearchEndpoint: process.env.OPENSEARCH_ENDPOINT || process.env.OPENSEARCH_COLLECTION_ENDPOINT || "",
-    opensearchTimeoutMs: readInt("OPENSEARCH_TIMEOUT_MS", 35000),
-    opensearchRetries: readInt("OPENSEARCH_RETRIES", 3),
+    opensearchTimeoutMs: readInt("OPENSEARCH_TIMEOUT_MS", 20000),
+    opensearchRetries: readInt("OPENSEARCH_RETRIES", 2),
     awsRegion: process.env.AWS_REGION,
     host: process.env.HOST ?? "127.0.0.1",
     port: readInt("PORT", 3000),
@@ -142,6 +154,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     organizerMaxAttempts: readInt("ORGANIZER_MAX_ATTEMPTS", 3),
     organizerPollMs: readInt("ORGANIZER_POLL_MS", 250),
     organizerMaxTokens: readInt("ORGANIZER_MAX_TOKENS", 4096),
+    organizerTemperature: readOptionalNumber("ORGANIZER_TEMPERATURE"),
   };
   return { ...config, ...overrides };
 }

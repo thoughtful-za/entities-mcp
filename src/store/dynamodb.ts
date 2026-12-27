@@ -29,7 +29,9 @@ function typePk(name: string) { return `TYPE#${name}`; }
 function aliasPk(alias: string) { return `ALIAS#${alias}`; }
 function idPk(id: string) { return `ID#${id}`; }
 function keyPk(name: string) { return `KEY#${name}`; }
+function hashPk(hash: string) { return `HASH#${hash}`; }
 function countPk(storageId: string, shard: number) { return `COUNT#${storageId}#${shard}`; }
+function budgetPk(day: string) { return `BUDGET#${day}`; }
 
 export class DynamoRegistry implements Registry {
   constructor(
@@ -42,15 +44,15 @@ export class DynamoRegistry implements Registry {
     return (result.Item as T | undefined) ?? null;
   }
 
-  private async scanKind<T>(kind: string): Promise<T[]> {
+  private async queryPartition<T>(pk: string): Promise<T[]> {
     const items: T[] = [];
     let startKey: Record<string, unknown> | undefined;
     do {
       const result = await this.doc.send(
-        new ScanCommand({
+        new QueryCommand({
           TableName: this.table,
-          FilterExpression: "kind = :kind",
-          ExpressionAttributeValues: { ":kind": kind },
+          KeyConditionExpression: "pk = :pk",
+          ExpressionAttributeValues: { ":pk": pk },
           ExclusiveStartKey: startKey,
         }),
       );
@@ -61,7 +63,7 @@ export class DynamoRegistry implements Registry {
   }
 
   async listTypes(): Promise<TypeStorageInfo[]> {
-    const items = await this.scanKind<TypeStorageInfo & { pk: string }>("type");
+    const items = await this.queryPartition<TypeStorageInfo>("DIR#TYPES");
     return items.map((item) => ({
       name: item.name,
       storageId: item.storageId,
@@ -125,6 +127,12 @@ export class DynamoRegistry implements Registry {
               ConditionExpression: "attribute_not_exists(pk)",
             },
           })),
+          {
+            Put: {
+              TableName: this.table,
+              Item: { ...item, pk: "DIR#TYPES", sk: input.name },
+            },
+          },
           ...Array.from({ length: COUNT_SHARDS }, (_, shard) => ({
             Put: {
               TableName: this.table,
@@ -171,6 +179,22 @@ export class DynamoRegistry implements Registry {
         ],
       }),
     );
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.table,
+        Item: {
+          pk: "DIR#TYPES",
+          sk: typeName,
+          kind: "type",
+          name: typeName,
+          storageId: type.storageId,
+          description: type.description,
+          aliases,
+          createdAt: type.createdAt,
+          updatedAt: new Date().toISOString(),
+        },
+      }),
+    );
     return (await this.getType(typeName))!;
   }
 
@@ -180,47 +204,43 @@ export class DynamoRegistry implements Registry {
     if (await this.resolveType(to)) throw new AppError("type_exists", `Cannot rename to "${to}"`);
     const aliases = [...source.aliases, from].sort();
     const now = new Date().toISOString();
+    const renamed = {
+      kind: "type",
+      name: to,
+      storageId: source.storageId,
+      description: source.description,
+      aliases,
+      createdAt: source.createdAt,
+      updatedAt: now,
+    };
     await this.doc.send(
-      new PutCommand({
-        TableName: this.table,
-        Item: {
-          pk: typePk(to),
-          sk: "META",
-          kind: "type",
-          name: to,
-          storageId: source.storageId,
-          description: source.description,
-          aliases,
-          createdAt: source.createdAt,
-          updatedAt: now,
-        },
-        ConditionExpression: "attribute_not_exists(pk)",
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            Put: {
+              TableName: this.table,
+              Item: { pk: typePk(to), sk: "META", ...renamed },
+              ConditionExpression: "attribute_not_exists(pk)",
+            },
+          },
+          { Put: { TableName: this.table, Item: { pk: "DIR#TYPES", sk: to, ...renamed } } },
+          { Delete: { TableName: this.table, Key: { pk: typePk(from), sk: "META" } } },
+          { Delete: { TableName: this.table, Key: { pk: "DIR#TYPES", sk: from } } },
+          ...source.aliases.map((alias) => ({
+            Put: {
+              TableName: this.table,
+              Item: { pk: aliasPk(alias), sk: "META", kind: "alias", alias, typeName: to },
+            },
+          })),
+          {
+            Put: {
+              TableName: this.table,
+              Item: { pk: aliasPk(from), sk: "META", kind: "alias", alias: from, typeName: to },
+            },
+          },
+        ],
       }),
     );
-    for (const alias of source.aliases) {
-      await this.doc.send(
-        new PutCommand({
-          TableName: this.table,
-          Item: { pk: aliasPk(alias), sk: "META", kind: "alias", alias, typeName: to },
-        }),
-      );
-    }
-    await this.doc.send(
-      new PutCommand({
-        TableName: this.table,
-        Item: { pk: aliasPk(from), sk: "META", kind: "alias", alias: from, typeName: to },
-      }),
-    );
-    const ids = await this.scanKind<IdLocation & { pk: string; kind: string }>("id");
-    for (const location of ids.filter((item) => item.typeName === from)) {
-      await this.doc.send(
-        new PutCommand({
-          TableName: this.table,
-          Item: { pk: idPk(location.id), sk: "META", kind: "id", id: location.id, typeName: to, storageId: source.storageId },
-        }),
-      );
-    }
-    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: typePk(from), sk: "META" } }));
     return (await this.getType(to))!;
   }
 
@@ -234,11 +254,12 @@ export class DynamoRegistry implements Registry {
       await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: countPk(type.storageId, shard), sk: "META" } }));
     }
     await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: typePk(name), sk: "META" } }));
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: "DIR#TYPES", sk: name } }));
   }
 
   async lookupId(id: string): Promise<IdLocation | null> {
     const item = await this.get<IdLocation>(idPk(id));
-    return item ? { id: item.id, typeName: item.typeName, storageId: item.storageId } : null;
+    return item ? { id: item.id, storageId: item.storageId, typeName: item.typeName } : null;
   }
 
   async putIds(locations: IdLocation[]): Promise<void> {
@@ -246,7 +267,7 @@ export class DynamoRegistry implements Registry {
       await this.doc.send(
         new PutCommand({
           TableName: this.table,
-          Item: { pk: idPk(location.id), sk: "META", kind: "id", ...location },
+          Item: { pk: idPk(location.id), sk: "META", kind: "id", id: location.id, storageId: location.storageId },
         }),
       );
     }
@@ -256,11 +277,8 @@ export class DynamoRegistry implements Registry {
     await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: idPk(id), sk: "META" } }));
   }
 
-  async reassignIds(fromType: string, toType: string, toStorageId: string): Promise<void> {
-    const ids = await this.scanKind<IdLocation & { kind: string }>("id");
-    for (const location of ids.filter((item) => item.typeName === fromType)) {
-      await this.putIds([{ id: location.id, typeName: toType, storageId: toStorageId }]);
-    }
+  async reassignIds(_fromType: string, _toType: string, _toStorageId: string): Promise<void> {
+    // ID items store the stable storage id, so a type rename does not rewrite them.
   }
 
   async adjustCount(storageId: string, delta: number): Promise<void> {
@@ -303,17 +321,33 @@ export class DynamoRegistry implements Registry {
   }
 
   async listKeys(): Promise<KeyRecord[]> {
-    const items = await this.scanKind<KeyRecord & { kind: string }>("key");
+    const items = await this.queryPartition<KeyRecord>("DIR#KEYS");
     return items
       .map((item) => ({ name: item.name, hash: item.hash, createdAt: item.createdAt, revokedAt: item.revokedAt ?? null }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  async findKeyByHash(hash: string): Promise<KeyRecord | null> {
+    const pointer = await this.get<{ name: string }>(hashPk(hash));
+    if (!pointer) return null;
+    const item = await this.get<KeyRecord>(keyPk(pointer.name));
+    if (!item || item.hash !== hash) return null;
+    return { name: item.name, hash: item.hash, createdAt: item.createdAt, revokedAt: item.revokedAt ?? null };
+  }
+
+  async hasActiveKeys(): Promise<boolean> {
+    const keys = await this.listKeys();
+    return keys.some((key) => !key.revokedAt);
+  }
+
   async putKey(record: KeyRecord): Promise<void> {
     await this.doc.send(
-      new PutCommand({
-        TableName: this.table,
-        Item: { pk: keyPk(record.name), sk: "META", kind: "key", ...record },
+      new TransactWriteCommand({
+        TransactItems: [
+          { Put: { TableName: this.table, Item: { pk: keyPk(record.name), sk: "META", kind: "key", ...record } } },
+          { Put: { TableName: this.table, Item: { pk: hashPk(record.hash), sk: "META", kind: "keyhash", name: record.name, hash: record.hash } } },
+          { Put: { TableName: this.table, Item: { pk: "DIR#KEYS", sk: record.name, kind: "key", ...record } } },
+        ],
       }),
     );
   }
@@ -321,15 +355,45 @@ export class DynamoRegistry implements Registry {
   async revokeKey(name: string): Promise<boolean> {
     const existing = await this.get<KeyRecord>(keyPk(name));
     if (!existing || existing.revokedAt) return false;
+    const revokedAt = new Date().toISOString();
     await this.doc.send(
       new UpdateCommand({
         TableName: this.table,
         Key: { pk: keyPk(name), sk: "META" },
         UpdateExpression: "SET revokedAt = :revokedAt",
-        ExpressionAttributeValues: { ":revokedAt": new Date().toISOString() },
+        ExpressionAttributeValues: { ":revokedAt": revokedAt },
+      }),
+    );
+    await this.doc.send(
+      new UpdateCommand({
+        TableName: this.table,
+        Key: { pk: "DIR#KEYS", sk: name },
+        UpdateExpression: "SET revokedAt = :revokedAt",
+        ExpressionAttributeValues: { ":revokedAt": revokedAt },
       }),
     );
     return true;
+  }
+
+  async consumeOrganizerBudget(day: string, limit: number): Promise<boolean> {
+    try {
+      await this.doc.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: { pk: budgetPk(day), sk: "META" },
+          UpdateExpression: "SET kind = :kind, #day = :day ADD #count :one",
+          ConditionExpression: "attribute_not_exists(#count) OR #count < :limit",
+          ExpressionAttributeNames: { "#count": "count", "#day": "day" },
+          ExpressionAttributeValues: { ":kind": "budget", ":day": day, ":one": 1, ":limit": limit },
+        }),
+      );
+      return true;
+    } catch (error) {
+      if (error && typeof error === "object" && "name" in error && (error as { name: string }).name === "ConditionalCheckFailedException") {
+        return false;
+      }
+      throw error;
+    }
   }
 
   async consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean> {

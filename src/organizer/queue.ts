@@ -4,6 +4,7 @@ import type { AppConfig } from "../config.js";
 export interface OrganizeJob {
   id: string;
   attempt: number;
+  kind?: "organize" | "index";
 }
 
 export interface OrganizerQueue {

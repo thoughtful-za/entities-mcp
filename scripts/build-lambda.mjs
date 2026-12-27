@@ -15,6 +15,7 @@ await esbuild.build({
   sourcemap: false,
   minify: false,
   legalComments: "none",
+  external: ["mongodb"],
   banner: {
     js: "/* Entities MCP Lambda handlers */",
   },

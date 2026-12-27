@@ -2,7 +2,7 @@
 
 Entities MCP: the AI server that organizes your data, with zero human involvement.
 
-Agents feed in raw data. The server organises it with AI, without people doing that work.
+Agents feed in raw data. The server organizes it with AI, without people doing that work.
 
 These instructions match the Entities MCP server in https://github.com/thoughtful-za/entities-mcp. Use them when you connect to a running server. Example host: `https://mcp.example.com`. Placeholder key: `ent_replace_with_issued_key`.
 
@@ -14,7 +14,7 @@ Types are a managed list, for example `people`, `organization` and `product`. A 
 
 You may read and write only with a valid client key.
 
-If the operator has turned the organizer on, writes stay fast and organisation happens in the background. Get and search then return an organised view by default, plus the original content. Records not yet organised are still returned with `organization_status` set to `pending`. The organizer never overwrites original content and cannot create types.
+If the operator has turned the organizer on, writes stay fast and organization happens in the background. Get and search then return an organized view by default, plus the original content. Records not yet organized are still returned with `organization_status` set to `pending`. The organizer never overwrites original content and cannot create types.
 
 All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. `created_by` and `updated_by` are metadata only.
 
@@ -219,7 +219,7 @@ Success: `status` is `alias_added`, with `type` and `types`.
 
 ### get_related_entities
 
-Follow organised links from one record to related records.
+Follow organized links from one record to related records.
 
 Parameters:
 
@@ -229,7 +229,7 @@ Response: `status`, `id`, `related` and `types`.
 
 ### ask_entities
 
-Ask for an organised answer across records that match a search. This tool needs the organizer to be configured.
+Ask for an organized answer across records that match a search. This tool needs the organizer to be configured.
 
 Parameters:
 
@@ -261,7 +261,7 @@ Each returned record has:
 - `created_by`
 - `updated_by`
 
-When the organizer is on, records also include `summary`, `facts`, `fact_history`, `related`, `type_check`, `organization_status`, `organized_at` and `model`. Each fact has `key`, `value`, `observed_at` and `source_id`. Search uses both the raw content and the organised text. Search accepts optional `from` and `to` timestamps. Old records are never hidden because of age. Duplicate merges keep every original record, prefer the newest fact values, keep older values in `fact_history`, and can be reversed with `unmerge_entity`.
+When the organizer is on, records also include `summary`, `facts`, `fact_history`, `related`, `type_check`, `organization_status`, `organized_at` and `model`. Each fact has `key`, `value`, `observed_at` and `source_id`. Search uses both the raw content and the organized text. Search accepts optional `from` and `to` timestamps. Old records are never hidden because of age. Duplicate merges keep every original record, prefer the newest fact values, keep older values in `fact_history`, and can be reversed with `unmerge_entity`.
 
 On `store_entities`, each record may include optional `observed_at`.
 
@@ -288,7 +288,7 @@ HTTP errors, before any tool runs:
 Default limits, unless the operator changed them:
 
 - Record size: 65536 bytes
-- Batch size: 50 records, hard cap 90
+- Batch size: 50 records, hard cap 90. DynamoDB deployments default to 40 and cap at 40.
 - Request size: 1048576 bytes
 - Rate limit: 120 requests per client key per minute
 - Search page size: default 20, maximum 100

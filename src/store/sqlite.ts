@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AppError } from "../errors.js";
 import { decodeCursor, encodeCursor, tokenizeQuery } from "../normalize.js";
+import { recordTime } from "../time.js";
 import type { EntityRecord, KeyRecord, SearchQuery } from "../types.js";
 
 import { CompositeStore } from "./facade.js";
@@ -60,6 +61,11 @@ class SqliteRegistry implements Registry {
         count INTEGER NOT NULL,
         PRIMARY KEY (client, window_id)
       );
+      CREATE TABLE IF NOT EXISTS organizer_budget (
+        day TEXT PRIMARY KEY,
+        count INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS keys_hash ON keys (hash);
     `);
   }
 
@@ -144,7 +150,6 @@ class SqliteRegistry implements Registry {
         .run(to, source.storageId, source.description, JSON.stringify(aliases), source.createdAt, now);
       this.db.prepare("UPDATE aliases SET type_name = ? WHERE type_name = ?").run(to, from);
       this.db.prepare("INSERT OR REPLACE INTO aliases (alias, type_name) VALUES (?, ?)").run(from, to);
-      this.db.prepare("UPDATE ids SET type_name = ? WHERE type_name = ?").run(to, from);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -164,21 +169,19 @@ class SqliteRegistry implements Registry {
   async lookupId(id: string): Promise<IdLocation | null> {
     const row = this.db.prepare("SELECT * FROM ids WHERE id = ?").get(id) as Record<string, unknown> | undefined;
     if (!row) return null;
-    return { id: String(row.id), typeName: String(row.type_name), storageId: String(row.storage_id) };
+    return { id: String(row.id), storageId: String(row.storage_id), typeName: row.type_name ? String(row.type_name) : undefined };
   }
 
   async putIds(locations: IdLocation[]): Promise<void> {
     const stmt = this.db.prepare("INSERT OR REPLACE INTO ids (id, type_name, storage_id) VALUES (?, ?, ?)");
-    for (const location of locations) stmt.run(location.id, location.typeName, location.storageId);
+    for (const location of locations) stmt.run(location.id, location.typeName ?? "", location.storageId);
   }
 
   async deleteId(id: string): Promise<void> {
     this.db.prepare("DELETE FROM ids WHERE id = ?").run(id);
   }
 
-  async reassignIds(fromType: string, toType: string, toStorageId: string): Promise<void> {
-    this.db.prepare("UPDATE ids SET type_name = ?, storage_id = ? WHERE type_name = ?").run(toType, toStorageId, fromType);
-  }
+  async reassignIds(_fromType: string, _toType: string, _toStorageId: string): Promise<void> {}
 
   async adjustCount(storageId: string, delta: number): Promise<void> {
     if (delta >= 0) {
@@ -208,6 +211,28 @@ class SqliteRegistry implements Registry {
   async getCount(storageId: string): Promise<number> {
     const row = this.db.prepare("SELECT COALESCE(SUM(count), 0) AS count FROM counts WHERE storage_id = ?").get(storageId) as { count: number };
     return Number(row.count);
+  }
+
+  async findKeyByHash(hash: string): Promise<KeyRecord | null> {
+    const row = this.db.prepare("SELECT * FROM keys WHERE hash = ?").get(hash) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    return {
+      name: String(row.name),
+      hash: String(row.hash),
+      createdAt: String(row.created_at),
+      revokedAt: row.revoked_at ? String(row.revoked_at) : null,
+    };
+  }
+
+  async hasActiveKeys(): Promise<boolean> {
+    const row = this.db.prepare("SELECT COUNT(*) AS count FROM keys WHERE revoked_at IS NULL").get() as { count: number };
+    return Number(row.count) > 0;
+  }
+
+  async consumeOrganizerBudget(day: string, limit: number): Promise<boolean> {
+    this.db.prepare("INSERT OR IGNORE INTO organizer_budget (day, count) VALUES (?, 0)").run(day);
+    const result = this.db.prepare("UPDATE organizer_budget SET count = count + 1 WHERE day = ? AND count < ?").run(day, limit);
+    return Number(result.changes) > 0;
   }
 
   async listKeys(): Promise<KeyRecord[]> {
@@ -390,7 +415,7 @@ class SqliteSearch implements SearchIndex {
 
   async ensureIndex(storageId: string): Promise<void> {
     const table = sqliteFtsTable(storageId);
-    this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS ${table} USING fts5(id UNINDEXED, search_text, updated_at UNINDEXED)`);
+    this.db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS ${table} USING fts5(id UNINDEXED, search_text, updated_at UNINDEXED, record_time UNINDEXED)`);
   }
 
   async dropIndex(storageId: string): Promise<void> {
@@ -401,10 +426,10 @@ class SqliteSearch implements SearchIndex {
     await this.ensureIndex(storageId);
     const table = sqliteFtsTable(storageId);
     const del = this.db.prepare(`DELETE FROM ${table} WHERE id = ?`);
-    const insert = this.db.prepare(`INSERT INTO ${table} (id, search_text, updated_at) VALUES (?, ?, ?)`);
+    const insert = this.db.prepare(`INSERT INTO ${table} (id, search_text, updated_at, record_time) VALUES (?, ?, ?, ?)`);
     for (const record of records) {
       del.run(record.id);
-      insert.run(record.id, record.searchText, record.updatedAt);
+      insert.run(record.id, record.searchText, record.updatedAt, recordTime(record));
     }
   }
 
@@ -422,9 +447,22 @@ class SqliteSearch implements SearchIndex {
         storageIds.map(async (storageId) => {
           await this.ensureIndex(storageId);
           const table = sqliteFtsTable(storageId);
-          const rows = match
-            ? (this.db.prepare(`SELECT id, updated_at FROM ${table} WHERE ${table} MATCH ?`).all(match) as Array<{ id: string; updated_at: string }>)
-            : (this.db.prepare(`SELECT id, updated_at FROM ${table}`).all() as Array<{ id: string; updated_at: string }>);
+          const clauses = [];
+          const params: string[] = [];
+          if (match) {
+            clauses.push(`${table} MATCH ?`);
+            params.push(match);
+          }
+          if (query.from) {
+            clauses.push("record_time >= ?");
+            params.push(query.from);
+          }
+          if (query.to) {
+            clauses.push("record_time <= ?");
+            params.push(query.to);
+          }
+          const where = clauses.length ? ` WHERE ${clauses.join(" AND ")}` : "";
+          const rows = this.db.prepare(`SELECT id, updated_at FROM ${table}${where}`).all(...params) as Array<{ id: string; updated_at: string }>;
           return rows.map((row) => ({ id: row.id, storageId, updatedAt: row.updated_at }));
         }),
       )

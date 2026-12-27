@@ -38,30 +38,18 @@ export class OrganizerEngine {
   }
 
   private async candidates(record: EntityRecord) {
-    const types = await this.store.listTypes();
-    const rows: Array<{ id: string; type: string; summary: string }> = [];
-    for (const type of types) {
-      const records = (await this.store.listTypeRecords?.(type.name)) ?? [];
-      for (const item of records) {
-        if (item.id === record.id || item.mergedInto) continue;
-        rows.push({
-          id: item.id,
-          type: item.type,
-          summary: item.organized?.summary ?? String(typeof item.content === "string" ? item.content : JSON.stringify(item.content)).slice(0, 80),
-        });
-      }
-    }
-    return rows.slice(0, 40);
-  }
-
-  private async usedToday(): Promise<number> {
-    const today = new Date().toISOString().slice(0, 10);
-    let count = 0;
-    for (const type of await this.store.listTypes()) {
-      const records = (await this.store.listTypeRecords?.(type.name)) ?? [];
-      count += records.filter((record) => record.organized?.organizedAt.startsWith(today)).length;
-    }
-    return count;
+    const content = typeof record.content === "string" ? record.content : JSON.stringify(record.content);
+    const facts = (record.organized?.facts ?? []).map((fact) => `${fact.key} ${fact.value}`).join(" ");
+    const text = content.trim().split(/\s+/).slice(0, 2).join(" ");
+    const result = await this.store.search({ text, limit: 8 });
+    return result.items
+      .filter((item) => item.id !== record.id && !item.mergedInto)
+      .slice(0, 8)
+      .map((item) => ({
+        id: item.id,
+        type: item.type,
+        summary: item.organized?.summary ?? String(typeof item.content === "string" ? item.content : JSON.stringify(item.content)).slice(0, 80),
+      }));
   }
 
   async organizeOne(id: string): Promise<void> {
@@ -69,7 +57,8 @@ export class OrganizerEngine {
     if (!record) return;
     const sourceHash = hashContent(record.content);
     if (record.organizationStatus === "organized" && record.sourceHash === sourceHash && record.organized) return;
-    if ((await this.usedToday()) >= this.config.organizerDailyLimit) {
+    const day = new Date().toISOString().slice(0, 10);
+    if (!(await this.store.consumeOrganizerBudget(day, this.config.organizerDailyLimit))) {
       throw new AppError("organizer_budget", "Daily organizer limit reached", 429, true);
     }
 
@@ -151,6 +140,13 @@ export class OrganizerEngine {
     const target = (await this.store.getEntity(targetId)) ?? canonical;
     await this.store.saveRecord?.({
       ...duplicate,
+      preMerge: duplicate.preMerge ?? {
+        organized: duplicate.organized,
+        organizationStatus: duplicate.organizationStatus,
+        observedAt: duplicate.observedAt,
+        mergedFrom: duplicate.mergedFrom,
+        mergedInto: duplicate.mergedInto,
+      },
       mergedInto: target.id,
       organizationStatus: "merged",
     });
@@ -164,6 +160,13 @@ export class OrganizerEngine {
     const newest = [target, duplicate].sort((a, b) => recordTime(b).localeCompare(recordTime(a)))[0]!;
     await this.store.saveRecord?.({
       ...target,
+      preMerge: target.preMerge ?? {
+        organized: target.organized,
+        organizationStatus: target.organizationStatus,
+        observedAt: target.observedAt,
+        mergedFrom: target.mergedFrom,
+        mergedInto: target.mergedInto,
+      },
       mergedFrom,
       observedAt: newest.observedAt ?? target.observedAt,
       organized: target.organized
@@ -187,14 +190,28 @@ export class OrganizerEngine {
     for (const memberId of members) {
       const member = await this.store.getEntity(memberId);
       if (!member) continue;
+      const restored = member.preMerge;
       await this.store.saveRecord?.({
         ...member,
+        organized: restored?.organized ?? member.organized,
+        organizationStatus: restored?.organizationStatus ?? (member.organized ? "organized" : "pending"),
+        observedAt: restored?.observedAt ?? member.observedAt,
+        mergedFrom: restored?.mergedFrom ?? [],
         mergedInto: null,
-        organizationStatus: member.organized ? "organized" : "pending",
+        preMerge: undefined,
       });
     }
     if (canonical) {
-      await this.store.saveRecord?.({ ...canonical, mergedFrom: [] });
+      const restored = canonical.preMerge;
+      await this.store.saveRecord?.({
+        ...canonical,
+        organized: restored?.organized ?? canonical.organized,
+        organizationStatus: restored?.organizationStatus ?? canonical.organizationStatus,
+        observedAt: restored?.observedAt ?? canonical.observedAt,
+        mergedFrom: [],
+        mergedInto: restored?.mergedInto ?? null,
+        preMerge: undefined,
+      });
     }
     return (await this.store.getEntity(id))!;
   }

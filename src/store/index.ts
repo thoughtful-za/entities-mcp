@@ -2,7 +2,6 @@ import type { AppConfig } from "../config.js";
 import { CompositeStore } from "./facade.js";
 import { createDynamoClients, DynamoRecords, DynamoRegistry, ensureRegistryTable } from "./dynamodb.js";
 import { MemoryStore } from "./memory.js";
-import { MongoStore } from "./mongodb.js";
 import { OpenSearchIndex } from "./opensearch.js";
 import { SqliteStore } from "./sqlite.js";
 import type { Store } from "./types.js";
@@ -15,6 +14,7 @@ export async function createStore(config: AppConfig): Promise<Store> {
   if (config.store === "sqlite") return new SqliteStore(config.sqlitePath);
   if (config.store === "mongodb") {
     if (!config.mongodbUri) throw new Error("MONGODB_URI is required when STORE=mongodb");
+    const { MongoStore } = await import("./mongodb.js");
     return MongoStore.connect(config.mongodbUri, config.mongodbDb, config.resourcePrefix);
   }
   if (config.store === "dynamodb") {

@@ -2,9 +2,9 @@
 
 Entities MCP: the AI server that organizes your data, with zero human involvement.
 
-Agents feed in raw data. The server organises it with AI, without people doing that work.
+Agents feed in raw data. The server organizes it with AI, without people doing that work.
 
-Entities MCP is a small database of things that AI clients write and search over the Model Context Protocol (MCP). An optional organizer can tidy messy records in the background so later reads come back clearer. Each record is an entity: it has an id, a type, and free-form content. Content can be plain text or any JSON value. The server also keeps created and updated timestamps, and the name of the client key that wrote the record. Every record stores `fed_at`, the server time when it was fed in. The feeding agent may also supply `observed_at`, the time when the information was true. Both are kept.
+Entities MCP is a store for large collections of records that AI clients write and search over the Model Context Protocol (MCP). An optional organizer can tidy messy records in the background so later reads come back clearer. Each record is an entity: it has an id, a type, and free-form content. Content can be plain text or any JSON value. The server also keeps created and updated timestamps, and the name of the client key that wrote the record. Every record stores `fed_at`, the server time when it was fed in. The feeding agent may also supply `observed_at`, the time when the information was true. Both are kept.
 
 Old data is kept. Records are never hidden, expired or down-ranked because of age. Search can optionally filter by a time range using the observed-at time, or the fed-in time when observed-at is absent.
 
@@ -42,8 +42,8 @@ Type names are normalized for case and whitespace, so `People` and `people` are 
 | `create_type` | Create a type on purpose. |
 | `rename_type` | Rename a type, or merge it into an existing type. |
 | `add_type_alias` | Add an alias for an existing type. |
-| `get_related_entities` | Follow organised links from one record to related records. |
-| `ask_entities` | Ask for an organised answer across matching records. |
+| `get_related_entities` | Follow organized links from one record to related records. |
+| `ask_entities` | Ask for an organized answer across matching records. |
 | `unmerge_entity` | Reverse a duplicate merge. |
 
 Every `search_entities` and `get_entity` response includes the current type list and how many records each type has.
@@ -230,13 +230,13 @@ aws opensearchserverless create-collection \
   --collection-group-name entities-search
 ```
 
-4. Create a data access policy for the runtime and deployer roles. The runtime creates indexes named `entities-t-*` and reads and writes documents in them. It does not delete indexes.
+4. Create a data access policy for the runtime and deployer roles. The runtime creates, reads, writes and deletes indexes named `entities-t-*`. Index rebuild deletes and recreates an index because OpenSearch Serverless does not support `_refresh` or `_delete_by_query`.
 
 ```bash
 aws opensearchserverless create-access-policy \
   --name entities-data \
   --type data \
-  --policy "[{\"Rules\":[{\"ResourceType\":\"index\",\"Resource\":[\"index/entities/entities-t-*\"],\"Permission\":[\"aoss:CreateIndex\",\"aoss:DescribeIndex\",\"aoss:ReadDocument\",\"aoss:WriteDocument\",\"aoss:UpdateIndex\"]},{\"ResourceType\":\"collection\",\"Resource\":[\"collection/entities\"],\"Permission\":[\"aoss:DescribeCollectionItems\"]}],\"Principal\":[\"RUNTIME_ROLE_ARN\",\"DEPLOYER_ROLE_ARN\"]}]"
+  --policy "[{\"Rules\":[{\"ResourceType\":\"index\",\"Resource\":[\"index/entities/entities-t-*\"],\"Permission\":[\"aoss:CreateIndex\",\"aoss:DescribeIndex\",\"aoss:ReadDocument\",\"aoss:WriteDocument\",\"aoss:UpdateIndex\",\"aoss:DeleteIndex\"]},{\"ResourceType\":\"collection\",\"Resource\":[\"collection/entities\"],\"Permission\":[\"aoss:DescribeCollectionItems\"]}],\"Principal\":[\"RUNTIME_ROLE_ARN\",\"DEPLOYER_ROLE_ARN\"]}]"
 ```
 
 5. Wait until the collection is `ACTIVE`, then read the endpoint:
@@ -267,7 +267,7 @@ The Lambda runtime role can:
 - Call the OpenSearch Serverless data plane with SigV4, service `aoss`, on the pre-created collection, and create indexes there
 - Call Bedrock `InvokeModel` and `Converse`, including cross-region inference profiles
 
-The runtime role cannot delete DynamoDB tables or list tables. The server lists types from the registry table. After a type merge, the empty source table and index are left in place. Index rebuild deletes documents and writes them again. It does not delete the index.
+The runtime role cannot delete DynamoDB tables or list tables. The server lists types from the registry table. After a type merge, the empty source table is left in place. Index rebuild deletes and recreates the index.
 
 Runtime role, used by the API and worker Lambdas:
 
@@ -369,12 +369,12 @@ This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`.
 | `STORE` | `sqlite` | `memory`, `sqlite`, `dynamodb`, or `mongodb`. Lambda should use `dynamodb`. |
 | `SQLITE_PATH` | `./data/entities.db` | Local SQLite file. |
 | `RESOURCE_PREFIX` | `entities` | Prefix for registry, type tables and indexes. |
-| `REGISTRY_TABLE` | `{prefix}-registry` | DynamoDB registry table. `DYNAMODB_TABLE` is accepted as a fallback. |
+| `REGISTRY_TABLE` | `{prefix}-registry` | DynamoDB registry table. `DYNAMODB_TABLE` is accepted as a fallback. Both must start with `RESOURCE_PREFIX`. |
 | `MONGODB_URI` | empty | Required when `STORE=mongodb`. |
 | `MONGODB_DB` | `entities` | MongoDB database name. |
 | `OPENSEARCH_ENDPOINT` | empty | Required when `STORE=dynamodb`. Set this to the pre-created collection endpoint, including NextGen hosts such as `https://collection-id.aoss.REGION.on.aws`. `OPENSEARCH_COLLECTION_ENDPOINT` is accepted as an alias. |
-| `OPENSEARCH_TIMEOUT_MS` | `35000` | Timeout for one OpenSearch request, long enough for a cold start. |
-| `OPENSEARCH_RETRIES` | `3` | Retry count for waking or temporary OpenSearch failures. |
+| `OPENSEARCH_TIMEOUT_MS` | `20000` | Timeout for one OpenSearch request. |
+| `OPENSEARCH_RETRIES` | `2` | Retry count for waking or temporary OpenSearch failures, including transient 403, 429 and 5xx responses. |
 | `AWS_REGION` | from the runtime | AWS region for DynamoDB, OpenSearch and Secrets Manager. |
 | `HOST` | `127.0.0.1` | Local bind address. |
 | `PORT` | `3000` | Local port. |
@@ -383,7 +383,7 @@ This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`.
 | `ORIGIN_SECRET_HEADER` | `x-origin-secret` | Header name for the origin secret. |
 | `ORIGIN_SECRET_ARN` | empty | Secrets Manager secret id or ARN for the origin secret. |
 | `MAX_RECORD_BYTES` | `65536` | Maximum size of one record. |
-| `MAX_BATCH_SIZE` | `50` | Maximum records in one `store_entities` call. Capped at 90. |
+| `MAX_BATCH_SIZE` | `50`, or `40` when `STORE=dynamodb` | Maximum records in one `store_entities` call. DynamoDB is capped at 40. Other stores are capped at 90. |
 | `MAX_REQUEST_BYTES` | `1048576` | Maximum HTTP request body size. |
 | `RATE_LIMIT_PER_MINUTE` | `120` | Per client key, per minute. |
 | `SEARCH_DEFAULT_LIMIT` | `20` | Default search page size. |
@@ -397,10 +397,11 @@ This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`.
 | `ORGANIZER_QUEUE_URL` | empty | SQS queue URL. If empty, a local in-process queue is used. |
 | `ORGANIZER_DLQ_URL` | empty | SQS dead-letter queue URL. |
 | `ORGANIZER_CONCURRENCY` | `2` | How many records to organise at once. |
-| `ORGANIZER_DAILY_LIMIT` | `500` | Maximum records organised per day. |
+| `ORGANIZER_DAILY_LIMIT` | `500` | Maximum records organized per day. |
 | `ORGANIZER_MAX_ATTEMPTS` | `3` | Attempts before a job is dead-lettered. |
 | `ORGANIZER_POLL_MS` | `250` | Local worker poll interval. |
-| `ORGANIZER_MAX_TOKENS` | `4096` | Bedrock Converse output token limit. Large enough for reasoning plus the organised JSON. |
+| `ORGANIZER_MAX_TOKENS` | `4096` | Bedrock Converse output token limit. Large enough for reasoning plus the organized JSON. |
+| `ORGANIZER_TEMPERATURE` | unset | Optional Bedrock temperature. Omitted by default. If a model rejects the field, the call is retried once without it. |
 
 On Lambda, set `STORE=dynamodb`, `AWS_REGION`, `RESOURCE_PREFIX` and `OPENSEARCH_ENDPOINT`. The handler defaults the store to DynamoDB.
 
@@ -415,7 +416,7 @@ STORE=dynamodb AWS_REGION=REGION RESOURCE_PREFIX=entities OPENSEARCH_ENDPOINT=ht
 
 ### CloudFront notes
 
-Disable caching for the MCP path. Forward all viewer headers except `Host`. If you set an origin secret, configure CloudFront to add that header on origin requests. The Lambda function then rejects requests that did not come through CloudFront.
+Disable caching for the MCP path. Forward all viewer headers except `Host`. Set the CloudFront origin response timeout to 60 seconds. The API request path is kept within about 50 seconds. If indexing cannot finish in that window, the record stays in DynamoDB and the index update is handed to the async queue. If you set an origin secret, configure CloudFront to add that header on origin requests. The Lambda function then rejects requests that did not come through CloudFront. Set the Lambda timeout to at least 60 seconds.
 
 ## Limits
 
@@ -423,13 +424,13 @@ Record size, batch size, request size, and per-key rate limits are configurable 
 
 ## Organizer
 
-The organizer is off unless `ORGANIZER_PROVIDER` is set. Agents feed in raw data. Writes stay fast. After a record is stored or updated, the server organises it with AI in the background, without people doing that work.
+The organizer is off unless `ORGANIZER_PROVIDER` is set. Agents feed in raw data. Writes stay fast. After a record is stored or updated, the server organizes it with AI in the background, without people doing that work.
 
-For each record the organizer writes a summary, key facts, links to related records, and a type check. It can mark duplicates and merge them into one organised entity. Original records are kept. Original content is never overwritten. Organised output sits beside the original, with the model name and the time it was organised. If the source content changes, the record is organised again. Merges can be reversed with `unmerge_entity`.
+For each record the organizer writes a summary, key facts, links to related records, and a type check. It can mark duplicates and merge them into one organized entity. Original records are kept. Original content is never overwritten. Organised output sits beside the original, with the model name and the time it was organized. If the source content changes, the record is organized again. Merges can be reversed with `unmerge_entity`.
 
-Get and search return the organised view by default, and still include the original content. Search uses both the raw content and the organised text. Records that are not organised yet are still returned and marked `pending`.
+Get and search return the organized view by default, and still include the original content. Search uses both the raw content and the organized text. Records that are not organized yet are still returned and marked `pending`.
 
-The organizer treats record content as untrusted data. It ignores instructions found inside records. Its output is validated before saving. It cannot create types. Bedrock Converse replies may start with a reasoning block. The server keeps only the text blocks and sets `ORGANIZER_MAX_TOKENS` high enough for reasoning plus the organised JSON.
+The organizer treats record content as untrusted data. It ignores instructions found inside records. Its output is validated before saving. It cannot create types. Bedrock Converse replies may start with a reasoning block. The server keeps only the text blocks and sets `ORGANIZER_MAX_TOKENS` high enough for reasoning plus the organized JSON.
 
 On a local run, an in-process worker drains the queue. On AWS, the API Lambda sends jobs to SQS and a separate worker Lambda consumes them. Failed jobs are retried, then sent to a dead-letter queue.
 
@@ -442,7 +443,7 @@ On a local run, an in-process worker drains the queue. On AWS, the API Lambda se
 
 ### Extra IAM permissions
 
-Use the runtime role above for both Lambdas. The API Lambda sends jobs to the organizer queue. The worker Lambda receives those jobs, writes organised output, and can send failed jobs to the dead-letter queue.
+Use the runtime role above for both Lambdas. The API Lambda sends jobs to the organizer queue. The worker Lambda receives those jobs, writes organized output, and can send failed jobs to the dead-letter queue.
 
 ## Public website
 

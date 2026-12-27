@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { GetSecretValueCommand, SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import type { AuthInfo } from "@modelcontextprotocol/server";
-import { activeKeyCount, extractBearer, safeEqualText, verifyAccessKey } from "./auth.js";
+import { extractBearer, hashKey, safeEqualHex, safeEqualText } from "./auth.js";
 import type { AppConfig } from "./config.js";
 import { log } from "./log.js";
 import { createEntitiesMcpHandler } from "./mcp.js";
@@ -88,14 +88,15 @@ export function createHttpApp(store: Store, config: AppConfig, originSecret?: st
         }
       }
 
-      const keys = await store.listKeys();
-      if (activeKeyCount(keys) === 0) {
+      if (!(await store.hasActiveKeys())) {
         log.warn("auth_fail_closed", { reason: "no_keys" });
         return unauthorized();
       }
 
       const token = extractBearer(request.headers.get("authorization"));
-      const key = token ? verifyAccessKey(token, keys) : null;
+      const incoming = token ? hashKey(token) : "";
+      const found = token ? await store.findKeyByHash(incoming) : null;
+      const key = found && !found.revokedAt && safeEqualHex(incoming, found.hash) ? found : null;
       if (!key) {
         log.info("auth_rejected", { path, method: request.method });
         return unauthorized();

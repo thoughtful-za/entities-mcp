@@ -20,9 +20,13 @@ export interface Store {
   deleteEntity(id: string): Promise<EntityRecord | null>;
   search(query: SearchQuery): Promise<SearchResult>;
   listKeys(): Promise<KeyRecord[]>;
+  findKeyByHash(hash: string): Promise<KeyRecord | null>;
+  hasActiveKeys(): Promise<boolean>;
   putKey(record: KeyRecord): Promise<void>;
   revokeKey(name: string): Promise<boolean>;
   consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean>;
+  consumeOrganizerBudget(day: string, limit: number): Promise<boolean>;
+  setIndexRetry?(handler: (records: EntityRecord[]) => Promise<void>): void;
   seedTypes(types: Array<{ name: string; description?: string; aliases?: string[] }>): Promise<void>;
   rebuildIndex?(typeName?: string): Promise<{ rebuilt: string[] }>;
   listTypeRecords?(typeName: string): Promise<EntityRecord[]>;

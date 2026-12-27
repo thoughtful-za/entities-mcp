@@ -11,8 +11,8 @@ export interface TypeStorageInfo {
 
 export interface IdLocation {
   id: string;
-  typeName: string;
   storageId: string;
+  typeName?: string;
 }
 
 export interface SearchHit {
@@ -41,9 +41,12 @@ export interface Registry {
   adjustCount(storageId: string, delta: number): Promise<void>;
   getCount(storageId: string): Promise<number>;
   listKeys(): Promise<KeyRecord[]>;
+  findKeyByHash(hash: string): Promise<KeyRecord | null>;
+  hasActiveKeys(): Promise<boolean>;
   putKey(record: KeyRecord): Promise<void>;
   revokeKey(name: string): Promise<boolean>;
   consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean>;
+  consumeOrganizerBudget(day: string, limit: number): Promise<boolean>;
   close(): Promise<void>;
 }
 

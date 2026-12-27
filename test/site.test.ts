@@ -59,7 +59,8 @@ describe("public site", () => {
     assert.equal(llms.startsWith(`# Entities MCP\n\n${tagline}`), true);
     assert.equal(dynamoSource.includes("DeleteTable"), false);
     assert.equal(dynamoSource.includes("ListTables"), false);
-    assert.equal(/request\("DELETE", `\/\$\{this\.index\(storageId\)\}`\)/.test(openSearchSource), false);
+    assert.equal(openSearchSource.includes("dropIndex"), true);
+    assert.equal(openSearchSource.includes("_delete_by_query"), false);
     assert.match(readme, /OPENSEARCH_ENDPOINT/);
     assert.match(readme, /create-collection-group/);
     assert.equal(readme.includes("dynamodb:DeleteTable"), false);

@@ -1,6 +1,7 @@
 import { MongoClient, type Db } from "mongodb";
 import { AppError } from "../errors.js";
 import { decodeCursor, encodeCursor, tokenizeQuery } from "../normalize.js";
+import { recordTime } from "../time.js";
 import type { EntityRecord, KeyRecord, SearchQuery } from "../types.js";
 import { CompositeStore } from "./facade.js";
 import type { IdLocation, RecordStorage, Registry, SearchHitResult, SearchIndex, TypeStorageInfo } from "./interfaces.js";
@@ -23,6 +24,8 @@ class MongoRegistry implements Registry {
     await this.ids().createIndex({ id: 1 }, { unique: true });
     await this.counts().createIndex({ storageId: 1, shard: 1 }, { unique: true });
     await this.keys().createIndex({ name: 1 }, { unique: true });
+    await this.keys().createIndex({ hash: 1 });
+    await this.db.collection("registry_budget").createIndex({ day: 1 }, { unique: true });
   }
 
   async listTypes(): Promise<TypeStorageInfo[]> {
@@ -81,7 +84,6 @@ class MongoRegistry implements Registry {
     await this.types().insertOne({ ...source, name: to, aliases, updatedAt: new Date().toISOString() });
     await this.aliases().updateMany({ typeName: from }, { $set: { typeName: to } });
     await this.aliases().insertOne({ alias: from, typeName: to });
-    await this.ids().updateMany({ typeName: from }, { $set: { typeName: to } });
     await this.types().deleteOne({ name: from });
     return (await this.getType(to))!;
   }
@@ -108,9 +110,7 @@ class MongoRegistry implements Registry {
     await this.ids().deleteOne({ id });
   }
 
-  async reassignIds(fromType: string, toType: string, toStorageId: string): Promise<void> {
-    await this.ids().updateMany({ typeName: fromType }, { $set: { typeName: toType, storageId: toStorageId } });
-  }
+  async reassignIds(_fromType: string, _toType: string, _toStorageId: string): Promise<void> {}
 
   async adjustCount(storageId: string, delta: number): Promise<void> {
     if (delta >= 0) {
@@ -131,6 +131,31 @@ class MongoRegistry implements Registry {
   async getCount(storageId: string): Promise<number> {
     const rows = await this.counts().find({ storageId }).toArray();
     return rows.reduce((sum, row) => sum + Math.max(0, row.count), 0);
+  }
+
+  async findKeyByHash(hash: string): Promise<KeyRecord | null> {
+    return this.keys().findOne({ hash }, { projection: { _id: 0 } });
+  }
+
+  async hasActiveKeys(): Promise<boolean> {
+    return (await this.keys().countDocuments({ revokedAt: null })) > 0;
+  }
+
+  async consumeOrganizerBudget(day: string, limit: number): Promise<boolean> {
+    const result = await this.db.collection<{ day: string; count: number }>("registry_budget").findOneAndUpdate(
+      { day, count: { $lt: limit } },
+      { $inc: { count: 1 }, $setOnInsert: { day } },
+      { upsert: true, returnDocument: "after" },
+    ).catch(() => null);
+    if (!result) {
+      const existing = await this.db.collection<{ day: string; count: number }>("registry_budget").findOne({ day });
+      if (!existing) {
+        await this.db.collection("registry_budget").insertOne({ day, count: 1 });
+        return limit >= 1;
+      }
+      return false;
+    }
+    return true;
   }
 
   async listKeys(): Promise<KeyRecord[]> {
@@ -225,7 +250,7 @@ class MongoSearch implements SearchIndex {
     for (const record of records) {
       await this.collection(storageId).updateOne(
         { id: record.id },
-        { $set: { id: record.id, searchText: record.searchText, updatedAt: record.updatedAt } },
+        { $set: { id: record.id, searchText: record.searchText, updatedAt: record.updatedAt, recordTime: recordTime(record) } },
         { upsert: true },
       );
     }
@@ -242,7 +267,13 @@ class MongoSearch implements SearchIndex {
       await Promise.all(
         storageIds.map(async (storageId) => {
           await this.ensureIndex(storageId);
-          const filter = tokens.length ? { $text: { $search: tokens.join(" ") } } : {};
+          const filter: Record<string, unknown> = tokens.length ? { $text: { $search: tokens.join(" ") } } : {};
+          if (query.from || query.to) {
+            filter.recordTime = {
+              ...(query.from ? { $gte: query.from } : {}),
+              ...(query.to ? { $lte: query.to } : {}),
+            };
+          }
           const rows = await this.collection(storageId).find(filter, { projection: { _id: 0 } }).toArray();
           return rows
             .filter((row) => tokens.every((token) => row.searchText.includes(token)))
