@@ -259,6 +259,18 @@ class FakeDynamo {
     if (name === "BatchWriteCommand") {
       const requestItems = input.RequestItems as Record<string, Array<{ PutRequest?: { Item: Record<string, unknown> }; DeleteRequest?: { Key: Record<string, unknown> } }>>;
       for (const [tableName, requests] of Object.entries(requestItems)) {
+        const seen = new Set<string>();
+        for (const request of requests) {
+          const key = request.PutRequest?.Item ?? request.DeleteRequest?.Key;
+          if (!key) continue;
+          const token = typeof key.pk === "string" ? `${key.pk}\0${String(key.sk ?? "")}` : String(key.id ?? "");
+          if (seen.has(token)) {
+            const error = new Error("Provided list of item keys contains duplicates");
+            error.name = "ValidationException";
+            throw error;
+          }
+          seen.add(token);
+        }
         for (const request of requests) {
           if (request.PutRequest) await this.send({ constructor: { name: "PutCommand" }, input: { TableName: tableName, Item: request.PutRequest.Item } });
           if (request.DeleteRequest) await this.send({ constructor: { name: "DeleteCommand" }, input: { TableName: tableName, Key: request.DeleteRequest.Key } });

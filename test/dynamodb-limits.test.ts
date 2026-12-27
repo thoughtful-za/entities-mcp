@@ -150,6 +150,14 @@ class LimitDynamo {
     if (name === "BatchWriteCommand") {
       const requestItems = input.RequestItems as Record<string, Array<{ PutRequest?: { Item: Record<string, unknown> }; DeleteRequest?: { Key: Record<string, unknown> } }>>;
       for (const [tableName, requests] of Object.entries(requestItems)) {
+        const seen = new Set<string>();
+        for (const request of requests) {
+          const key = request.PutRequest?.Item ?? request.DeleteRequest?.Key;
+          if (!key) continue;
+          const token = this.keyOf(key);
+          if (seen.has(token)) this.reject("Provided list of item keys contains duplicates");
+          seen.add(token);
+        }
         for (const request of requests) {
           if (request.PutRequest) {
             const item = { ...request.PutRequest.Item };
@@ -715,6 +723,129 @@ describe("dynamodb organizer limits", () => {
     console.log(`organize DynamoDB calls: first=${first} reorganize=${again}`);
     assert.ok(first <= 80, `first organize used ${first} DynamoDB calls`);
     assert.ok(again <= 90, `reorganize used ${again} DynamoDB calls`);
+    await store.close();
+  });
+
+  it("merges duplicate records without duplicate BatchWrite keys", async () => {
+    const fake = new LimitDynamo();
+    const store = new CompositeStore(
+      new DynamoRegistry(fake.asDoc(), "entities-registry"),
+      new DynamoRecords(fake.asClient(), fake.asDoc(), "entities"),
+      new MemorySearch(),
+    );
+    store.organizerStore = new DynamoOrganizerStorage(fake.asDoc(), "wise-entities-organizer");
+    await store.createType({ name: "people", description: "A person" });
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 20 }))!;
+    const now = new Date().toISOString();
+    const content = { name: "Ada Lovelace", mobile: "082 555 0199" };
+    await store.storeBatch({
+      typeName: "people",
+      records: ["merge-a", "merge-b"].map((id) => ({
+        id,
+        type: "people",
+        content,
+        contentKind: "json" as const,
+        searchText: "ada lovelace",
+        createdAt: now,
+        updatedAt: now,
+        fedAt: now,
+        createdBy: "tester",
+        updatedBy: "tester",
+      })),
+    });
+    await organizer.organizeOne("merge-a");
+    await organizer.organizeOne("merge-b");
+    const first = await store.getEntity("merge-a");
+    const second = await store.getEntity("merge-b");
+    assert.equal(first?.organizationStatus === "merged" || second?.organizationStatus === "merged", true);
+    await store.close();
+  });
+
+  it("still finds candidates when the same person was fed more times than the phone common limit", async () => {
+    const fake = new LimitDynamo();
+    const store = new CompositeStore(
+      new DynamoRegistry(fake.asDoc(), "entities-registry"),
+      new DynamoRecords(fake.asClient(), fake.asDoc(), "entities"),
+      new MemorySearch(),
+    );
+    store.organizerStore = new DynamoOrganizerStorage(fake.asDoc(), "wise-entities-organizer");
+    await store.createType({ name: "people", description: "A person" });
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 20 }))!;
+    const now = new Date().toISOString();
+    const ids = ["dup-1", "dup-2", "dup-3", "dup-4", "dup-5"];
+    await store.storeBatch({
+      typeName: "people",
+      records: ids.map((id) => ({
+        id,
+        type: "people",
+        content: { name: "Nomsa Khumalo", mobile: "082 555 0177" },
+        contentKind: "json" as const,
+        searchText: "nomsa khumalo",
+        createdAt: now,
+        updatedAt: now,
+        fedAt: now,
+        createdBy: "tester",
+        updatedBy: "tester",
+      })),
+    });
+    for (const id of ids) await organizer.organizeOne(id);
+    const fifth = await store.getEntity("dup-5");
+    const linked =
+      Boolean(fifth?.mergedInto) ||
+      (fifth?.mergedFrom?.length ?? 0) > 0 ||
+      (fifth?.organized?.related ?? []).some((item) => ids.includes(item.id));
+    assert.equal(linked, true);
+    await store.close();
+  });
+
+  it("indexes organization phones so a shared landline can find related records", async () => {
+    const fake = new LimitDynamo();
+    const store = new CompositeStore(
+      new DynamoRegistry(fake.asDoc(), "entities-registry"),
+      new DynamoRecords(fake.asClient(), fake.asDoc(), "entities"),
+      new MemorySearch(),
+    );
+    store.organizerStore = new DynamoOrganizerStorage(fake.asDoc(), "wise-entities-organizer");
+    await store.createType({ name: "organization", description: "A company" });
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 20 }))!;
+    const now = new Date().toISOString();
+    await store.storeBatch({
+      typeName: "organization",
+      records: [
+        {
+          id: "org-a",
+          type: "organization",
+          content: { name: "Alpha Traders", phone: "021 555 0100" },
+          contentKind: "json",
+          searchText: "alpha traders",
+          createdAt: now,
+          updatedAt: now,
+          fedAt: now,
+          createdBy: "tester",
+          updatedBy: "tester",
+        },
+        {
+          id: "org-b",
+          type: "organization",
+          content: { name: "Beta Logistics", phone: "021 555 0100" },
+          contentKind: "json",
+          searchText: "beta logistics",
+          createdAt: now,
+          updatedAt: now,
+          fedAt: now,
+          createdBy: "tester",
+          updatedBy: "tester",
+        },
+      ],
+    });
+    await organizer.organizeOne("org-a");
+    await organizer.organizeOne("org-b");
+    const phoneHits = await store.organizerStore.lookupIdentifier("phone", "+27215550100");
+    assert.ok(phoneHits.length >= 2);
+    const first = await store.getEntity("org-a");
+    const second = await store.getEntity("org-b");
+    const related = [...(first?.organized?.related ?? []), ...(second?.organized?.related ?? [])];
+    assert.ok(related.some((item) => item.id === "org-a" || item.id === "org-b"));
     await store.close();
   });
 });

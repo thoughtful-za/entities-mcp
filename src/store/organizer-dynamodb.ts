@@ -271,6 +271,7 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
         chunks.slice(index, index + concurrency).map(async (chunk) => {
           let pending = chunk;
           for (let attempt = 0; attempt < 8 && pending.length > 0; attempt += 1) {
+            if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 25 * 2 ** (attempt - 1)));
             const result = await this.doc.send(
               new BatchWriteCommand({
                 RequestItems: { [this.table]: pending },
@@ -326,13 +327,14 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
 
     const writes: Array<{ PutRequest?: { Item: Record<string, unknown> }; DeleteRequest?: { Key: { pk: string; sk: string } } }> = [];
     for (const entry of previous.entries) {
-      if (nextTokens.has(this.identifierToken(entry.kind, entry.value)) && previous.entityId === entityId) continue;
+      if (nextTokens.has(this.identifierToken(entry.kind, entry.value))) continue;
       writes.push({
         DeleteRequest: { Key: { pk: this.identifierPk(entry.kind, entry.value), sk: organizerSk("ORIG", originalId) } },
       });
     }
     for (const entry of unique) {
-      if (previousTokens.has(this.identifierToken(entry.kind, entry.value)) && previous.entityId === entityId) continue;
+      const token = this.identifierToken(entry.kind, entry.value);
+      if (previousTokens.has(token) && previous.entityId === entityId) continue;
       writes.push({
         PutRequest: {
           Item: {

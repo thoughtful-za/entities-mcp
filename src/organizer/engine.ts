@@ -307,10 +307,12 @@ export class OrganizerEngine {
     const ids = new Set<string>();
     const selfEntity = await this.resolveEntityId(record.id);
     const rules = skill.rules ?? rulesFor(skill.id);
+    const strongKinds = new Set(["phone", "mobile", "landline", "email", "content", "national_id", "passport_number", "registration_number", "vat_number", "sku", "gtin", "mpn", "website"]);
     for (const entry of identifierEntries(extracted)) {
       const hits = await this.lookupCached(lookupCache, entry.kind, entry.value, 25);
+      const distinct = new Set(hits.map((hit) => hit.entityId ?? hit.originalId)).size;
       const commonLimit = rules.commonLimits[entry.kind];
-      if (hits.length >= 25 || (commonLimit !== undefined && hits.length > commonLimit)) continue;
+      if (!strongKinds.has(entry.kind) && (hits.length >= 25 || (commonLimit !== undefined && distinct > commonLimit))) continue;
       for (const hit of hits) {
         if (hit.originalId === record.id) continue;
         const entityId = hit.entityId || (await this.resolveEntityId(hit.originalId));
@@ -424,7 +426,16 @@ export class OrganizerEngine {
       if (!options.shadowRunId) await this.enqueueOverflow(record, sourceHash);
       return "backlogged";
     }
-    const extracted = await this.extractOne(record, skill, async () => true);
+    const extracted =
+      cached && (cached as ExtractedRecord).facts
+        ? {
+            ...(cached as ExtractedRecord),
+            id: record.id,
+            recordTime: organizerTime(record),
+            fedAt: record.fedAt ?? record.createdAt,
+            identicalKey: identicalContentKey(record.content),
+          }
+        : await this.extractOne(record, skill, async () => true);
     const matchSkill = extracted.organizedType ? this.skillFor(extracted.organizedType) : skill;
     const entityId = (await this.internals().getMembership(id))?.entityId ?? record.mergedInto ?? record.id;
 
@@ -620,7 +631,6 @@ export class OrganizerEngine {
       mergedFrom: [],
       searchText: organizedSearchText(contentText(record.content).toLowerCase(), organized),
     });
-    await this.internals().putIdentifiers(record.id, record.id, identifierEntries(extracted));
   }
 
   async mergeInto(

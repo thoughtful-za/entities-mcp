@@ -53,6 +53,7 @@ const RELATIONSHIP_KEYS = new Set([
   "participants",
 ]);
 const INDEXABLE_NAMES = new Set(["full_name", "legal_name", "trading_name", "product_name", "given_name", "family_name"]);
+const INDEXABLE_CONTACTS = new Set(["phone", "mobile", "landline", "email"]);
 
 function isRelationshipKey(key: string): boolean {
   const normalized = snakeKey(key);
@@ -328,6 +329,7 @@ function indexableFact(fact: ExtractedFact): boolean {
   if (fact.placeholder || !fact.normalized) return false;
   if (fact.role === "noise") return false;
   if (fact.role === "identity" || fact.role === "connection") return true;
+  if (INDEXABLE_CONTACTS.has(fact.canonical)) return true;
   return INDEXABLE_NAMES.has(fact.canonical);
 }
 
