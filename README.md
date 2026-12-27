@@ -4,9 +4,7 @@ Entities MCP: the AI server that organizes your data, with zero human involvemen
 
 ![Entities MCP banner: a glowing cyan particle iris on a near-black background, with the project name, tagline, and cards for the /mcp endpoint, bearer key auth, free-form typed records, and the MIT license](docs/images/banner.jpg)
 
-Agents feed in raw data. The server organizes it with AI, without people doing that work. Anyone can run their own server from the open-source GitHub project.
-
-Entities MCP is an open-source MCP server for free-form typed records that agents can store and search. It is released under the MIT license.
+Agents feed in raw data. The server organizes it with AI, without people doing that work. Anyone can run their own server from this open-source repository.
 
 | | |
 | --- | --- |
@@ -19,29 +17,10 @@ This repository contains the server code, docs, tests, and the static public web
 
 ## Contents
 
-1. [What it is, and why you would use it](#what-it-is-and-why-you-would-use-it)
-2. [Quick start](#quick-start)
-3. [For humans](#for-humans)
-4. [For AI](#for-ai)
-5. [Operator and technical reference](#operator-and-technical-reference)
-
-## What it is, and why you would use it
-
-Entities MCP stores large collections of records for AI agents. Each record is an entity: it has an id, a type, and content. The content can be a sentence, a note, or any JSON object. There is no fixed schema, so you do not have to design tables before you start.
-
-Records are grouped by type. Typical types are `people`, `organization`, and `product`. A type can have a short description and other names, called aliases. The server starts empty unless the operator chooses the first types.
-
-When an AI wants to save records, it and the server agree on a type first. If the AI says it has notes about a `human`, and the server knows `people`, the records wait until the AI resubmits with `people`, or deliberately asks to create a new type. The original word can be remembered as an alias, so later writes of `human` land on `people`.
-
-Searches look through the content of records. Every search and every fetch also shows which types exist and how many records each type has. That helps a person or an AI see the shape of the store without guessing.
-
-Access is only with a key. Each client can have its own named key. A key can be revoked on its own. Without a valid key, the server returns an unauthorized response and reveals nothing about the stored data. All authorized clients share one database. A key never creates a private partition.
-
-Agents feed in raw, messy data. When the organizer is on, the server organizes that data with AI in the background, without people sorting, summarizing, or linking the records by hand. The original content is kept. Get and search return a summary, key facts, and related records when they are ready, and mark a record as pending until then.
-
-![Shared store: three AI agents feed raw data into a glowing cyan iris, and organized summary, facts, and related results come back](docs/images/shared-store.jpg)
-
-Old data is kept. Records stay searchable as they age. Search can optionally filter by a time range using the observed-at time, or the fed-in time when observed-at is absent.
+1. [Quick start](#quick-start)
+2. [For humans](#for-humans)
+3. [For AI](#for-ai)
+4. [Operator and technical reference](#operator-and-technical-reference)
 
 ## Quick start
 
@@ -65,95 +44,45 @@ Start the server:
 STORE=sqlite SQLITE_PATH=./data/entities.db npm start
 ```
 
-Connect a Streamable HTTP MCP client to `http://127.0.0.1:3000/mcp` with the issued bearer key.
-
-For a throwaway process, `STORE=memory` also works. SQLite is the default local store.
+Connect a Streamable HTTP MCP client to `http://127.0.0.1:3000/mcp` with the issued bearer key. For a throwaway process, `STORE=memory` also works. SQLite is the default local store.
 
 If no keys exist, the server fails closed and rejects every MCP request.
 
-Every MCP request needs a bearer token:
-
-```
-Authorization: Bearer <client-key>
-```
-
-Example client config, using a placeholder key:
-
-```json
-{
-  "mcpServers": {
-    "entities": {
-      "url": "http://127.0.0.1:3000/mcp",
-      "headers": {
-        "Authorization": "Bearer ent_replace_with_issued_key"
-      }
-    }
-  }
-}
-```
-
-Unauthenticated requests receive HTTP 401 and learn nothing about the stored data.
-
-A valid key grants access to the shared store. It does not create a private database for that client.
-
 ## For humans
 
-### Free-form records
+### What it is, and why you would use it
 
-Store plain text or JSON. Keep timestamps and the name of the client that wrote the record.
+Entities MCP stores large collections of records for AI agents. Each record is an entity: it has an id, a type, and content. The content can be a sentence, a note, or any JSON object. There is no fixed schema, so you do not have to design tables before you start.
 
-Content can be plain text or any JSON value. The server also keeps created and updated timestamps, and the name of the client key that wrote the record. Every record stores `fed_at`, the server time when it was fed in. The feeding agent may also supply `observed_at`, the time when the information was true. Both are kept.
+The server also keeps created and updated timestamps, and the name of the client key that wrote the record. Every record stores `fed_at`, the server time when it was fed in. The feeding agent may also supply `observed_at`, the time when the information was true. Both are kept. Old data is kept. Records stay searchable as they age. Search can optionally filter by a time range using the observed-at time, or the fed-in time when observed-at is absent.
 
-### Agreed types
+Records are grouped by type. Typical types are `people`, `organization`, and `product`. A type can have a short description and other names, called aliases. The server starts empty unless the operator chooses the first types.
 
-Unknown words such as `human` do not create a new type by accident. The client must choose or confirm.
+When an AI wants to save records, it and the server agree on a type first. If the AI says it has notes about a `human`, and the server knows `people`, the records wait until the AI resubmits with `people`, or deliberately asks to create a new type. The original word can be remembered as an alias, so later writes of `human` land on `people`. Unknown words do not create a new type by accident.
 
-An AI client may arrive with 20 records it wants to call `human`. If `human` is not an existing type or alias, the server stores nothing. It returns a negotiation response that lists the current types, with descriptions and counts, plus any close matches.
-
-The client then does one of two things:
-
-1. Resubmits with an existing type, for example `people`.
-2. Explicitly asks to create a new type.
-
-Creating a type is a deliberate choice. The client can also ask the server to remember the original word as an alias of the chosen type, so later writes of `human` land on `people`.
-
-Batch writes are atomic with respect to that type decision. Either every record in the call is stored, or none are.
-
-Type names are normalized for case and whitespace, so `People` and `people` are the same type.
+An AI client may arrive with 20 records it wants to call `human`. If `human` is not an existing type or alias, the server stores nothing. It returns a negotiation response that lists the current types, with descriptions and counts, plus any close matches. The client then resubmits with an existing type, or explicitly asks to create a new type. Creating a type is a deliberate choice. Batch writes are atomic with that type decision: either every record in the call is stored, or none are. Type names are normalized for case and whitespace, so `People` and `people` are the same type.
 
 ![Type negotiation: an AI client offers records labeled human, the server lists known types and a close match, and the client can resubmit as people or create a new type](docs/images/type-negotiation.jpg)
 
-### Keyed access
+Searches look through the content of records. Every search and every fetch also shows which types exist and how many records each type has. That helps a person or an AI see the shape of the store without guessing.
 
-Issue, list, and revoke named keys. The server stores only hashes of those keys.
+### Shared store and keyed access
+
+Access is only with a key. Each client can have its own named key. A key can be revoked on its own. The server stores only hashes of those keys. Without a valid key, the server returns an unauthorized response and reveals nothing about the stored data.
 
 All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. `created_by` and `updated_by` are metadata only.
+
+![Shared store: three AI agents feed raw data into a glowing cyan iris, and organized summary, facts, and related results come back](docs/images/shared-store.jpg)
 
 ### Background organizer
 
-The organizer is optional. Writes stay fast. After a record is stored or updated, the server can organize it with AI in the background.
+Agents feed in raw, messy data. When the organizer is on, the server organizes that data with AI in the background, without people sorting, summarizing, or linking the records by hand. Writes stay fast. The original content is kept. Get and search return a summary, key facts, and related records when they are ready, and mark a record as pending until then.
 
-For each record the organizer writes a summary, key facts, links to related records, and a type check. Original content is never overwritten. Get and search return the organized view by default, and still include the original content. Records that are not organized yet are still returned and marked `pending`.
-
-![Background organizer: original content stays on the left, a worker writes summary, facts, and related links, and the organized view is marked pending until it is ready](docs/images/organizer.jpg)
+![Background organizer: messy raw records enter a luminous machine core, organized summary, facts, and related results come out, and the original records are kept](docs/images/organizer.jpg)
 
 ## For AI
 
-Entities MCP: the AI server that organizes your data, with zero human involvement. Agents feed in raw data. The server organizes it with AI, without people doing that work.
-
-These instructions match the Entities MCP server in this repository. Use them when you connect to a running server. The same instructions are published on the website as Markdown at `/ai-instructions.md`. Example host: `https://mcp.example.com`. Placeholder key: `ent_replace_with_issued_key`.
-
-### What this server is
-
-Entities MCP stores free-form records. Each record has an id, a type, and content. Content may be plain text or any JSON value. The server also stores `created_at`, `updated_at`, `created_by`, and `updated_by`.
-
-Types are a managed list, for example `people`, `organization`, and `product`. A type may have a short description and aliases. The server starts empty unless the operator seeds types.
-
-You may read and write only with a valid client key.
-
-If the operator has turned the organizer on, writes stay fast and organization happens in the background. Get and search then return an organized view by default, plus the original content. Records not yet organized are still returned with `organization_status` set to `pending`. The organizer never overwrites original content and cannot create types.
-
-All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. `created_by` and `updated_by` are metadata only.
+These instructions are for connecting to a running server and calling its tools. For what the server is and why the type list, shared store, and organizer exist, see [For humans](#for-humans). The same usage notes are published on the website as Markdown at `/ai-instructions.md`. Example host: `https://mcp.example.com`. Placeholder key: `ent_replace_with_issued_key`.
 
 ### How to connect
 
@@ -178,6 +107,8 @@ Example client config:
   }
 }
 ```
+
+You may read and write only with a valid client key. A valid key grants access to the shared store.
 
 ### Type names
 
@@ -206,9 +137,7 @@ Then do one of the following:
 2. If you want the server to remember the original word, resubmit with `type` set to the chosen existing type and `remember_alias` set to the original word, for example `human`.
 3. Only if you deliberately want a new type, resubmit with the new name and `create_type` set to `true`. You may also send `type_description`.
 
-Creating a type is a deliberate choice. Do not set `create_type` unless a new type is actually needed.
-
-Batch writes are atomic with the type decision. Either every record in the call is stored, or none are.
+Do not set `create_type` unless a new type is actually needed. Batch writes are atomic with the type decision. Either every record in the call is stored, or none are.
 
 ### Tools
 
@@ -230,8 +159,6 @@ Successful tool results are JSON in the text content and in `structuredContent`.
 | `unmerge_entity` | Reverse a duplicate merge. |
 
 Every `search_entities` and `get_entity` response includes the current type list and how many records each type has.
-
-The MCP endpoint path is `/mcp`.
 
 #### store_entities
 
@@ -284,8 +211,6 @@ If `type` is unknown:
 - `types`: current type list with counts
 - `message`
 
-Every search response includes the current types and how many records each has.
-
 #### get_entity
 
 Get one record by id.
@@ -299,8 +224,6 @@ Response:
 - `status`: `ok` or `not_found`
 - `record`: the record, or `null`
 - `types`: current type list with counts
-
-Every get response includes the current types and how many records each has.
 
 If the requested id belongs to a merged duplicate, the response returns the canonical record and includes `requested_id`.
 
@@ -427,9 +350,11 @@ Each returned record has:
 - `merged_into`
 - `merged_from`
 
-When the organizer is on, records also include `summary`, `facts`, `fact_history`, `related`, `type_check`, `organization_status`, `organized_at`, and `model`. Each fact has `key`, `value`, `observed_at`, and `source_id`. Search uses both the raw content and the organized text. Search accepts optional `from` and `to` timestamps. Old records are never hidden because of age. Duplicate merges keep every original record, prefer the newest fact values, keep older values in `fact_history`, and can be reversed with `unmerge_entity`.
+When the organizer is on, records also include `summary`, `facts`, `fact_history`, `related`, `type_check`, `organization_status`, `organized_at`, and `model`. Each fact has `key`, `value`, `observed_at`, and `source_id`. Search uses both the raw content and the organized text. Duplicate merges keep every original record, prefer the newest fact values, keep older values in `fact_history`, and can be reversed with `unmerge_entity`.
 
 `organization_status` is `off` when the organizer is not configured, `pending` until organization finishes, `organized` when it succeeds, `failed` after retries are exhausted, and `merged` for a duplicate that was folded into another record.
+
+If the organizer is on, get and search return the organized view by default, plus the original content. Records not yet organized are still returned with `organization_status` set to `pending`. The organizer never overwrites original content and cannot create types.
 
 On `store_entities`, each record may include optional `observed_at`. The server always sets `fed_at`. Get and search return both times.
 
@@ -463,34 +388,11 @@ Default limits, unless the operator changed them:
 - Rate limit: 120 requests per client key per minute
 - Search page size: default 20, maximum 100
 
-Oversized requests receive HTTP 413. Clients that exceed the rate limit receive HTTP 429.
-
 Tool error codes include `invalid_type`, `invalid_timestamp`, `empty_batch`, `batch_too_large`, `record_too_large`, `duplicate_id`, `id_exists`, `type_exists`, `alias_exists`, `type_not_found`, `not_found`, `organizer_off`, and `search_unavailable`. A `search_unavailable` error is retryable. If search returns `search_unavailable` with `retryable` true, wait 10 to 30 seconds and retry.
 
-### How to set up a new server
+### Running a server
 
-Anyone can run their own server from the GitHub project.
-
-1. Clone https://github.com/thoughtful-za/entities-mcp
-2. Use Node.js 22 or later. Run `npm install` and `npm run build`.
-3. Issue a key: `STORE=sqlite SQLITE_PATH=./data/entities.db npx tsx src/cli.ts keys issue --name local-agent`
-4. Optionally seed types: `STORE=sqlite SQLITE_PATH=./data/entities.db npx tsx src/cli.ts types seed --file examples/types.json`
-5. Start the server: `STORE=sqlite SQLITE_PATH=./data/entities.db npm start`
-6. Connect a client to `http://127.0.0.1:3000/mcp` with the issued bearer key.
-
-If no keys exist, the server fails closed and rejects every MCP request.
-
-Other operator commands:
-
-- `npx tsx src/cli.ts keys list`
-- `npx tsx src/cli.ts keys revoke --name local-agent`
-- `npx tsx src/cli.ts types list`
-- `npx tsx src/cli.ts index rebuild`
-- `npx tsx src/cli.ts index rebuild --type people`
-
-Storage is chosen with `STORE`: `sqlite`, `memory`, `dynamodb`, or `mongodb`. Each type gets its own table, collection, or index. Search for one type touches only that type.
-
-The same project can run on AWS Lambda with DynamoDB and OpenSearch Serverless. Create the SEARCH collection ahead of time and set `OPENSEARCH_ENDPOINT` to that collection endpoint. See the operator reference below for names, environment variables, IAM permissions, collection setup, and the Lambda zip build. Do not put real keys in client config examples.
+To start a local server, follow [Quick start](#quick-start). For keys, storage backends, AWS Lambda, environment variables, and the organizer worker, see [Operator and technical reference](#operator-and-technical-reference). Do not put real keys in client config examples.
 
 ## Operator and technical reference
 
