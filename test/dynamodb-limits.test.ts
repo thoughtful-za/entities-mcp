@@ -11,6 +11,7 @@ import { extractCacheKey } from "../src/organizer/cache-key.ts";
 import { extractRecord, identifierEntries } from "../src/organizer/extract.ts";
 import { hashContent } from "../src/organizer/hash.ts";
 import { createOrganizer } from "../src/organizer/index.ts";
+import { applyRun, rollbackRun, startReprocess } from "../src/organizer/reprocess.ts";
 import { identicalContentKey } from "../src/organizer/text.ts";
 import { CompositeStore } from "../src/store/facade.ts";
 import { DynamoRecords, DynamoRegistry } from "../src/store/dynamodb.ts";
@@ -846,6 +847,144 @@ describe("dynamodb organizer limits", () => {
     const second = await store.getEntity("org-b");
     const related = [...(first?.organized?.related ?? []), ...(second?.organized?.related ?? [])];
     assert.ok(related.some((item) => item.id === "org-a" || item.id === "org-b"));
+    await store.close();
+  });
+
+  it("rewrites identifier entity ids after unmerge, standalone reorganize, and rollback", async () => {
+    const fake = new LimitDynamo();
+    const store = new CompositeStore(
+      new DynamoRegistry(fake.asDoc(), "entities-registry"),
+      new DynamoRecords(fake.asClient(), fake.asDoc(), "entities"),
+      new MemorySearch(),
+    );
+    store.organizerStore = new DynamoOrganizerStorage(fake.asDoc(), "wise-entities-organizer");
+    await store.createType({ name: "people", description: "A person" });
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 40 }))!;
+    const now = new Date().toISOString();
+    await store.storeBatch({
+      typeName: "people",
+      records: [
+        {
+          id: "split-a",
+          type: "people",
+          content: { name: "Ada Lovelace", mobile: "082 555 0199" },
+          contentKind: "json",
+          searchText: "ada lovelace",
+          createdAt: now,
+          updatedAt: now,
+          fedAt: now,
+          createdBy: "tester",
+          updatedBy: "tester",
+        },
+        {
+          id: "split-b",
+          type: "people",
+          content: { name: "Ada Lovelace", mobile: "082 555 0199" },
+          contentKind: "json",
+          searchText: "ada lovelace",
+          createdAt: now,
+          updatedAt: now,
+          fedAt: now,
+          createdBy: "tester",
+          updatedBy: "tester",
+        },
+      ],
+    });
+    await organizer.organizeOne("split-a");
+    await organizer.organizeOne("split-b");
+    const merged = (await store.getEntity("split-b"))?.mergedInto ? "split-b" : "split-a";
+    const canonical = merged === "split-b" ? "split-a" : "split-b";
+    await organizer.unmerge(merged);
+    const afterUnmerge = await store.organizerStore.lookupIdentifier("phone", "+27825550199");
+    assert.ok(afterUnmerge.some((hit) => hit.originalId === merged && hit.entityId === merged));
+    assert.ok(afterUnmerge.some((hit) => hit.originalId === canonical && hit.entityId === canonical));
+
+    await store.storeBatch({
+      typeName: "people",
+      records: [
+        {
+          id: "stand-a",
+          type: "people",
+          content: { name: "Lebo Dlamini", mobile: "082 555 0100" },
+          contentKind: "json",
+          searchText: "lebo dlamini",
+          createdAt: now,
+          updatedAt: now,
+          fedAt: now,
+          createdBy: "tester",
+          updatedBy: "tester",
+        },
+        {
+          id: "stand-b",
+          type: "people",
+          content: { name: "Lebo Dlamini", mobile: "082 555 0100" },
+          contentKind: "json",
+          searchText: "lebo dlamini",
+          createdAt: now,
+          updatedAt: now,
+          fedAt: now,
+          createdBy: "tester",
+          updatedBy: "tester",
+        },
+      ],
+    });
+    await organizer.organizeOne("stand-a");
+    await organizer.organizeOne("stand-b");
+    const standMerged = (await store.getEntity("stand-b"))?.mergedInto ? "stand-b" : "stand-a";
+    const current = (await store.getEntity(standMerged))!;
+    await store.saveRecord?.({
+      ...current,
+      content: { name: "Different Person", mobile: "082 555 0888" },
+      searchText: "different person",
+      sourceHash: undefined,
+    });
+    await organizer.organizeOne(standMerged, { force: true });
+    const standalone = await store.getEntity(standMerged);
+    assert.equal(standalone?.mergedInto ?? null, null);
+    const afterStandalone = await store.organizerStore.lookupIdentifier("phone", "+27825550888");
+    assert.ok(afterStandalone.some((hit) => hit.originalId === standMerged && hit.entityId === standMerged));
+
+    await store.storeBatch({
+      typeName: "people",
+      records: [
+        {
+          id: "roll-a",
+          type: "people",
+          content: { name: "Thandi Mokoena", mobile: "082 555 0142" },
+          contentKind: "json",
+          searchText: "thandi mokoena",
+          createdAt: now,
+          updatedAt: now,
+          fedAt: now,
+          createdBy: "tester",
+          updatedBy: "tester",
+        },
+        {
+          id: "roll-b",
+          type: "people",
+          content: { name: "Thandi Mokoena", mobile: "082 555 0142" },
+          contentKind: "json",
+          searchText: "thandi mokoena",
+          createdAt: now,
+          updatedAt: now,
+          fedAt: now,
+          createdBy: "tester",
+          updatedBy: "tester",
+        },
+      ],
+    });
+    await organizer.organizeOne("roll-a");
+    await organizer.organizeOne("roll-b");
+    const run = await startReprocess(organizer, store, { ids: ["roll-a", "roll-b"] }, { dryRun: true });
+    await applyRun(organizer, store, run.id);
+    await rollbackRun(store, run.id);
+    const rolledA = await store.getEntity("roll-a");
+    const rolledB = await store.getEntity("roll-b");
+    const hits = await store.organizerStore.lookupIdentifier("phone", "+27825550142");
+    for (const record of [rolledA, rolledB]) {
+      const expected = record?.mergedInto || record?.id;
+      assert.ok(hits.some((hit) => hit.originalId === record?.id && hit.entityId === expected));
+    }
     await store.close();
   });
 });

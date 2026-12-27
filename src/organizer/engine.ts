@@ -631,6 +631,7 @@ export class OrganizerEngine {
       mergedFrom: [],
       searchText: organizedSearchText(contentText(record.content).toLowerCase(), organized),
     });
+    await this.internals().putIdentifiers(record.id, record.id, identifierEntries(extracted));
   }
 
   async mergeInto(
