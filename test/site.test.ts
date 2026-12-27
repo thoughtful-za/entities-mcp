@@ -37,6 +37,19 @@ describe("public site", () => {
     assert.match(llms, /https:\/\/github\.com\/thoughtful-za\/entities-mcp/);
   });
 
+  it("keeps a single page and links local files by full filename", () => {
+    const localRefs = [...html.matchAll(/\b(?:href|src)="(\/[^"]*)"/g)].map((match) => match[1]);
+    assert.ok(localRefs.length > 0);
+    for (const ref of localRefs) {
+      const path = ref.split("#")[0];
+      if (path === "/" || path === "") continue;
+      assert.match(path, /^\/[A-Za-z0-9._-]+\.[A-Za-z0-9]+$/, `${ref} must use a full filename with extension`);
+    }
+    assert.equal(html.includes('href="/index"'), false);
+    assert.equal(html.includes('href="/humans"'), false);
+    assert.equal(html.includes('href="/ai"'), false);
+  });
+
   it("keeps both reader sections in the HTML and avoids dash punctuation", () => {
     assert.match(html, /class="table-wrap"/);
     assert.match(html, /id="humans"/);
@@ -51,8 +64,11 @@ describe("public site", () => {
     assert.equal(html.includes("Privacy Policy"), false);
     assert.equal(html.includes("Terms of Service"), false);
     assert.match(html, new RegExp(`<title>${taglinePattern}</title>`));
-    assert.match(html, new RegExp(`<meta name="description" content="${taglinePattern}">`));
-    assert.match(html, new RegExp(`<meta property="og:description" content="${taglinePattern}">`));
+    assert.match(html, /<meta name="description" content="Entities MCP looks like a database to AI agents\./);
+    assert.match(html, /<meta property="og:description" content="Entities MCP looks like a database to AI agents\./);
+    assert.match(html, /The real work happens out of sight/);
+    assert.match(llms, /The real work happens out of sight/);
+    assert.match(html, /Where this is heading/);
     assert.match(html, /<h1>Entities MCP<\/h1>/);
     assert.match(html, new RegExp(`<p class="tagline">${siteLinePattern}</p>`));
     assert.equal(html.includes("organizes"), true);
