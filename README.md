@@ -2,88 +2,29 @@
 
 Entities MCP: the AI server that organizes your data, with zero human involvement.
 
-Agents feed in raw data. The server organizes it with AI, without people doing that work.
+![Entities MCP banner: a glowing cyan particle iris on a near-black background, with the project name, tagline, and cards for the /mcp endpoint, bearer key auth, free-form typed records, and the MIT license](docs/images/banner.jpg)
 
-Entities MCP is a store for large collections of records that AI clients write and search over the Model Context Protocol (MCP). An optional organizer can tidy messy records in the background so later reads come back clearer. Each record is an entity: it has an id, a type, and free-form content. Content can be plain text or any JSON value. The server also keeps created and updated timestamps, and the name of the client key that wrote the record. Every record stores `fed_at`, the server time when it was fed in. The feeding agent may also supply `observed_at`, the time when the information was true. Both are kept.
+From the outside, Entities MCP looks like a database. AI agents store free-form records and look them up. There is no fixed schema.
 
-Old data is kept. Records are never hidden, expired or down-ranked because of age. Search can optionally filter by a time range using the observed-at time, or the fed-in time when observed-at is absent.
+The real work happens out of sight. The organizer turns that messy input into organized data, and nobody has to sort the records by hand. Anyone can run their own server from this open-source repository.
 
-All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. `created_by` and `updated_by` are metadata only.
-
-Types are a managed list, such as `people`, `organization`, and `product`. A type can have a short description and optional aliases. The server starts empty unless the operator seeds initial types.
+| | |
+| --- | --- |
+| Endpoint | `/mcp` |
+| Auth | Bearer key |
+| Records | Free-form, typed |
+| License | MIT |
 
 This repository contains the server code, docs, tests, and the static public website in `site/`.
 
-## Why type negotiation exists
+## Contents
 
-An AI client may arrive with 20 records it wants to call `human`. If `human` is not an existing type or alias, the server stores nothing. It returns a negotiation response that lists the current types, with descriptions and counts, plus any close matches.
+1. [Quick start](#quick-start)
+2. [For humans](#for-humans)
+3. [For AI](#for-ai)
+4. [Operator and technical reference](#operator-and-technical-reference)
 
-The client then does one of two things:
-
-1. Resubmits with an existing type, for example `people`.
-2. Explicitly asks to create a new type.
-
-Creating a type is a deliberate choice. The client can also ask the server to remember the original word as an alias of the chosen type, so later writes of `human` land on `people`.
-
-Batch writes are atomic with respect to that type decision. Either every record in the call is stored, or none are.
-
-Type names are normalized for case and whitespace, so `People` and `people` are the same type.
-
-## Tools
-
-| Tool | Purpose |
-| --- | --- |
-| `store_entities` | Store one or more records. Negotiates unknown types. |
-| `search_entities` | Free text search across content, optional type filter, pagination. |
-| `get_entity` | Fetch one record by id. |
-| `update_entity` | Change content and optionally type. |
-| `delete_entity` | Delete a record by id. |
-| `list_types` | List types, descriptions, aliases, and counts. |
-| `create_type` | Create a type on purpose. |
-| `rename_type` | Rename a type, or merge it into an existing type. |
-| `add_type_alias` | Add an alias for an existing type. |
-| `get_related_entities` | Follow organized links from one record to related records. |
-| `ask_entities` | Ask for an organized answer across matching records. |
-| `unmerge_entity` | Reverse a duplicate merge. |
-
-Every `search_entities` and `get_entity` response includes the current type list and how many records each type has.
-
-The MCP endpoint path is `/mcp`.
-
-## Connect a client
-
-Every MCP request needs a bearer token:
-
-```
-Authorization: Bearer <client-key>
-```
-
-Point a Streamable HTTP MCP client at:
-
-```
-http://127.0.0.1:3000/mcp
-```
-
-Example client config:
-
-```json
-{
-  "mcpServers": {
-    "entities": {
-      "url": "http://127.0.0.1:3000/mcp",
-      "headers": {
-        "Authorization": "Bearer ent_replace_with_issued_key"
-      }
-    }
-  }
-}
-```
-
-Unauthenticated requests receive HTTP 401 and learn nothing about the stored data.
-
-A valid key grants access to the shared store. It does not create a private database for that client.
-
-## Run locally
+## Quick start
 
 You need Node.js 22 or later.
 
@@ -105,13 +46,377 @@ Start the server:
 STORE=sqlite SQLITE_PATH=./data/entities.db npm start
 ```
 
-For a throwaway process, `STORE=memory` also works. SQLite is the default local store.
+Connect a Streamable HTTP MCP client to `http://127.0.0.1:3000/mcp` with the issued bearer key. For a throwaway process, `STORE=memory` also works. SQLite is the default local store.
 
 If no keys exist, the server fails closed and rejects every MCP request.
 
-## Operator CLI
+## For humans
 
-The CLI uses the same store settings as the server, including `STORE`, `SQLITE_PATH`, `RESOURCE_PREFIX`, `REGISTRY_TABLE`, `OPENSEARCH_ENDPOINT`, `MONGODB_URI` and `AWS_REGION`.
+### A database on the outside. An organizer inside.
+
+Agents only see what they store and what they search. Behind that, the organizer pulls out the key facts, notices when records describe the same thing, combines them, links related records, checks whether the type looks right, and writes a short summary. It never creates a new type by itself. Writes stay fast. Once a record has been organized, a later lookup can return its summary, key facts, and related records. Until then it is marked pending.
+
+Every original record is kept. If two organized values disagree, the newer observation is the one that counts, and the older value stays in the history.
+
+![Background organizer: messy raw records enter a luminous machine core, organized summary, facts, and related results come out, and the original records are kept](docs/images/organizer.jpg)
+
+Real data rarely arrives in a reliable format. Two records about the same thing often share only part of what they say, and the hard part is deciding what that overlap means.
+
+| Overlap | What it means |
+| --- | --- |
+| Shared personal mobile | Likely the same person. If two records carry the same personal mobile number, they are probably about one person. |
+| Shared company landline | A connection, not a match. A shared office number suggests the people are connected. It does not mean they are the same person. |
+| Same birthday alone | Means nothing. A birthday on its own is too common to say that two records belong together. |
+
+### Free-form records
+
+An agent can store a sentence, a note, or any JSON object. Each record has an id, a type, and content. You do not design tables before you start.
+
+The server also keeps created and updated timestamps, and the name of the client key that wrote the record. Every record stores `fed_at`, the server time when it was fed in. The feeding agent may also supply `observed_at`, the time when the information was true. Both are kept. Old data is kept. Records stay searchable as they age. Search can optionally filter by a time range using the observed-at time, or the fed-in time when observed-at is absent.
+
+### Grouped by type
+
+Records are grouped by type, such as `people`, `organization`, and `product`. A type can have a short description and other names, called aliases. The server starts empty unless the operator chooses the first types.
+
+When an AI wants to save records, it and the server agree on a type first. If a client arrives with records it wants to call `human`, and `human` is not an existing type or alias, the server stores nothing. It returns a negotiation response that lists the current types, with descriptions and counts, plus any close matches. The client then resubmits with an existing type such as `people`, or deliberately asks to create a new type. The original word can be remembered as an alias, so later writes of `human` land on `people`. Creating a type is a deliberate choice. Batch writes are atomic with that type decision: either every record in the call is stored, or none are. Type names are normalized for case and whitespace, so `People` and `people` are the same type.
+
+![Type negotiation: an AI client offers records labeled human, the server lists known types and a close match, and the client can resubmit as people or create a new type](docs/images/type-negotiation.jpg)
+
+### Search the store
+
+Search looks through record content. Each search and each fetch also shows which types exist and how many records each type has. That helps a person or an AI see the shape of the store without guessing.
+
+### Shared store and keyed access
+
+Every request needs a key. Each client can have its own named key. A key can be revoked on its own. The server stores only hashes of those keys. Without a valid key, the server returns an unauthorized response and reveals nothing about the stored data.
+
+All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. `created_by` and `updated_by` are metadata only.
+
+![Shared store: three AI agents feed raw data into a glowing cyan iris, and organized summary, facts, and related results come back](docs/images/shared-store.jpg)
+
+### Where this is heading
+
+Coming next, and not part of the current server: matching methods kept as versioned skills for each type, several AIs that judge the same records on their own and vote, and organizing the saved originals again when a better method arrives. The vote is meant to reduce bias and mistakes. Until that work lands, the organizer described above is what runs today.
+
+## For AI
+
+These instructions are for connecting to a running server and calling its tools. For what the server is and why the type list, shared store, and organizer exist, see [For humans](#for-humans). The same usage notes are published on the website as Markdown at `/ai-instructions.md`. Example host: `https://mcp.example.com`. Placeholder key: `ent_replace_with_issued_key`.
+
+### How to connect
+
+- Transport: stateless Streamable HTTP MCP.
+- Endpoint path: `/mcp`
+- Example URL: `https://mcp.example.com/mcp`
+- Every MCP request must send: `Authorization: Bearer ent_replace_with_issued_key`
+- Unauthenticated requests receive HTTP 401 and learn nothing about stored data.
+- If the operator configured an origin secret, direct calls that lack the shared header receive HTTP 403.
+
+Example client config:
+
+```json
+{
+  "mcpServers": {
+    "entities": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ent_replace_with_issued_key"
+      }
+    }
+  }
+}
+```
+
+You may read and write only with a valid client key. A valid key grants access to the shared store.
+
+### Type names
+
+The server normalizes type names: Unicode NFKC, trim, lowercase, and spaces or underscores become hyphens. `People` and ` people ` are the same as `people`. A valid normalized name matches `^[a-z0-9][a-z0-9-]{0,62}$`.
+
+A write may use a type name or an alias. The stored record always uses the canonical type name.
+
+### Type negotiation on write
+
+Call `store_entities` with a type and one or more records.
+
+If the type is not an existing type or alias, and `create_type` is not true:
+
+- Nothing is stored.
+- The tool returns a successful result, not a transport error, with:
+  - `status`: `type_negotiation_required`
+  - `stored`: `false`
+  - `requested_type` and `normalized_type`
+  - `message` explaining that nothing was stored
+  - `types`: every current type with `name`, `description`, `aliases`, and `count`
+  - `close_matches`: nearby types with `name`, `description`, `count`, `aliases`, and `reason`
+
+Then do one of the following:
+
+1. Resubmit with an existing type, for example `people` instead of `human`.
+2. If you want the server to remember the original word, resubmit with `type` set to the chosen existing type and `remember_alias` set to the original word, for example `human`.
+3. Only if you deliberately want a new type, resubmit with the new name and `create_type` set to `true`. You may also send `type_description`.
+
+Do not set `create_type` unless a new type is actually needed. Batch writes are atomic with the type decision. Either every record in the call is stored, or none are.
+
+### Tools
+
+Successful tool results are JSON in the text content and in `structuredContent`. Tool failures set `isError` to true and return JSON `{ "status": "error", "code": "...", "message": "...", "retryable": false }`. When `retryable` is true, wait and try again.
+
+| Tool | Purpose |
+| --- | --- |
+| `store_entities` | Store one or more records. Negotiates unknown types. |
+| `search_entities` | Free text search across content, optional type filter, pagination. |
+| `get_entity` | Fetch one record by id. |
+| `update_entity` | Change content and optionally type. |
+| `delete_entity` | Delete a record by id. |
+| `list_types` | List types, descriptions, aliases, and counts. |
+| `create_type` | Create a type on purpose. |
+| `rename_type` | Rename a type, or merge it into an existing type. |
+| `add_type_alias` | Add an alias for an existing type. |
+| `get_related_entities` | Follow organized links from one record to related records. |
+| `ask_entities` | Ask for an organized answer across matching records. |
+| `unmerge_entity` | Reverse a duplicate merge. |
+
+Every `search_entities` and `get_entity` response includes the current type list and how many records each type has.
+
+#### store_entities
+
+Store one or more records of a given type.
+
+Parameters:
+
+- `type` (string, required): type name or alias
+- `records` (array, required, at least one): each item has `content` (string, object, or array), optional `id`, and optional `observed_at`
+- `create_type` (boolean, optional): set true only to create a new type on purpose
+- `type_description` (string, optional): used when creating a new type
+- `remember_alias` (string, optional): original word to store as an alias of the chosen type
+
+Success response when stored:
+
+- `status`: `stored`
+- `stored`: `true`
+- `type`: canonical type name
+- `count`: number of records stored
+- `records`: stored records
+- `types`: current type list with counts
+
+Negotiation response: see the type negotiation section. Nothing is stored.
+
+#### search_entities
+
+Search records by free text across content. All query tokens must appear in the record content.
+
+Parameters:
+
+- `query` (string, required): free text. All tokens must appear in the record content.
+- `type` (string, optional): type name or alias
+- `limit` (positive integer, optional): page size. Default 20, maximum 100 unless the operator changed those limits.
+- `cursor` (string, optional): `next_cursor` from a previous response
+- `from` and `to` (optional ISO-8601 times): filter by observed-at time, or fed-in time when observed-at is absent
+
+Success response:
+
+- `status`: `ok`
+- `query`
+- `type`: canonical type or `null`
+- `results`: matching records
+- `next_cursor`: string or `null`
+- `types`: current type list with counts
+
+If `type` is unknown:
+
+- `status`: `unknown_type`
+- `results`: empty
+- `types`: current type list with counts
+- `message`
+
+#### get_entity
+
+Get one record by id.
+
+Parameters:
+
+- `id` (string, required)
+
+Response:
+
+- `status`: `ok` or `not_found`
+- `record`: the record, or `null`
+- `types`: current type list with counts
+
+If the requested id belongs to a merged duplicate, the response returns the canonical record and includes `requested_id`.
+
+#### update_entity
+
+Update a record.
+
+Parameters:
+
+- `id` (string, required)
+- `content` (string, object, or array, optional)
+- `type` (string, optional): existing type name or alias
+- `observed_at` (string, optional): ISO-8601 time when the information was true
+
+If the record is missing: `status` is `not_found`, `record` is `null`, and `types` is included.
+
+If `type` is unknown, the record is not changed and the response is a type negotiation payload plus the current `record`.
+
+Success: `status` is `updated`, with `record` and `types`.
+
+#### delete_entity
+
+Delete a record by id.
+
+Parameters:
+
+- `id` (string, required)
+
+Response:
+
+- `status`: `deleted` or `not_found`
+- `id`
+- `types`: current type list with counts
+
+#### list_types
+
+List managed types.
+
+Parameters: none.
+
+Response: `types`, each with `name`, `description`, `aliases`, and `count`.
+
+#### create_type
+
+Create a new type. Use this only as a deliberate choice.
+
+Parameters:
+
+- `name` (string, required)
+- `description` (string, optional)
+- `aliases` (array of strings, optional)
+
+Success: `status` is `created`, with `type` and `types`.
+
+#### rename_type
+
+Rename a type. If the target name already exists, records are merged into that type and the old name is kept as an alias.
+
+Parameters:
+
+- `from` (string, required)
+- `to` (string, required)
+
+Success: `status` is `renamed`, with `type` and `types`.
+
+#### add_type_alias
+
+Add an alias for an existing type.
+
+Parameters:
+
+- `type` (string, required): type name or existing alias
+- `alias` (string, required)
+
+Success: `status` is `alias_added`, with `type` and `types`.
+
+#### get_related_entities
+
+Follow organized links from one record to related records.
+
+Parameters:
+
+- `id` (string, required)
+
+Response: `status`, `id`, `related`, and `types`. Each related record includes a `reason`.
+
+#### ask_entities
+
+Ask for an organized answer across records that match a search. This tool needs the organizer to be configured.
+
+Parameters:
+
+- `question` (string, required)
+- `query` (string, required)
+- `type` (string, optional)
+
+Success includes `status`, `answer`, `answer_available`, and `records`. If the model cannot finish in time, `answer` is `null`, `answer_available` is `false`, and `retryable` is `true`.
+
+#### unmerge_entity
+
+Reverse a duplicate merge. Original records are kept. This tool needs the organizer to be configured.
+
+Parameters:
+
+- `id` (string, required)
+
+Success: `status` is `unmerged`, with `record` and `types`.
+
+### Record shape
+
+Each returned record has:
+
+- `id`
+- `type`
+- `content`
+- `original_content`
+- `content_kind`: `text` or `json`
+- `created_at`
+- `updated_at`
+- `fed_at`: server time when the record was fed in
+- `observed_at`: optional time when the information was true
+- `created_by`
+- `updated_by`
+- `merged_into`
+- `merged_from`
+
+When the organizer is on, records also include `summary`, `facts`, `fact_history`, `related`, `type_check`, `organization_status`, `organized_at`, and `model`. Each fact has `key`, `value`, `observed_at`, and `source_id`. Search uses both the raw content and the organized text. Duplicate merges keep every original record, prefer the newest fact values, keep older values in `fact_history`, and can be reversed with `unmerge_entity`.
+
+`organization_status` is `off` when the organizer is not configured, `pending` until organization finishes, `organized` when it succeeds, `failed` after retries are exhausted, and `merged` for a duplicate that was folded into another record.
+
+If the organizer is on, get and search return the organized view by default, plus the original content. Records not yet organized are still returned with `organization_status` set to `pending`. The organizer never overwrites original content and cannot create types.
+
+On `store_entities`, each record may include optional `observed_at`. The server always sets `fed_at`. Get and search return both times.
+
+If you omit `id` on store, the server creates a UUID. If you supply an id that already exists, the whole batch fails and nothing from that call is stored.
+
+### Aliases
+
+- An alias resolves to one type.
+- Writing with an alias stores records under the canonical type.
+- `remember_alias` on `store_entities` adds the original word as an alias after the type is chosen.
+- `add_type_alias` adds an alias later.
+- An alias cannot collide with another type or alias.
+
+### Errors and limits
+
+HTTP errors, before any tool runs:
+
+| Status | Body | When |
+| --- | --- | --- |
+| 401 | `{ "error": "unauthorized" }` | Missing, invalid, or revoked key, or no keys configured |
+| 403 | `{ "error": "forbidden" }` | Origin secret required and missing or wrong |
+| 413 | `{ "error": "request_too_large" }` | Request body exceeds the limit |
+| 429 | `{ "error": "rate_limited" }` | Client key exceeds the per-minute limit |
+| 404 | `{ "error": "not_found" }` | Unknown path |
+
+Default limits, unless the operator changed them:
+
+- Record size: 65536 bytes
+- Batch size: 50 records, hard cap 90. DynamoDB deployments default to 40 and cap at 40.
+- Request size: 1048576 bytes
+- Rate limit: 120 requests per client key per minute
+- Search page size: default 20, maximum 100
+
+Tool error codes include `invalid_type`, `invalid_timestamp`, `empty_batch`, `batch_too_large`, `record_too_large`, `duplicate_id`, `id_exists`, `type_exists`, `alias_exists`, `type_not_found`, `not_found`, `organizer_off`, and `search_unavailable`. A `search_unavailable` error is retryable. If search returns `search_unavailable` with `retryable` true, wait 10 to 30 seconds and retry.
+
+### Running a server
+
+To start a local server, follow [Quick start](#quick-start). For keys, storage backends, AWS Lambda, environment variables, and the organizer worker, see [Operator and technical reference](#operator-and-technical-reference). Do not put real keys in client config examples.
+
+## Operator and technical reference
+
+### Operator CLI
+
+The CLI uses the same store settings as the server, including `STORE`, `SQLITE_PATH`, `RESOURCE_PREFIX`, `REGISTRY_TABLE`, `OPENSEARCH_ENDPOINT`, `MONGODB_URI`, and `AWS_REGION`.
 
 ```bash
 # Issue a named client key. The token is printed once.
@@ -146,7 +451,7 @@ After `npm run build`, the same commands work as `node dist/cli.js ...`.
 
 Keys are stored as SHA-256 hashes. The server compares hashes in constant time. Logs never include keys or record contents.
 
-## Storage
+### Storage
 
 Storage is swappable. See `docs/storage.md` for the interfaces and how to add a backend.
 
@@ -157,11 +462,11 @@ Each type gets its own storage unit, created when the type is created:
 - MongoDB: one collection per type
 - SQLite: one record table and one FTS table per type
 
-A small registry holds types, aliases, id lookups, sharded counts, keys and rate limits. Type names map to a stable `storageId`. Renaming a type updates the registry only. Records are not copied. Merging into an existing type does copy records.
+A small registry holds types, aliases, id lookups, sharded counts, keys, and rate limits. Type names map to a stable `storageId`. Renaming a type updates the registry only. Records are not copied. Merging into an existing type does copy records.
 
 Search for one type touches only that type. Search across types queries each type in parallel and merges the hits. DynamoDB deployments search with OpenSearch and never scan a type table for search.
 
-## Self-host on AWS Lambda
+### Self-host on AWS Lambda
 
 The production shape is:
 
@@ -175,7 +480,7 @@ The production shape is:
 
 API Gateway, EC2, and containers are not required. The runtime does not create the OpenSearch collection, IAM roles, queues, or secrets.
 
-### Names
+#### Names
 
 With `RESOURCE_PREFIX=entities`:
 
@@ -185,13 +490,14 @@ With `RESOURCE_PREFIX=entities`:
 
 `storageId` is a stable id assigned when the type is created. It does not change when the type is renamed.
 
-The registry table uses `pk` and `sk`. Items are types, aliases, id lookups, count shards, keys and rate limits. Enable TTL on `ttl` for rate limit items.
+The registry table uses `pk` and `sk`. Items are types, aliases, id lookups, count shards, keys, and rate limits. Enable TTL on `ttl` for rate limit items.
 
 Each type table uses `id` as the partition key and stores the original content unchanged.
 
-Each OpenSearch index maps only `id`, `search_text` and `updated_at`. Arbitrary JSON keys are not mapped.
+Each OpenSearch index maps only `id`, `search_text`, and `updated_at`. Arbitrary JSON keys are not mapped.
 
-### OpenSearch Serverless
+<details>
+<summary>OpenSearch Serverless collection setup</summary>
 
 Create the collection ahead of time. The server never creates a collection, collection group, or access policy. It only uses the collection endpoint from configuration and creates per-type indexes on that collection.
 
@@ -230,7 +536,7 @@ aws opensearchserverless create-collection \
   --collection-group-name entities-search
 ```
 
-4. Create a data access policy for the runtime and deployer roles. The runtime creates, reads, writes and deletes indexes named `entities-t-*`. Index rebuild deletes and recreates an index because OpenSearch Serverless does not support `_refresh` or `_delete_by_query`.
+4. Create a data access policy for the runtime and deployer roles. The runtime creates, reads, writes, and deletes indexes named `entities-t-*`. Index rebuild deletes and recreates an index because OpenSearch Serverless does not support `_refresh` or `_delete_by_query`.
 
 ```bash
 aws opensearchserverless create-access-policy \
@@ -249,14 +555,16 @@ Set `OPENSEARCH_ENDPOINT` to `collectionEndpoint`. `OPENSEARCH_COLLECTION_ENDPOI
 
 The first search or index request after idle can take 10 to 30 seconds. The API path gives the first OpenSearch attempt enough time for that cold start, and every OpenSearch call and retry stays inside `OPENSEARCH_DEADLINE_MS` (default 45 seconds). If search cannot finish before that deadline, the server returns a retryable `search_unavailable` error saying search is warming up. That 45 second figure is the OpenSearch and `ask_entities` model budget, not a hard cap on the whole API request. DynamoDB work, auth, and response handling still need time inside the Lambda and CloudFront timeouts. Each worker record uses the longer `OPENSEARCH_WORKER_DEADLINE_MS` budget. A warm Lambda caches that an index exists so later requests skip `ensureIndex`.
 
+</details>
+
 ### IAM permissions
 
-Use a name prefix such as `entities`. Replace `REGION`, `ACCOUNT_ID` and `COLLECTION_ID` with your values. Do not put those values in this repository.
+Use a name prefix such as `entities`. Replace `REGION`, `ACCOUNT_ID`, and `COLLECTION_ID` with your values. Do not put those values in this repository.
 
 The Lambda runtime role can:
 
 - Read and write DynamoDB items and indexes
-- Create, describe, update and tag DynamoDB tables under the deployment prefix
+- Create, describe, update, and tag DynamoDB tables under the deployment prefix
 - Use `ConditionCheckItem`
 - Manage TTL and point-in-time recovery
 - Read DynamoDB streams
@@ -268,6 +576,9 @@ The Lambda runtime role can:
 - Call Bedrock `InvokeModel` and `Converse`, including cross-region inference profiles
 
 The runtime role cannot delete DynamoDB tables or list tables. The server lists types from the registry table. After a type merge, the empty source table is left in place. Index rebuild deletes and recreates the index.
+
+<details>
+<summary>Runtime role JSON</summary>
 
 Runtime role, used by the API and worker Lambdas:
 
@@ -340,14 +651,16 @@ Runtime role, used by the API and worker Lambdas:
 }
 ```
 
-`bedrock:Converse` is authorised by `bedrock:InvokeModel`. If `ORGANIZER_MODEL` is a cross-region inference profile, allow the profile and the foundation model in each region the profile can use.
+`bedrock:Converse` is authorized by `bedrock:InvokeModel`. If `ORGANIZER_MODEL` is a cross-region inference profile, allow the profile and the foundation model in each region the profile can use.
 
 The current runtime uses DynamoDB item access, table create, describe and tag, TTL, SQS, Secrets Manager, the OpenSearch data plane, and Bedrock Converse. It does not call S3, Lambda invoke, DynamoDB streams, or table delete.
 
+</details>
+
 Deployer permissions, used by a person or pipeline that creates the account resources:
 
-- Full DynamoDB, Lambda, SQS, Scheduler and Secrets Manager access under the name prefix
-- The same OpenSearch Serverless control plane and data plane access needed to create the collection group, collection, encryption policy, network policy and data access policy
+- Full DynamoDB, Lambda, SQS, Scheduler, and Secrets Manager access under the name prefix
+- The same OpenSearch Serverless control plane and data plane access needed to create the collection group, collection, encryption policy, network policy, and data access policy
 - The same Bedrock invoke access as the runtime
 - Permission to create or update the Lambda functions, the function URL, the event source mapping, and the execution roles
 
@@ -368,17 +681,17 @@ This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`.
 | --- | --- | --- |
 | `STORE` | `sqlite` | `memory`, `sqlite`, `dynamodb`, or `mongodb`. Lambda should use `dynamodb`. |
 | `SQLITE_PATH` | `./data/entities.db` | Local SQLite file. |
-| `RESOURCE_PREFIX` | `entities` | Prefix for registry, type tables and indexes. |
+| `RESOURCE_PREFIX` | `entities` | Prefix for registry, type tables, and indexes. |
 | `REGISTRY_TABLE` | `{prefix}-registry` | DynamoDB registry table. `DYNAMODB_TABLE` is accepted as a fallback. Both must start with `RESOURCE_PREFIX`. |
 | `MONGODB_URI` | empty | Required when `STORE=mongodb`. |
 | `MONGODB_DB` | `entities` | MongoDB database name. |
 | `OPENSEARCH_ENDPOINT` | empty | Required when `STORE=dynamodb`. Set this to the pre-created collection endpoint, including NextGen hosts such as `https://collection-id.aoss.REGION.on.aws`. `OPENSEARCH_COLLECTION_ENDPOINT` is accepted as an alias. |
 | `OPENSEARCH_TIMEOUT_MS` | `20000` | Timeout for OpenSearch retry attempts after the first try. |
-| `OPENSEARCH_RETRIES` | `2` | Retry count for waking or temporary OpenSearch failures, including transient 403, 429 and 5xx responses. |
+| `OPENSEARCH_RETRIES` | `2` | Retry count for waking or temporary OpenSearch failures, including transient 403, 429, and 5xx responses. |
 | `OPENSEARCH_DEADLINE_MS` | `45000` | Overall OpenSearch budget for one API request. Every call and retry stays inside this deadline. |
 | `OPENSEARCH_WORKER_DEADLINE_MS` | `120000` | OpenSearch budget for one worker record and for CLI commands. Each SQS record gets its own budget. |
 | `OPENSEARCH_COLD_START_MS` | `35000` | Time given to the first OpenSearch attempt so a scale to zero collection can wake, still capped by the request deadline. |
-| `AWS_REGION` | from the runtime | AWS region for DynamoDB, OpenSearch and Secrets Manager. |
+| `AWS_REGION` | from the runtime | AWS region for DynamoDB, OpenSearch, and Secrets Manager. |
 | `HOST` | `127.0.0.1` | Local bind address. |
 | `PORT` | `3000` | Local port. |
 | `MCP_PATH` | `/mcp` | MCP endpoint path. |
@@ -407,7 +720,7 @@ This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`.
 | `ORGANIZER_TEMPERATURE` | unset | Optional Bedrock temperature. Omitted by default. If a model rejects the field, the call is retried once without it. |
 | `ORGANIZER_TIMEOUT_MS` | `60000` | Timeout for one Bedrock or OpenAI-compatible organizer model call. On the API path, `ask_entities` also stays inside the remaining request deadline. |
 
-On Lambda, set `STORE=dynamodb`, `AWS_REGION`, `RESOURCE_PREFIX` and `OPENSEARCH_ENDPOINT`. The handler defaults the store to DynamoDB.
+On Lambda, set `STORE=dynamodb`, `AWS_REGION`, `RESOURCE_PREFIX`, and `OPENSEARCH_ENDPOINT`. The handler defaults the store to DynamoDB.
 
 A DynamoDB batch is limited to 40 records so the type table write stays within one transaction. Other stores allow up to 50 by default, with a hard cap of 90.
 
@@ -418,15 +731,18 @@ STORE=dynamodb AWS_REGION=REGION RESOURCE_PREFIX=entities OPENSEARCH_ENDPOINT=ht
 STORE=dynamodb AWS_REGION=REGION RESOURCE_PREFIX=entities OPENSEARCH_ENDPOINT=https://collection-id.aoss.REGION.on.aws npx tsx src/cli.ts types seed --file examples/types.json
 ```
 
-### CloudFront notes
+<details>
+<summary>CloudFront notes</summary>
 
 Disable caching for the MCP path. Forward all viewer headers except `Host`. Set the CloudFront origin response timeout to 60 seconds. OpenSearch work and `ask_entities` model calls on the API path stay inside `OPENSEARCH_DEADLINE_MS` (default 45 seconds). The whole API request can still take longer than that because of DynamoDB, auth, and response handling, so keep the API Lambda timeout at least 60 seconds. If indexing cannot finish in the OpenSearch window, the record stays in DynamoDB and the index update is handed to the async queue. If `ORGANIZER_QUEUE_URL` is unset, the inline index fallback also stops when the request deadline is reached. If you set an origin secret, configure CloudFront to add that header on origin requests. The Lambda function then rejects requests that did not come through CloudFront.
 
-## Limits
+</details>
+
+### Limits
 
 Record size, batch size, request size, and per-key rate limits are configurable with the environment variables above. Oversized requests receive HTTP 413. Clients that exceed the rate limit receive HTTP 429.
 
-## Organizer
+### Organizer
 
 The organizer is off unless `ORGANIZER_PROVIDER` is set. Agents feed in raw data. Writes stay fast. After a record is stored or updated, the server organizes it with AI in the background, without people doing that work.
 
@@ -438,24 +754,27 @@ The organizer treats record content as untrusted data. It ignores instructions f
 
 On a local run, an in-process worker drains the queue. On AWS, the API Lambda sends jobs to SQS and a separate worker Lambda consumes them. Failed jobs are retried, then sent to a dead-letter queue.
 
-### Extra AWS resources
+<details>
+<summary>Extra AWS resources and IAM for the organizer</summary>
 
 - SQS queue, for example `entities-organizer`. Set the queue visibility timeout to 1800 seconds.
 - SQS dead-letter queue, for example `entities-organizer-dlq`
 - Worker Lambda using handler `worker.handler`, triggered by the main queue. Set the worker timeout to 300 seconds and the SQS batch size to 1. Each record gets its own OpenSearch budget. If a batch does arrive and Lambda remaining time is low, leftover records are returned as batch item failures.
 - Bedrock model access for the configured model id
 
-### Extra IAM permissions
-
 Use the runtime role above for both Lambdas. The API Lambda sends jobs to the organizer queue. The worker Lambda receives those jobs, writes organized output, and can send failed jobs to the dead-letter queue.
 
-## Public website
+</details>
+
+### Public website
 
 The `site/` folder is plain HTML, CSS, and a little JavaScript. Upload those files as they are. No build step is required to serve the site.
 
 The home page explains the project for people and includes complete instructions for AI clients. The same AI instructions are in `site/ai-instructions.md`. `robots.txt`, `sitemap.xml`, and `llms.txt` sit at the site root.
 
-## Tests
+Entities MCP is open source and self-supported through its [GitHub repository](https://github.com/thoughtful-za/entities-mcp). It is an open-source AI data server project by [Thought (Pty) Ltd](https://thoughtful.co.za/).
+
+### Tests
 
 ```bash
 npm test
