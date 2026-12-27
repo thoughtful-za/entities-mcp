@@ -1,6 +1,6 @@
 # Entities MCP
 
-Entities MCP. AI Server for Organized Data. Zero Human Involvement
+Entities MCP: the AI server that organizes your data, with zero human involvement.
 
 Agents feed in raw data. The server organises it with AI, without people doing that work.
 

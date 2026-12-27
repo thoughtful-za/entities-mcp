@@ -9,8 +9,10 @@ const robots = readFileSync(new URL("../site/robots.txt", import.meta.url), "utf
 const sitemap = readFileSync(new URL("../site/sitemap.xml", import.meta.url), "utf8");
 const llms = readFileSync(new URL("../site/llms.txt", import.meta.url), "utf8");
 const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
-const tagline = "Entities MCP. AI Server for Organized Data. Zero Human Involvement";
+const tagline = "Entities MCP: the AI server that organizes your data, with zero human involvement.";
+const siteLine = "The AI server that organizes your data, with zero human involvement.";
 const taglinePattern = tagline.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const siteLinePattern = siteLine.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 function toolNames(): string[] {
   return [...mcpSource.matchAll(/server\.registerTool\(\s*"([^"]+)"/g)].map((match) => match[1]);
@@ -38,9 +40,11 @@ describe("public site", () => {
     assert.match(html, /id="ai"/);
     assert.match(html, /rel="canonical" href="https:\/\/entitiesmcp.com\/"/);
     assert.match(html, new RegExp(`<title>${taglinePattern}</title>`));
-    assert.match(html, new RegExp(`<meta name="description" content="${taglinePattern}`));
-    assert.match(html, new RegExp(`<meta property="og:description" content="${taglinePattern}`));
-    assert.match(html, new RegExp(`<h1>${taglinePattern}</h1>`));
+    assert.match(html, new RegExp(`<meta name="description" content="${taglinePattern}">`));
+    assert.match(html, new RegExp(`<meta property="og:description" content="${taglinePattern}">`));
+    assert.match(html, /<h1>Entities MCP<\/h1>/);
+    assert.match(html, new RegExp(`<p class="tagline">${siteLinePattern}</p>`));
+    assert.equal(html.includes("organizes"), true);
     assert.equal(readme.startsWith(`# Entities MCP\n\n${tagline}`), true);
     assert.equal(llms.startsWith(`# Entities MCP\n\n${tagline}`), true);
     for (const text of [html, markdown, llms, robots, readme]) {
