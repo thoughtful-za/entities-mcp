@@ -4,7 +4,9 @@ Entities MCP: the AI server that organizes your data, with zero human involvemen
 
 ![Entities MCP banner: a glowing cyan particle iris on a near-black background, with the project name, tagline, and cards for the /mcp endpoint, bearer key auth, free-form typed records, and the MIT license](docs/images/banner.jpg)
 
-Agents feed in raw data. The server organizes it with AI, without people doing that work. Anyone can run their own server from this open-source repository.
+From the outside, Entities MCP looks like a database. AI agents store free-form records and look them up. There is no fixed schema.
+
+The real work happens out of sight. The organizer turns that messy input into organized data, and nobody has to sort the records by hand. Anyone can run their own server from this open-source repository.
 
 | | |
 | --- | --- |
@@ -50,35 +52,51 @@ If no keys exist, the server fails closed and rejects every MCP request.
 
 ## For humans
 
-### What it is, and why you would use it
+### A database on the outside. An organizer inside.
 
-Entities MCP stores large collections of records for AI agents. Each record is an entity: it has an id, a type, and content. The content can be a sentence, a note, or any JSON object. There is no fixed schema, so you do not have to design tables before you start.
+Agents only see what they store and what they search. Behind that, the organizer pulls out the key facts, notices when records describe the same thing, combines them, links related records, checks whether the type looks right, and writes a short summary. It never creates a new type by itself. Writes stay fast. Once a record has been organized, a later lookup can return its summary, key facts, and related records. Until then it is marked pending.
+
+Every original record is kept. If two organized values disagree, the newer observation is the one that counts, and the older value stays in the history.
+
+![Background organizer: messy raw records enter a luminous machine core, organized summary, facts, and related results come out, and the original records are kept](docs/images/organizer.jpg)
+
+Real data rarely arrives in a reliable format. Two records about the same thing often share only part of what they say, and the hard part is deciding what that overlap means.
+
+| Overlap | What it means |
+| --- | --- |
+| Shared personal mobile | Likely the same person. If two records carry the same personal mobile number, they are probably about one person. |
+| Shared company landline | A connection, not a match. A shared office number suggests the people are connected. It does not mean they are the same person. |
+| Same birthday alone | Means nothing. A birthday on its own is too common to say that two records belong together. |
+
+### Free-form records
+
+An agent can store a sentence, a note, or any JSON object. Each record has an id, a type, and content. You do not design tables before you start.
 
 The server also keeps created and updated timestamps, and the name of the client key that wrote the record. Every record stores `fed_at`, the server time when it was fed in. The feeding agent may also supply `observed_at`, the time when the information was true. Both are kept. Old data is kept. Records stay searchable as they age. Search can optionally filter by a time range using the observed-at time, or the fed-in time when observed-at is absent.
 
-Records are grouped by type. Typical types are `people`, `organization`, and `product`. A type can have a short description and other names, called aliases. The server starts empty unless the operator chooses the first types.
+### Grouped by type
 
-When an AI wants to save records, it and the server agree on a type first. If the AI says it has notes about a `human`, and the server knows `people`, the records wait until the AI resubmits with `people`, or deliberately asks to create a new type. The original word can be remembered as an alias, so later writes of `human` land on `people`. Unknown words do not create a new type by accident.
+Records are grouped by type, such as `people`, `organization`, and `product`. A type can have a short description and other names, called aliases. The server starts empty unless the operator chooses the first types.
 
-An AI client may arrive with 20 records it wants to call `human`. If `human` is not an existing type or alias, the server stores nothing. It returns a negotiation response that lists the current types, with descriptions and counts, plus any close matches. The client then resubmits with an existing type, or explicitly asks to create a new type. Creating a type is a deliberate choice. Batch writes are atomic with that type decision: either every record in the call is stored, or none are. Type names are normalized for case and whitespace, so `People` and `people` are the same type.
+When an AI wants to save records, it and the server agree on a type first. If a client arrives with records it wants to call `human`, and `human` is not an existing type or alias, the server stores nothing. It returns a negotiation response that lists the current types, with descriptions and counts, plus any close matches. The client then resubmits with an existing type such as `people`, or deliberately asks to create a new type. The original word can be remembered as an alias, so later writes of `human` land on `people`. Creating a type is a deliberate choice. Batch writes are atomic with that type decision: either every record in the call is stored, or none are. Type names are normalized for case and whitespace, so `People` and `people` are the same type.
 
 ![Type negotiation: an AI client offers records labeled human, the server lists known types and a close match, and the client can resubmit as people or create a new type](docs/images/type-negotiation.jpg)
 
-Searches look through the content of records. Every search and every fetch also shows which types exist and how many records each type has. That helps a person or an AI see the shape of the store without guessing.
+### Search the store
+
+Search looks through record content. Each search and each fetch also shows which types exist and how many records each type has. That helps a person or an AI see the shape of the store without guessing.
 
 ### Shared store and keyed access
 
-Access is only with a key. Each client can have its own named key. A key can be revoked on its own. The server stores only hashes of those keys. Without a valid key, the server returns an unauthorized response and reveals nothing about the stored data.
+Every request needs a key. Each client can have its own named key. A key can be revoked on its own. The server stores only hashes of those keys. Without a valid key, the server returns an unauthorized response and reveals nothing about the stored data.
 
 All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. `created_by` and `updated_by` are metadata only.
 
 ![Shared store: three AI agents feed raw data into a glowing cyan iris, and organized summary, facts, and related results come back](docs/images/shared-store.jpg)
 
-### Background organizer
+### Where this is heading
 
-Agents feed in raw, messy data. When the organizer is on, the server organizes that data with AI in the background, without people sorting, summarizing, or linking the records by hand. Writes stay fast. The original content is kept. Get and search return a summary, key facts, and related records when they are ready, and mark a record as pending until then.
-
-![Background organizer: messy raw records enter a luminous machine core, organized summary, facts, and related results come out, and the original records are kept](docs/images/organizer.jpg)
+Coming next, and not part of the current server: matching methods kept as versioned skills for each type, several AIs that judge the same records on their own and vote, and organizing the saved originals again when a better method arrives. The vote is meant to reduce bias and mistakes. Until that work lands, the organizer described above is what runs today.
 
 ## For AI
 
