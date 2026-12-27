@@ -1,23 +1,10 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { EMBEDDED_SKILL_MARKDOWN } from "./embedded-skills.js";
 import type { CanonicalFactDef, LoadedSkill, SkillRules } from "./skill-types.js";
 
 const SPEC_VERSION = "1.0.0";
-
-function skillDirs(): string[] {
-  const here = dirname(fileURLToPath(import.meta.url));
-  return [
-    process.env.ORGANIZER_SKILLS_DIR,
-    join(here, "skills"),
-    join(here, "..", "skills"),
-    join(here, "..", "organizer", "skills"),
-    join(process.cwd(), "src", "organizer", "skills"),
-    join(process.cwd(), "dist", "organizer", "skills"),
-    join(process.cwd(), "skills"),
-  ].filter((value): value is string => Boolean(value));
-}
 
 function parseHeader(raw: string): { header: Record<string, string>; body: string } {
   const match = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
@@ -69,6 +56,21 @@ function readSkillFile(path: string): LoadedSkill | null {
   return loadSkillMarkdown(readFileSync(path, "utf8"));
 }
 
+function loadEmbeddedSkills(): LoadedSkill[] {
+  return EMBEDDED_SKILL_MARKDOWN.map((raw) => loadSkillMarkdown(raw)).filter((skill): skill is LoadedSkill => Boolean(skill));
+}
+
+function loadSkillsFromDir(dir: string): LoadedSkill[] {
+  if (!existsSync(dir)) return [];
+  const loaded: LoadedSkill[] = [];
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".md")) continue;
+    const skill = readSkillFile(join(dir, name));
+    if (skill) loaded.push(skill);
+  }
+  return loaded;
+}
+
 export function parseSkillRules(skillId: string, raw: string): SkillRules | undefined {
   const match = raw.match(/```json\s*([\s\S]*?)```/);
   if (!match) return undefined;
@@ -109,14 +111,10 @@ let cached: LoadedSkill[] | null = null;
 export function loadShippedSkills(): LoadedSkill[] {
   if (cached) return cached;
   const found = new Map<string, LoadedSkill>();
-  for (const dir of skillDirs()) {
-    if (!existsSync(dir)) continue;
-    for (const name of readdirSync(dir)) {
-      if (!name.endsWith(".md")) continue;
-      const skill = readSkillFile(join(dir, name));
-      if (skill && !found.has(skill.id)) found.set(skill.id, skill);
-    }
-    if (found.size > 0) break;
+  for (const skill of loadEmbeddedSkills()) found.set(skill.id, skill);
+  const overrideDir = process.env.ORGANIZER_SKILLS_DIR;
+  if (overrideDir) {
+    for (const skill of loadSkillsFromDir(overrideDir)) found.set(skill.id, skill);
   }
   cached = [...found.values()];
   return cached;

@@ -2,6 +2,10 @@ import type { Context, SQSEvent, SQSBatchResponse, SQSRecord } from "aws-lambda"
 import { loadConfig, type AppConfig } from "./config.js";
 import { log, setLogLevel } from "./log.js";
 import { createOrganizer, type OrganizerEngine } from "./organizer/index.js";
+import { loadShippedSkills } from "./organizer/skills.js";
+
+export { loadShippedSkills };
+import { MemoryStore } from "./store/memory.js";
 import { createStore } from "./store/index.js";
 import { runWithSearchDeadline } from "./store/opensearch-deadline.js";
 import type { Store } from "./store/types.js";
@@ -141,4 +145,39 @@ export async function handler(event: SQSEvent | { kind?: string }, context?: Con
   } finally {
     await store.close();
   }
+}
+
+export async function smokeOrganize(): Promise<{ skills: string[]; status: string | undefined; organized: boolean }> {
+  const skills = loadShippedSkills().map((skill) => skill.id);
+  const store = new MemoryStore();
+  await store.createType({ name: "people", description: "A person" });
+  const config = loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 20, logLevel: "error" });
+  const organizer = createOrganizer(store, config);
+  if (!organizer) throw new Error("Organizer is off");
+  const now = new Date().toISOString();
+  await store.storeBatch({
+    typeName: "people",
+    records: [
+      {
+        id: "smoke-1",
+        type: "people",
+        content: { name: "Smoke Person", mobile: "082 555 0199" },
+        contentKind: "json",
+        searchText: "smoke person",
+        createdAt: now,
+        updatedAt: now,
+        fedAt: now,
+        createdBy: "smoke",
+        updatedBy: "smoke",
+      },
+    ],
+  });
+  await organizer.organizeOne("smoke-1");
+  const record = await store.getEntity("smoke-1");
+  await store.close();
+  return {
+    skills,
+    status: record?.organizationStatus,
+    organized: Boolean(record?.organized?.skillId),
+  };
 }

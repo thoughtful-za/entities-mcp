@@ -16,12 +16,16 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/copy-skills.mjs",
+    "embed:skills": "node scripts/embed-skills.mjs",
+    "build": "node scripts/embed-skills.mjs && tsc -p tsconfig.json && node scripts/copy-skills.mjs",
     "build:lambda": "node scripts/build-lambda.mjs",
+    "smoke:lambda": "node scripts/smoke-lambda.mjs",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
     "cli": "tsx src/cli.ts",
+    "pretest": "node scripts/embed-skills.mjs",
     "test": "tsx --test test/**/*.test.ts",
+    "pretypecheck": "node scripts/embed-skills.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

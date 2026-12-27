@@ -2,11 +2,15 @@ import { cpSync, mkdirSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import * as esbuild from "esbuild";
 
+const embed = spawnSync(process.execPath, ["scripts/embed-skills.mjs"], { stdio: "inherit" });
+if (embed.status !== 0) {
+  throw new Error("embed skills failed");
+}
+
 rmSync("dist/lambda", { recursive: true, force: true });
 mkdirSync("dist/lambda", { recursive: true });
 
-await esbuild.build({
-  entryPoints: ["src/lambda.ts", "src/worker.ts"],
+const shared = {
   bundle: true,
   platform: "node",
   target: "node22",
@@ -19,8 +23,21 @@ await esbuild.build({
   banner: {
     js: "/* Entities MCP Lambda handlers */",
   },
+};
+
+await esbuild.build({
+  ...shared,
+  entryPoints: ["src/lambda.ts"],
   footer: {
     js: "module.exports = { handler };",
+  },
+});
+
+await esbuild.build({
+  ...shared,
+  entryPoints: ["src/worker.ts"],
+  footer: {
+    js: "module.exports = { handler, loadShippedSkills, smokeOrganize };",
   },
 });
 
