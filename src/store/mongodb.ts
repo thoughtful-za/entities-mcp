@@ -2,7 +2,7 @@ import { MongoClient, type Db } from "mongodb";
 import { AppError } from "../errors.js";
 import { decodeCursor, encodeCursor, tokenizeQuery } from "../normalize.js";
 import { recordTime } from "../time.js";
-import type { EntityRecord, KeyRecord, SearchQuery } from "../types.js";
+import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery } from "../types.js";
 import { CompositeStore } from "./facade.js";
 import type { IdLocation, RecordStorage, Registry, SearchHitResult, SearchIndex, TypeStorageInfo } from "./interfaces.js";
 import { COUNT_SHARDS, countShard, typeCollectionName } from "./names.js";
@@ -134,7 +134,8 @@ class MongoRegistry implements Registry {
   }
 
   async findKeyByHash(hash: string): Promise<KeyRecord | null> {
-    return this.keys().findOne({ hash }, { projection: { _id: 0 } });
+    const item = await this.keys().findOne({ hash }, { projection: { _id: 0 } });
+    return item ? normalizeKeyRecord(item) : null;
   }
 
   async hasActiveKeys(): Promise<boolean> {
@@ -159,16 +160,23 @@ class MongoRegistry implements Registry {
   }
 
   async listKeys(): Promise<KeyRecord[]> {
-    return this.keys().find({}, { projection: { _id: 0 } }).sort({ name: 1 }).toArray();
+    const items = await this.keys().find({}, { projection: { _id: 0 } }).sort({ name: 1 }).toArray();
+    return items.map((item) => normalizeKeyRecord(item));
   }
 
   async putKey(record: KeyRecord): Promise<void> {
-    await this.keys().updateOne({ name: record.name }, { $set: record }, { upsert: true });
+    const stored = normalizeKeyRecord(record);
+    await this.keys().updateOne({ name: stored.name }, { $set: stored }, { upsert: true });
   }
 
   async revokeKey(name: string): Promise<boolean> {
     const result = await this.keys().updateOne({ name, revokedAt: null }, { $set: { revokedAt: new Date().toISOString() } });
     return result.modifiedCount > 0;
+  }
+
+  async setKeyNoRateLimit(name: string, noRateLimit: boolean): Promise<boolean> {
+    const result = await this.keys().updateOne({ name, revokedAt: null }, { $set: { noRateLimit } });
+    return result.matchedCount > 0;
   }
 
   async consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean> {

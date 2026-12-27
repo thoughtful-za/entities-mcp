@@ -8,6 +8,7 @@ import { createEntitiesMcpHandler } from "./mcp.js";
 import type { OrganizerEngine } from "./organizer/engine.js";
 import { runWithSearchDeadline } from "./store/opensearch-deadline.js";
 import type { Store } from "./store/types.js";
+import { keyHasNoRateLimit } from "./types.js";
 
 export interface HttpApp {
   fetch: (request: Request) => Promise<Response>;
@@ -103,11 +104,13 @@ export function createHttpApp(store: Store, config: AppConfig, originSecret?: st
         return unauthorized();
       }
 
-      const windowId = new Date().toISOString().slice(0, 16);
-      const allowed = await store.consumeRateLimit(key.name, windowId, config.rateLimitPerMinute);
-      if (!allowed) {
-        log.info("rate_limited", { client: key.name });
-        return jsonResponse(429, { error: "rate_limited" });
+      if (!keyHasNoRateLimit(key)) {
+        const windowId = new Date().toISOString().slice(0, 16);
+        const allowed = await store.consumeRateLimit(key.name, windowId, config.rateLimitPerMinute);
+        if (!allowed) {
+          log.info("rate_limited", { client: key.name });
+          return jsonResponse(429, { error: "rate_limited" });
+        }
       }
 
       const body = request.method === "GET" || request.method === "HEAD" ? undefined : await readBody(request, config.maxRequestBytes);

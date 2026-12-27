@@ -336,6 +336,8 @@ async function exerciseDynamoStore(fake: FakeDynamo): Promise<void> {
   await registry.listKeys();
   await registry.findKeyByHash("abc");
   await registry.hasActiveKeys();
+  await registry.setKeyNoRateLimit("tester", true);
+  await registry.setKeyNoRateLimit("tester", false);
   await registry.revokeKey("tester");
   await registry.consumeOrganizerBudget("2026-12-27", 10);
   await registry.consumeRateLimit("tester", "window", 10);

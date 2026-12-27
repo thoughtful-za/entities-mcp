@@ -64,6 +64,7 @@ class FakeRegistry implements Registry {
   async hasActiveKeys() { return true; }
   async putKey() {}
   async revokeKey() { return false; }
+  async setKeyNoRateLimit() { return false; }
   async consumeRateLimit() { return true; }
   async consumeOrganizerBudget() { return true; }
   async close() {}
