@@ -37,18 +37,12 @@ export function assertOrganizerItemFits(item: Record<string, unknown>): void {
   }
 }
 
-export function chunkSortKey(baseSk: string, index: number): string {
-  const padded = String(index).padStart(4, "0");
-  if (baseSk === "META") return `CHUNK#${padded}`;
-  return boundDynamoKey(`${baseSk}#CHUNK#${padded}`, DYNAMO_RANGE_KEY_MAX);
+export function chunkPartitionPk(ownerPk: string, ownerSk: string, generation: string): string {
+  return organizerPk("CHUNK", ownerPk, ownerSk, generation);
 }
 
-export function isChunkItem(item: Record<string, unknown>, baseSk?: string): boolean {
-  if (item.chunk === true) return true;
-  const sk = String(item.sk ?? "");
-  if (baseSk === undefined) return sk.startsWith("CHUNK#") || sk.includes("#CHUNK#");
-  if (baseSk === "META") return sk.startsWith("CHUNK#") || item.chunk === true;
-  return sk.startsWith(`${baseSk}#CHUNK#`);
+export function chunkSortKey(index: number): string {
+  return `CHUNK#${String(index).padStart(4, "0")}`;
 }
 
 export function newOrganizerGeneration(): string {

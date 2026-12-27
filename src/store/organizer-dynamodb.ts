@@ -10,10 +10,10 @@ import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCom
 import {
   DYNAMO_ITEM_SAFE,
   assertOrganizerItemFits,
+  chunkPartitionPk,
   chunkSortKey,
   gunzipOrganizerPayload,
   gzipOrganizerPayload,
-  isChunkItem,
   itemSizeBytes,
   joinOrganizerChunks,
   newOrganizerGeneration,
@@ -75,7 +75,7 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
 
   async ensure(): Promise<void> {}
 
-  private async query(pk: string): Promise<Record<string, unknown>[]> {
+  private async query(pk: string, consistent = false): Promise<Record<string, unknown>[]> {
     const items: Record<string, unknown>[] = [];
     let start: Record<string, unknown> | undefined;
     do {
@@ -85,6 +85,7 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
           KeyConditionExpression: "pk = :pk",
           ExpressionAttributeValues: { ":pk": pk },
           ExclusiveStartKey: start,
+          ConsistentRead: consistent,
         }),
       );
       items.push(...((result.Items ?? []) as Record<string, unknown>[]));
@@ -106,25 +107,40 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     return payload;
   }
 
-  private async deleteChunks(pk: string, baseSk: string, keepGeneration?: string): Promise<void> {
-    for (const item of await this.query(pk)) {
-      if (!isChunkItem(item, baseSk)) continue;
-      if (keepGeneration && item.generation === keepGeneration) continue;
-      await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk, sk: item.sk } }));
-    }
-  }
-
-  private async putRaw(item: Record<string, unknown>): Promise<void> {
+  private async putPlain(item: Record<string, unknown>): Promise<void> {
     assertOrganizerItemFits(item);
     await this.doc.send(new PutCommand({ TableName: this.table, Item: item }));
   }
 
-  private async putItem(item: Record<string, unknown>): Promise<void> {
+  private async putHeader(item: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
+    assertOrganizerItemFits(item);
+    const result = await this.doc.send(
+      new PutCommand({
+        TableName: this.table,
+        Item: item,
+        ReturnValues: "ALL_OLD",
+      }),
+    );
+    return result.Attributes as Record<string, unknown> | undefined;
+  }
+
+  private async deletePreviousChunks(ownerPk: string, ownerSk: string, previous: Record<string, unknown> | undefined): Promise<void> {
+    if (!previous || previous.chunked !== true) return;
+    const generation = String(previous.generation ?? "");
+    const chunkCount = Number(previous.chunkCount ?? 0);
+    if (!generation || !Number.isInteger(chunkCount) || chunkCount < 1) return;
+    const pk = chunkPartitionPk(ownerPk, ownerSk, generation);
+    for (let index = 0; index < chunkCount; index += 1) {
+      await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk, sk: chunkSortKey(index) } }));
+    }
+  }
+
+  private async putChunkable(item: Record<string, unknown>): Promise<void> {
     const pk = String(item.pk);
     const sk = String(item.sk);
     if (itemSizeBytes(item) <= DYNAMO_ITEM_SAFE) {
-      await this.putRaw(item);
-      await this.deleteChunks(pk, sk);
+      const previous = await this.putHeader(item);
+      await this.deletePreviousChunks(pk, sk, previous);
       return;
     }
 
@@ -139,24 +155,24 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
       blob: encoded.bytes.toString("base64"),
     };
     if (itemSizeBytes(compressed) <= DYNAMO_ITEM_SAFE) {
-      await this.putRaw(compressed);
-      await this.deleteChunks(pk, sk);
+      const previous = await this.putHeader(compressed);
+      await this.deletePreviousChunks(pk, sk, previous);
       return;
     }
 
     const chunks = splitOrganizerChunks(encoded.bytes);
     if (chunks.length === 0) throw new Error("Organizer value cannot be stored intact");
+    const chunkPk = chunkPartitionPk(pk, sk, generation);
     for (let index = 0; index < chunks.length; index += 1) {
-      await this.putRaw({
-        pk,
-        sk: chunkSortKey(sk, index),
-        chunk: true,
+      await this.putPlain({
+        pk: chunkPk,
+        sk: chunkSortKey(index),
         generation,
         index,
         data: chunks[index],
       });
     }
-    await this.putRaw({
+    const previous = await this.putHeader({
       pk,
       sk,
       chunked: true,
@@ -165,17 +181,28 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
       generation,
       sha256: encoded.sha256,
     });
-    await this.deleteChunks(pk, sk, generation);
+    await this.deletePreviousChunks(pk, sk, previous);
   }
 
-  private async readItem(pk: string, sk: string): Promise<Record<string, unknown> | null> {
+  private async getPlain(pk: string, sk: string): Promise<Record<string, unknown> | null> {
     const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk, sk } }));
+    return (result.Item as Record<string, unknown> | undefined) ?? null;
+  }
+
+  private async readChunkable(pk: string, sk: string): Promise<Record<string, unknown> | null> {
+    const result = await this.doc.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk, sk },
+        ConsistentRead: true,
+      }),
+    );
     const item = result.Item as Record<string, unknown> | undefined;
     if (!item) return null;
-    return this.restoreItem(item, await this.query(pk));
+    return this.restoreChunkable(item);
   }
 
-  private restoreItem(item: Record<string, unknown>, partition: Record<string, unknown>[]): Record<string, unknown> {
+  private async restoreChunkable(item: Record<string, unknown>): Promise<Record<string, unknown>> {
     const pk = String(item.pk);
     const sk = String(item.sk);
     if (item.chunked === true) {
@@ -184,12 +211,11 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
       if (!generation || !Number.isInteger(chunkCount) || chunkCount < 1) {
         throw new Error("Organizer chunk header is incomplete; refusing to return a partial item");
       }
+      const partition = await this.query(chunkPartitionPk(pk, sk, generation), true);
       const parts: string[] = [];
       for (let index = 0; index < chunkCount; index += 1) {
-        const expectedSk = chunkSortKey(sk, index);
-        const chunk = partition.find(
-          (entry) => entry.sk === expectedSk && entry.generation === generation && typeof entry.data === "string",
-        );
+        const expectedSk = chunkSortKey(index);
+        const chunk = partition.find((entry) => entry.sk === expectedSk && typeof entry.data === "string");
         if (!chunk) {
           throw new Error(`Organizer chunk ${expectedSk} is missing; refusing to return a partial item`);
         }
@@ -206,26 +232,27 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     return item;
   }
 
-  private async queryLogical(pk: string): Promise<Record<string, unknown>[]> {
+  private async queryRestored(pk: string): Promise<Record<string, unknown>[]> {
     const items = await this.query(pk);
-    return items.filter((item) => !isChunkItem(item)).map((item) => this.restoreItem(item, items));
+    const restored: Record<string, unknown>[] = [];
+    for (const item of items) restored.push(await this.restoreChunkable(item));
+    return restored;
   }
 
-  private async deleteItem(pk: string, sk: string): Promise<void> {
-    await this.deleteChunks(pk, sk);
+  private async deletePlain(pk: string, sk: string): Promise<void> {
     await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk, sk } }));
   }
 
   async putIdentifiers(originalId: string, entityId: string, entries: Array<{ kind: string; value: string }>): Promise<void> {
-    const previous = await this.queryLogical(organizerPk("ORIGIDX", originalId));
+    const previous = await this.query(organizerPk("ORIGIDX", originalId));
     for (const item of previous) {
-      await this.deleteItem(String(item.pk), String(item.sk));
+      await this.deletePlain(String(item.pk), String(item.sk));
       if (typeof item.kind === "string" && typeof item.value === "string") {
-        await this.deleteItem(this.identifierPk(item.kind, item.value), organizerSk("ORIG", originalId));
+        await this.deletePlain(this.identifierPk(item.kind, item.value), organizerSk("ORIG", originalId));
       }
     }
     for (const entry of entries) {
-      await this.putItem({
+      await this.putPlain({
         pk: this.identifierPk(entry.kind, entry.value),
         sk: organizerSk("ORIG", originalId),
         originalId,
@@ -233,7 +260,7 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
         kind: entry.kind,
         value: entry.value,
       });
-      await this.putItem({
+      await this.putPlain({
         pk: organizerPk("ORIGIDX", originalId),
         sk: this.identifierSk(entry.kind, entry.value),
         kind: entry.kind,
@@ -243,13 +270,18 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
   }
 
   async lookupIdentifier(kind: string, value: string, limit = 50): Promise<IdentifierHit[]> {
-    const items = (await this.queryLogical(this.identifierPk(kind, value))).slice(0, limit);
-    return items
-      .filter((item) => typeof item.originalId === "string")
-      .map((item) => ({
-        originalId: String(item.originalId),
-        entityId: typeof item.entityId === "string" ? item.entityId : undefined,
-      }));
+    const result = await this.doc.send(
+      new QueryCommand({
+        TableName: this.table,
+        KeyConditionExpression: "pk = :pk",
+        ExpressionAttributeValues: { ":pk": this.identifierPk(kind, value) },
+        Limit: limit,
+      }),
+    );
+    return ((result.Items ?? []) as Array<{ originalId: string; entityId?: string }>).map((item) => ({
+      originalId: item.originalId,
+      entityId: item.entityId,
+    }));
   }
 
   async identifierCount(kind: string, value: string): Promise<number> {
@@ -258,15 +290,15 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
   }
 
   async putVersion(version: OriginalVersion): Promise<void> {
-    await this.putItem({ pk: organizerPk("VER", version.id), sk: organizerSk(version.versionAt), ...version });
+    await this.putChunkable({ pk: organizerPk("VER", version.id), sk: organizerSk(version.versionAt), ...version });
   }
 
   async listVersions(originalId: string): Promise<OriginalVersion[]> {
-    return (await this.queryLogical(organizerPk("VER", originalId))) as unknown as OriginalVersion[];
+    return (await this.queryRestored(organizerPk("VER", originalId))) as unknown as OriginalVersion[];
   }
 
   async getMembership(originalId: string): Promise<Membership | null> {
-    const item = (await this.readItem(organizerPk("MEM", originalId), "META")) as Membership | null;
+    const item = (await this.getPlain(organizerPk("MEM", originalId), "META")) as Membership | null;
     return item ? { originalId: item.originalId, entityId: item.entityId, skillId: item.skillId, skillVersion: item.skillVersion } : null;
   }
 
@@ -280,8 +312,8 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
         }),
       );
     }
-    await this.putItem({ pk: organizerPk("MEM", membership.originalId), sk: "META", ...membership });
-    await this.putItem({
+    await this.putPlain({ pk: organizerPk("MEM", membership.originalId), sk: "META", ...membership });
+    await this.putPlain({
       pk: organizerPk("ENTITY", membership.entityId),
       sk: organizerSk("ORIG", membership.originalId),
       originalId: membership.originalId,
@@ -289,7 +321,7 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
   }
 
   async listMembers(entityId: string): Promise<string[]> {
-    return (await this.queryLogical(organizerPk("ENTITY", entityId))).map((item) => String(item.originalId));
+    return (await this.query(organizerPk("ENTITY", entityId))).map((item) => String(item.originalId));
   }
 
   async clearMembership(originalId: string): Promise<void> {
@@ -306,11 +338,11 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
   }
 
   async appendEvidence(entry: EvidenceEntry): Promise<void> {
-    await this.putItem({ pk: organizerPk("EVD", entry.recordId), sk: organizerSk(entry.createdAt, entry.id), ...entry });
+    await this.putChunkable({ pk: organizerPk("EVD", entry.recordId), sk: organizerSk(entry.createdAt, entry.id), ...entry });
   }
 
   async listEvidence(recordId: string): Promise<EvidenceEntry[]> {
-    return (await this.queryLogical(organizerPk("EVD", recordId))) as unknown as EvidenceEntry[];
+    return (await this.queryRestored(organizerPk("EVD", recordId))) as unknown as EvidenceEntry[];
   }
 
   private backlogShard(id: string): string {
@@ -350,13 +382,13 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
         const current = existing.Item as (BacklogItem & { shard?: string }) | undefined;
         if (!current) return;
         const next = { ...current, ...item, attempts: item.attempts ?? current.attempts ?? 0, shard: current.shard ?? this.backlogShard(item.id) };
-        await this.putItem({ pk: this.backlogIdPk(item.id), sk: "META", ...next });
-        await this.putItem({ pk: next.shard, sk: this.backlogSk(current.enqueuedAt, item.id), ...next });
+        await this.putPlain({ pk: this.backlogIdPk(item.id), sk: "META", ...next });
+        await this.putPlain({ pk: next.shard, sk: this.backlogSk(current.enqueuedAt, item.id), ...next });
         return;
       }
       throw error;
     }
-    await this.putItem({
+    await this.putPlain({
       pk: this.backlogShard(item.id),
       sk: this.backlogSk(item.enqueuedAt, item.id),
       ...item,
@@ -448,20 +480,20 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
   }
 
   async getCache(key: string): Promise<unknown | null> {
-    const item = await this.readItem(organizerPk("CACHE", key), "META");
+    const item = await this.readChunkable(organizerPk("CACHE", key), "META");
     return item ? (item.value as unknown) : null;
   }
 
   async putCache(key: string, value: unknown): Promise<void> {
-    await this.putItem({ pk: organizerPk("CACHE", key), sk: "META", value });
+    await this.putChunkable({ pk: organizerPk("CACHE", key), sk: "META", value });
   }
 
   async putRun(run: ReprocessRun): Promise<void> {
-    await this.putItem({ pk: organizerPk("RUN", run.id), sk: "META", ...run });
+    await this.putChunkable({ pk: organizerPk("RUN", run.id), sk: "META", ...run });
   }
 
   async getRun(id: string): Promise<ReprocessRun | null> {
-    return ((await this.readItem(organizerPk("RUN", id), "META")) as ReprocessRun | null) ?? null;
+    return ((await this.readChunkable(organizerPk("RUN", id), "META")) as ReprocessRun | null) ?? null;
   }
 
   async listRuns(): Promise<ReprocessRun[]> {
@@ -530,12 +562,12 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
   }
 
   async getSkillOverride(skillId: string): Promise<string | null> {
-    const item = await this.readItem(organizerPk("SKILL", skillId), "META");
+    const item = await this.getPlain(organizerPk("SKILL", skillId), "META");
     return typeof item?.markdown === "string" ? item.markdown : null;
   }
 
   async putSkillOverride(skillId: string, markdown: string): Promise<void> {
-    await this.putItem({ pk: organizerPk("SKILL", skillId), sk: "META", markdown });
+    await this.putPlain({ pk: organizerPk("SKILL", skillId), sk: "META", markdown });
   }
 
   async consumeShare(day: string, share: string, limit: number): Promise<boolean> {
@@ -561,12 +593,12 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
 
   async putUnmergePair(leftId: string, rightId: string): Promise<void> {
     const pair = [leftId, rightId].sort().join(":");
-    await this.putItem({ pk: organizerPk("UNMERGE", pair), sk: "META", pair });
+    await this.putPlain({ pk: organizerPk("UNMERGE", pair), sk: "META", pair });
   }
 
   async hasUnmergePair(leftId: string, rightId: string): Promise<boolean> {
     const pair = [leftId, rightId].sort().join(":");
-    return Boolean(await this.readItem(organizerPk("UNMERGE", pair), "META"));
+    return Boolean(await this.getPlain(organizerPk("UNMERGE", pair), "META"));
   }
 
   async close(): Promise<void> {}

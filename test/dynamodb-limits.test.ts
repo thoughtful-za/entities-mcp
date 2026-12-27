@@ -52,6 +52,7 @@ class MemorySearch implements SearchIndex {
 
 class LimitDynamo {
   queries: Array<Record<string, unknown>> = [];
+  calls: Array<{ name: string; input: Record<string, unknown> }> = [];
   private tables = new Map<string, Map<string, Record<string, unknown>>>();
 
   asClient(): DynamoDBClient {
@@ -109,6 +110,7 @@ class LimitDynamo {
   private async send(command: { constructor: { name: string }; input: Record<string, unknown> }): Promise<Record<string, unknown>> {
     const name = command.constructor.name;
     const input = command.input;
+    this.calls.push({ name, input });
     if (name === "DescribeTableCommand") return { Table: { TableName: input.TableName, TableStatus: "ACTIVE" } };
     if (name === "DescribeTimeToLiveCommand") return { TimeToLiveDescription: { TimeToLiveStatus: "ENABLED" } };
     if (name === "CreateTableCommand" || name === "UpdateTimeToLiveCommand") return {};
@@ -120,7 +122,10 @@ class LimitDynamo {
     if (name === "PutCommand") {
       const item = { ...(input.Item as Record<string, unknown>) };
       this.assertItem(item);
-      this.table(String(input.TableName)).set(this.keyOf(item), item);
+      const table = this.table(String(input.TableName));
+      const previous = table.get(this.keyOf(item));
+      table.set(this.keyOf(item), item);
+      if (input.ReturnValues === "ALL_OLD") return previous ? { Attributes: { ...previous } } : {};
       return {};
     }
     if (name === "DeleteCommand") {
@@ -279,17 +284,20 @@ describe("dynamodb organizer limits", () => {
     assert.deepEqual(await organizerStore.getCache("shadow:run-1:shadow-1"), shadow);
 
     const stored = fake.dump("wise-entities-organizer");
-    assert.ok(stored.some((item) => item.chunked === true || item.chunk === true));
+    assert.ok(stored.some((item) => item.chunked === true));
+    assert.ok(stored.some((item) => typeof item.data === "string"));
     assert.ok(stored.every((item) => Buffer.byteLength(JSON.stringify(item), "utf8") <= 400 * 1024));
     assert.equal(stored.some((item) => item.truncated === true), false);
 
     const replacement = { ...snapshot, blob: randomBytes(450_000).toString("base64"), contentHash: "def" };
     await organizerStore.putCache("snap:run-1:snap-1", replacement);
     assert.deepEqual(await organizerStore.getCache("snap:run-1:snap-1"), replacement);
+    const snapshotHeader = fake.dump("wise-entities-organizer").find((item) => item.pk === organizerPk("CACHE", "snap:run-1:snap-1") && item.sk === "META");
+    const previousGeneration = String(snapshotHeader?.generation ?? "");
     await organizerStore.putCache("snap:run-1:snap-1", { contentHash: "small" });
     assert.deepEqual(await organizerStore.getCache("snap:run-1:snap-1"), { contentHash: "small" });
-    const afterOverwrite = fake.dump("wise-entities-organizer").filter((item) => String(item.pk).includes("snap:run-1:snap-1") || String(item.pk) === organizerPk("CACHE", "snap:run-1:snap-1"));
-    assert.equal(afterOverwrite.some((item) => item.chunk === true), false);
+    const afterOverwrite = fake.dump("wise-entities-organizer");
+    assert.equal(afterOverwrite.some((item) => item.generation === previousGeneration && typeof item.data === "string"), false);
 
     const versionNotes = randomBytes(450_000).toString("base64");
     await organizerStore.putVersion({
@@ -465,5 +473,119 @@ describe("dynamodb organizer limits", () => {
       assert.ok(Buffer.byteLength(JSON.stringify(record), "utf8") <= 400 * 1024);
     }
     await store.close();
+  });
+
+  it("keeps several chunked versions and evidence entries after later writes", async () => {
+    const fake = new LimitDynamo();
+    const organizerStore = new DynamoOrganizerStorage(fake.asDoc(), "wise-entities-organizer");
+    const versions = [1, 2, 3].map((index) => ({
+      id: "multi-ver",
+      versionAt: `2026-01-0${index}T00:00:00.000Z`,
+      notes: randomBytes(450_000).toString("base64"),
+    }));
+    for (const version of versions) {
+      await organizerStore.putVersion({
+        id: version.id,
+        versionAt: version.versionAt,
+        type: "people",
+        content: { notes: version.notes },
+        contentKind: "json",
+        fedAt: version.versionAt,
+        updatedBy: "tester",
+      });
+    }
+    await organizerStore.putVersion({
+      id: "multi-ver",
+      versionAt: "2026-01-04T00:00:00.000Z",
+      type: "people",
+      content: { notes: randomBytes(450_000).toString("base64") },
+      contentKind: "json",
+      fedAt: "2026-01-04T00:00:00.000Z",
+      updatedBy: "tester",
+    });
+    const listed = await organizerStore.listVersions("multi-ver");
+    assert.equal(listed.length, 4);
+    for (const version of versions) {
+      const found = listed.find((item) => item.versionAt === version.versionAt);
+      assert.equal((found?.content as { notes: string }).notes, version.notes);
+    }
+
+    const evidenceNotes = [1, 2, 3].map((index) => ({
+      id: `evd-${index}`,
+      createdAt: `2026-02-0${index}T00:00:00.000Z`,
+      note: randomBytes(450_000).toString("base64"),
+    }));
+    for (const entry of evidenceNotes) {
+      await organizerStore.appendEvidence({
+        id: entry.id,
+        recordId: "multi-ver",
+        runId: "live",
+        createdAt: entry.createdAt,
+        skillId: "people",
+        skillVersion: "1.0.0",
+        specVersion: "1.0.0",
+        decision: "same",
+        payload: { note: entry.note },
+      });
+    }
+    await organizerStore.appendEvidence({
+      id: "evd-4",
+      recordId: "multi-ver",
+      runId: "live",
+      createdAt: "2026-02-04T00:00:00.000Z",
+      skillId: "people",
+      skillVersion: "1.0.0",
+      specVersion: "1.0.0",
+      decision: "related",
+      payload: { note: randomBytes(450_000).toString("base64") },
+    });
+    const evidence = await organizerStore.listEvidence("multi-ver");
+    assert.equal(evidence.length, 4);
+    for (const entry of evidenceNotes) {
+      const found = evidence.find((item) => item.id === entry.id);
+      assert.equal(String((found?.payload as { note: string }).note), entry.note);
+    }
+    await organizerStore.close();
+  });
+
+  it("leaves an intact value after a concurrent chunked overwrite", async () => {
+    const fake = new LimitDynamo();
+    const organizerStore = new DynamoOrganizerStorage(fake.asDoc(), "wise-entities-organizer");
+    const first = { blob: randomBytes(450_000).toString("base64"), label: "first" };
+    const second = { blob: randomBytes(450_000).toString("base64"), label: "second" };
+    await organizerStore.putCache("race-1", first);
+    await Promise.all([organizerStore.putCache("race-1", second), organizerStore.putCache("race-1", first)]);
+    const loaded = (await organizerStore.getCache("race-1")) as { blob: string; label: string };
+    assert.ok(loaded.label === "first" || loaded.label === "second");
+    assert.equal(loaded.blob, loaded.label === "first" ? first.blob : second.blob);
+    await organizerStore.close();
+  });
+
+  it("uses one DynamoDB call for a small identifier write and a lookup", async () => {
+    const fake = new LimitDynamo();
+    const organizerStore = new DynamoOrganizerStorage(fake.asDoc(), "wise-entities-organizer");
+    await organizerStore.putIdentifiers("solo-1", "solo-1", [{ kind: "phone", value: "+27820001111" }]);
+    fake.calls = [];
+    await organizerStore.putIdentifiers("solo-2", "solo-2", [{ kind: "email", value: "solo@example.com" }]);
+    const identifierPuts = fake.calls.filter((call) => call.name === "PutCommand");
+    assert.equal(identifierPuts.length, 2);
+    assert.equal(fake.calls.some((call) => call.name === "QueryCommand" && String((call.input.ExpressionAttributeValues as Record<string, unknown> | undefined)?.[":pk"] ?? "").startsWith("IDX#")), false);
+
+    fake.calls = [];
+    const hits = await organizerStore.lookupIdentifier("phone", "+27820001111", 25);
+    assert.equal(hits.length, 1);
+    assert.equal(fake.calls.length, 1);
+    assert.equal(fake.calls[0]?.name, "QueryCommand");
+    assert.equal(fake.calls[0]?.input.Limit, 25);
+
+    fake.calls = [];
+    await organizerStore.putCache("small-cache", { ok: true });
+    assert.equal(fake.calls.length, 1);
+    assert.equal(fake.calls[0]?.name, "PutCommand");
+    fake.calls = [];
+    assert.deepEqual(await organizerStore.getCache("small-cache"), { ok: true });
+    assert.equal(fake.calls.length, 1);
+    assert.equal(fake.calls[0]?.name, "GetCommand");
+    await organizerStore.close();
   });
 });
