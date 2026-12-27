@@ -4,7 +4,7 @@ Entities MCP is a small database of things that AI clients write and search over
 
 Types are a managed list, such as `people`, `organization`, and `product`. A type can have a short description and optional aliases. The server starts empty unless the operator seeds initial types.
 
-This repository contains only code, docs, and tests.
+This repository contains the server code, docs, tests, and the static public website in `site/`.
 
 ## Why type negotiation exists
 
@@ -232,6 +232,12 @@ Disable caching for the MCP path. Forward all viewer headers except `Host`. If y
 ## Limits
 
 Record size, batch size, request size, and per-key rate limits are configurable with the environment variables above. Oversized requests receive HTTP 413. Clients that exceed the rate limit receive HTTP 429.
+
+## Public website
+
+The `site/` folder is plain HTML, CSS, and a little JavaScript. Upload those files as they are. No build step is required to serve the site.
+
+The home page explains the project for people and includes complete instructions for AI clients. The same AI instructions are in `site/ai-instructions.md`. `robots.txt`, `sitemap.xml`, and `llms.txt` sit at the site root.
 
 ## Tests
 

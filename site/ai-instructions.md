@@ -1,0 +1,274 @@
+# Entities MCP: instructions for AI agents
+
+These instructions match the Entities MCP server in https://github.com/thoughtful-za/entities-mcp. Use them when you connect to a running server. Example host: `https://mcp.example.com`. Placeholder key: `ent_replace_with_issued_key`.
+
+## What this server is
+
+Entities MCP stores free-form records. Each record has an id, a type, and content. Content may be plain text or any JSON value. The server also stores `created_at`, `updated_at`, `created_by` and `updated_by`.
+
+Types are a managed list, for example `people`, `organization` and `product`. A type may have a short description and aliases. The server starts empty unless the operator seeds types.
+
+You may read and write only with a valid client key.
+
+## How to connect
+
+- Transport: stateless Streamable HTTP MCP.
+- Endpoint path: `/mcp`
+- Example URL: `https://mcp.example.com/mcp`
+- Every MCP request must send: `Authorization: Bearer ent_replace_with_issued_key`
+- Unauthenticated requests receive HTTP 401 and learn nothing about stored data.
+- If the operator configured an origin secret, direct calls that lack the shared header receive HTTP 403.
+
+Example client config:
+
+```json
+{
+  "mcpServers": {
+    "entities": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ent_replace_with_issued_key"
+      }
+    }
+  }
+}
+```
+
+## Type names
+
+The server normalises type names: Unicode NFKC, trim, lowercase, and spaces or underscores become hyphens. `People` and ` people ` are the same as `people`. A valid normalised name matches `^[a-z0-9][a-z0-9-]{0,62}$`.
+
+A write may use a type name or an alias. The stored record always uses the canonical type name.
+
+## Type negotiation on write
+
+Call `store_entities` with a type and one or more records.
+
+If the type is not an existing type or alias, and `create_type` is not true:
+
+- Nothing is stored.
+- The tool returns a successful result, not a transport error, with:
+  - `status`: `type_negotiation_required`
+  - `stored`: `false`
+  - `requested_type` and `normalized_type`
+  - `message` explaining that nothing was stored
+  - `types`: every current type with `name`, `description`, `aliases` and `count`
+  - `close_matches`: nearby types with `name`, `description`, `count`, `aliases` and `reason`
+
+Then do one of the following:
+
+1. Resubmit with an existing type, for example `people` instead of `human`.
+2. If you want the server to remember the original word, resubmit with `type` set to the chosen existing type and `remember_alias` set to the original word, for example `human`.
+3. Only if you deliberately want a new type, resubmit with the new name and `create_type` set to `true`. You may also send `type_description`.
+
+Creating a type is a deliberate choice. Do not set `create_type` unless a new type is actually needed.
+
+Batch writes are atomic with the type decision. Either every record in the call is stored, or none are.
+
+## Tools
+
+Successful tool results are JSON in the text content and in `structuredContent`. Tool failures set `isError` to true and return JSON `{ "status": "error", "code": "...", "message": "..." }`.
+
+### store_entities
+
+Store one or more records of a given type.
+
+Parameters:
+
+- `type` (string, required): type name or alias
+- `records` (array, required, at least one): each item has `content` (string, object or array) and optional `id`
+- `create_type` (boolean, optional): set true only to create a new type on purpose
+- `type_description` (string, optional): used when creating a new type
+- `remember_alias` (string, optional): original word to store as an alias of the chosen type
+
+Success response when stored:
+
+- `status`: `stored`
+- `stored`: `true`
+- `type`: canonical type name
+- `count`: number of records stored
+- `records`: stored records
+- `types`: current type list with counts
+
+Negotiation response: see the type negotiation section. Nothing is stored.
+
+### search_entities
+
+Search records by free text across content.
+
+Parameters:
+
+- `query` (string, required): free text. All tokens must appear in the record content.
+- `type` (string, optional): type name or alias
+- `limit` (positive integer, optional): page size. Default 20, maximum 100 unless the operator changed those limits.
+- `cursor` (string, optional): `next_cursor` from a previous response
+
+Success response:
+
+- `status`: `ok`
+- `query`
+- `type`: canonical type or `null`
+- `results`: matching records
+- `next_cursor`: string or `null`
+- `types`: current type list with counts
+
+If `type` is unknown:
+
+- `status`: `unknown_type`
+- `results`: empty
+- `types`: current type list with counts
+- `message`
+
+Every search response includes the current types and how many records each has.
+
+### get_entity
+
+Get one record by id.
+
+Parameters:
+
+- `id` (string, required)
+
+Response:
+
+- `status`: `ok` or `not_found`
+- `record`: the record, or `null`
+- `types`: current type list with counts
+
+Every get response includes the current types and how many records each has.
+
+### update_entity
+
+Update a record.
+
+Parameters:
+
+- `id` (string, required)
+- `content` (string, object or array, optional)
+- `type` (string, optional): existing type name or alias
+
+If the record is missing: `status` is `not_found`, `record` is `null`, and `types` is included.
+
+If `type` is unknown, the record is not changed and the response is a type negotiation payload plus the current `record`.
+
+Success: `status` is `updated`, with `record` and `types`.
+
+### delete_entity
+
+Delete a record by id.
+
+Parameters:
+
+- `id` (string, required)
+
+Response:
+
+- `status`: `deleted` or `not_found`
+- `id`
+- `types`: current type list with counts
+
+### list_types
+
+List managed types.
+
+Parameters: none.
+
+Response: `types`, each with `name`, `description`, `aliases` and `count`.
+
+### create_type
+
+Create a new type. Use this only as a deliberate choice.
+
+Parameters:
+
+- `name` (string, required)
+- `description` (string, optional)
+- `aliases` (array of strings, optional)
+
+Success: `status` is `created`, with `type` and `types`.
+
+### rename_type
+
+Rename a type. If the target name already exists, records are merged into that type and the old name is kept as an alias.
+
+Parameters:
+
+- `from` (string, required)
+- `to` (string, required)
+
+Success: `status` is `renamed`, with `type` and `types`.
+
+### add_type_alias
+
+Add an alias for an existing type.
+
+Parameters:
+
+- `type` (string, required): type name or existing alias
+- `alias` (string, required)
+
+Success: `status` is `alias_added`, with `type` and `types`.
+
+## Record shape
+
+Each returned record has:
+
+- `id`
+- `type`
+- `content`
+- `content_kind`: `text` or `json`
+- `created_at`
+- `updated_at`
+- `created_by`
+- `updated_by`
+
+If you omit `id` on store, the server creates a UUID. If you supply an id that already exists, the whole batch fails and nothing from that call is stored.
+
+## Aliases
+
+- An alias resolves to one type.
+- Writing with an alias stores records under the canonical type.
+- `remember_alias` on `store_entities` adds the original word as an alias after the type is chosen.
+- `add_type_alias` adds an alias later.
+- An alias cannot collide with another type or alias.
+
+## Errors and limits
+
+HTTP errors, before any tool runs:
+
+- 401 `{ "error": "unauthorized" }` if the key is missing, invalid or revoked, or if no keys are configured
+- 403 `{ "error": "forbidden" }` if an origin secret is required and missing or wrong
+- 413 `{ "error": "request_too_large" }` if the request body is too large
+- 429 `{ "error": "rate_limited" }` if the client key exceeds the per-minute limit
+- 404 `{ "error": "not_found" }` for unknown paths
+
+Default limits, unless the operator changed them:
+
+- Record size: 65536 bytes
+- Batch size: 50 records, hard cap 90
+- Request size: 1048576 bytes
+- Rate limit: 120 requests per client key per minute
+- Search page size: default 20, maximum 100
+
+Tool error codes include `invalid_type`, `empty_batch`, `batch_too_large`, `record_too_large`, `duplicate_id`, `id_exists`, `type_exists`, `alias_exists`, `type_not_found` and `not_found`.
+
+## How to set up a new server
+
+Anyone can run their own server from the GitHub project.
+
+1. Clone https://github.com/thoughtful-za/entities-mcp
+2. Use Node.js 22 or later. Run `npm install` and `npm run build`.
+3. Issue a key: `STORE=sqlite SQLITE_PATH=./data/entities.db npx tsx src/cli.ts keys issue --name local-agent`
+4. Optionally seed types: `STORE=sqlite SQLITE_PATH=./data/entities.db npx tsx src/cli.ts types seed --file examples/types.json`
+5. Start the server: `STORE=sqlite SQLITE_PATH=./data/entities.db npm start`
+6. Connect a client to `http://127.0.0.1:3000/mcp` with the issued bearer key.
+
+If no keys exist, the server fails closed and rejects every MCP request.
+
+Other operator commands:
+
+- `npx tsx src/cli.ts keys list`
+- `npx tsx src/cli.ts keys revoke --name local-agent`
+- `npx tsx src/cli.ts types list`
+
+The same project can run on AWS Lambda with DynamoDB. See the repository README for the table layout, environment variables and the Lambda zip build. Do not put real keys in client config examples.

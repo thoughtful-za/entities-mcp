@@ -1,0 +1,15 @@
+# Entities MCP
+
+Entities MCP is an open-source MCP server for storing and searching free-form records grouped by type. Anyone can run their own server from the GitHub project.
+
+The server keeps records with an id, a type, and plain text or JSON content. Types such as people, organization and product are a managed list. If a client writes with an unknown type, nothing is stored until the client and the server agree on a type. Search and get responses include the current types and counts. Access requires a client key.
+
+## Instructions
+
+- AI usage instructions: https://entitiesmcp.com/ai-instructions.md
+- Site: https://entitiesmcp.com/
+- Source: https://github.com/thoughtful-za/entities-mcp
+
+## Notes
+
+Use a placeholder key such as ent_replace_with_issued_key in examples. Do not publish real keys.

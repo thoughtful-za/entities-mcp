@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+
+const mcpSource = readFileSync(new URL("../src/mcp.ts", import.meta.url), "utf8");
+const html = readFileSync(new URL("../site/index.html", import.meta.url), "utf8");
+const markdown = readFileSync(new URL("../site/ai-instructions.md", import.meta.url), "utf8");
+const robots = readFileSync(new URL("../site/robots.txt", import.meta.url), "utf8");
+const sitemap = readFileSync(new URL("../site/sitemap.xml", import.meta.url), "utf8");
+const llms = readFileSync(new URL("../site/llms.txt", import.meta.url), "utf8");
+
+function toolNames(): string[] {
+  return [...mcpSource.matchAll(/server\.registerTool\(\s*"([^"]+)"/g)].map((match) => match[1]);
+}
+
+describe("public site", () => {
+  it("lists every MCP tool from the server code", () => {
+    const tools = toolNames();
+    assert.ok(tools.length >= 9);
+    for (const tool of tools) {
+      assert.equal(html.includes(tool), true, `${tool} is missing from site/index.html`);
+      assert.equal(markdown.includes(tool), true, `${tool} is missing from site/ai-instructions.md`);
+    }
+  });
+
+  it("keeps robots, sitemap and llms in sync", () => {
+    assert.match(robots, /Sitemap: https:\/\/entitiesmcp\.com\/sitemap\.xml/);
+    assert.match(sitemap, /https:\/\/entitiesmcp\.com\/llms\.txt/);
+    assert.match(llms, /https:\/\/entitiesmcp\.com\/ai-instructions\.md/);
+    assert.match(llms, /https:\/\/github\.com\/thoughtful-za\/entities-mcp/);
+  });
+
+  it("keeps both reader sections in the HTML and avoids dash punctuation", () => {
+    assert.match(html, /id="humans"/);
+    assert.match(html, /id="ai"/);
+    assert.match(html, /rel="canonical" href="https:\/\/entitiesmcp.com\/"/);
+    for (const text of [html, markdown, llms, robots]) {
+      assert.equal(/[\u2013\u2014]/.test(text), false);
+    }
+  });
+});
