@@ -27,8 +27,15 @@ export class MongoOrganizerStorage implements OrganizerStorage {
   async putIdentifiers(originalId: string, entityId: string, entries: Array<{ kind: string; value: string }>): Promise<void> {
     await this.ensure();
     await this.db.collection("organizer_identifiers").deleteMany({ originalId });
-    if (entries.length) {
-      await this.db.collection("organizer_identifiers").insertMany(entries.map((entry) => ({ ...entry, originalId, entityId })));
+    const seen = new Set<string>();
+    const unique = entries.filter((entry) => {
+      const key = `${entry.kind}\0${entry.value}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (unique.length) {
+      await this.db.collection("organizer_identifiers").insertMany(unique.map((entry) => ({ ...entry, originalId, entityId })));
     }
   }
 

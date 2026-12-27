@@ -256,6 +256,16 @@ class FakeDynamo {
       table.set(id, item);
       return { Attributes: { ...item } };
     }
+    if (name === "BatchWriteCommand") {
+      const requestItems = input.RequestItems as Record<string, Array<{ PutRequest?: { Item: Record<string, unknown> }; DeleteRequest?: { Key: Record<string, unknown> } }>>;
+      for (const [tableName, requests] of Object.entries(requestItems)) {
+        for (const request of requests) {
+          if (request.PutRequest) await this.send({ constructor: { name: "PutCommand" }, input: { TableName: tableName, Item: request.PutRequest.Item } });
+          if (request.DeleteRequest) await this.send({ constructor: { name: "DeleteCommand" }, input: { TableName: tableName, Key: request.DeleteRequest.Key } });
+        }
+      }
+      return {};
+    }
     if (name === "TransactWriteCommand") {
       for (const entry of (input.TransactItems as Array<Record<string, Record<string, unknown>>>) ?? []) {
         if (entry.Put) await this.send({ constructor: { name: "PutCommand" }, input: entry.Put });

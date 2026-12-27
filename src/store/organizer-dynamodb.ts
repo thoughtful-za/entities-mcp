@@ -6,7 +6,7 @@ import {
   ResourceNotFoundException,
   waitUntilTableExists,
 } from "@aws-sdk/client-dynamodb";
-import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { BatchWriteCommand, DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import {
   DYNAMO_ITEM_SAFE,
   assertOrganizerItemFits,
@@ -202,34 +202,47 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     return this.restoreChunkable(item);
   }
 
-  private async restoreChunkable(item: Record<string, unknown>): Promise<Record<string, unknown>> {
+  private async restoreChunkable(item: Record<string, unknown>, retried = false): Promise<Record<string, unknown>> {
     const pk = String(item.pk);
     const sk = String(item.sk);
-    if (item.chunked === true) {
-      const generation = String(item.generation ?? "");
-      const chunkCount = Number(item.chunkCount ?? 0);
-      if (!generation || !Number.isInteger(chunkCount) || chunkCount < 1) {
-        throw new Error("Organizer chunk header is incomplete; refusing to return a partial item");
-      }
-      const partition = await this.query(chunkPartitionPk(pk, sk, generation), true);
-      const parts: string[] = [];
-      for (let index = 0; index < chunkCount; index += 1) {
-        const expectedSk = chunkSortKey(index);
-        const chunk = partition.find((entry) => entry.sk === expectedSk && typeof entry.data === "string");
-        if (!chunk) {
-          throw new Error(`Organizer chunk ${expectedSk} is missing; refusing to return a partial item`);
+    try {
+      if (item.chunked === true) {
+        const generation = String(item.generation ?? "");
+        const chunkCount = Number(item.chunkCount ?? 0);
+        if (!generation || !Number.isInteger(chunkCount) || chunkCount < 1) {
+          throw new Error("Organizer chunk header is incomplete; refusing to return a partial item");
         }
-        parts.push(String(chunk.data));
+        const partition = await this.query(chunkPartitionPk(pk, sk, generation), true);
+        const parts: string[] = [];
+        for (let index = 0; index < chunkCount; index += 1) {
+          const expectedSk = chunkSortKey(index);
+          const chunk = partition.find((entry) => entry.sk === expectedSk && typeof entry.data === "string");
+          if (!chunk) {
+            throw new Error(`Organizer chunk ${expectedSk} is missing; refusing to return a partial item`);
+          }
+          parts.push(String(chunk.data));
+        }
+        const payload = gunzipOrganizerPayload(joinOrganizerChunks(parts), typeof item.sha256 === "string" ? item.sha256 : undefined);
+        return { pk, sk, ...payload };
       }
-      const payload = gunzipOrganizerPayload(joinOrganizerChunks(parts), typeof item.sha256 === "string" ? item.sha256 : undefined);
-      return { pk, sk, ...payload };
+      if (item.encoding === "gzip") {
+        if (typeof item.blob !== "string") throw new Error("Organizer compressed value is missing; refusing to return a partial item");
+        const payload = gunzipOrganizerPayload(Buffer.from(item.blob, "base64"), typeof item.sha256 === "string" ? item.sha256 : undefined);
+        return { pk, sk, ...payload };
+      }
+      return item;
+    } catch (error) {
+      if (retried) throw error;
+      const fresh = await this.doc.send(
+        new GetCommand({
+          TableName: this.table,
+          Key: { pk, sk },
+          ConsistentRead: true,
+        }),
+      );
+      if (!fresh.Item) throw error;
+      return this.restoreChunkable(fresh.Item as Record<string, unknown>, true);
     }
-    if (item.encoding === "gzip") {
-      if (typeof item.blob !== "string") throw new Error("Organizer compressed value is missing; refusing to return a partial item");
-      const payload = gunzipOrganizerPayload(Buffer.from(item.blob, "base64"), typeof item.sha256 === "string" ? item.sha256 : undefined);
-      return { pk, sk, ...payload };
-    }
-    return item;
   }
 
   private async queryRestored(pk: string): Promise<Record<string, unknown>[]> {
@@ -243,30 +256,114 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk, sk } }));
   }
 
-  async putIdentifiers(originalId: string, entityId: string, entries: Array<{ kind: string; value: string }>): Promise<void> {
+  private identifierToken(kind: string, value: string): string {
+    return `${kind}\0${value}`;
+  }
+
+  private async batchWrite(
+    requests: Array<{ PutRequest?: { Item: Record<string, unknown> }; DeleteRequest?: { Key: { pk: string; sk: string } } }>,
+  ): Promise<void> {
+    const chunks: typeof requests[] = [];
+    for (let index = 0; index < requests.length; index += 25) chunks.push(requests.slice(index, index + 25));
+    const concurrency = 4;
+    for (let index = 0; index < chunks.length; index += concurrency) {
+      await Promise.all(
+        chunks.slice(index, index + concurrency).map(async (chunk) => {
+          let pending = chunk;
+          for (let attempt = 0; attempt < 8 && pending.length > 0; attempt += 1) {
+            const result = await this.doc.send(
+              new BatchWriteCommand({
+                RequestItems: { [this.table]: pending },
+              }),
+            );
+            pending = ((result.UnprocessedItems ?? {})[this.table] ?? []) as typeof pending;
+          }
+          if (pending.length > 0) throw new Error("DynamoDB did not store every identifier write");
+        }),
+      );
+    }
+  }
+
+  private async readReverseIndex(
+    originalId: string,
+  ): Promise<{ compact: boolean; entityId?: string; entries: Array<{ kind: string; value: string }> }> {
+    const compact = await this.getPlain(organizerPk("ORIGIDX", originalId), "META");
+    if (compact && Array.isArray(compact.entries)) {
+      return {
+        compact: true,
+        entityId: typeof compact.entityId === "string" ? compact.entityId : undefined,
+        entries: (compact.entries as Array<{ kind?: string; value?: string }>)
+          .filter((entry) => typeof entry.kind === "string" && typeof entry.value === "string")
+          .map((entry) => ({ kind: String(entry.kind), value: String(entry.value) })),
+      };
+    }
     const previous = await this.query(organizerPk("ORIGIDX", originalId));
-    for (const item of previous) {
-      await this.deletePlain(String(item.pk), String(item.sk));
-      if (typeof item.kind === "string" && typeof item.value === "string") {
-        await this.deletePlain(this.identifierPk(item.kind, item.value), organizerSk("ORIG", originalId));
+    return {
+      compact: false,
+      entries: previous
+        .filter((item) => typeof item.kind === "string" && typeof item.value === "string")
+        .map((item) => ({ kind: String(item.kind), value: String(item.value) })),
+    };
+  }
+
+  async putIdentifiers(originalId: string, entityId: string, entries: Array<{ kind: string; value: string }>): Promise<void> {
+    const unique = [];
+    const seen = new Set<string>();
+    for (const entry of entries) {
+      const token = this.identifierToken(entry.kind, entry.value);
+      if (!entry.kind || !entry.value || seen.has(token)) continue;
+      seen.add(token);
+      unique.push(entry);
+    }
+    const previous = await this.readReverseIndex(originalId);
+    const previousTokens = new Set(previous.entries.map((entry) => this.identifierToken(entry.kind, entry.value)));
+    const nextTokens = new Set(unique.map((entry) => this.identifierToken(entry.kind, entry.value)));
+    const unchanged =
+      previous.entityId === entityId &&
+      previousTokens.size === nextTokens.size &&
+      [...nextTokens].every((token) => previousTokens.has(token));
+    if (unchanged && previous.entityId) return;
+
+    const writes: Array<{ PutRequest?: { Item: Record<string, unknown> }; DeleteRequest?: { Key: { pk: string; sk: string } } }> = [];
+    for (const entry of previous.entries) {
+      if (nextTokens.has(this.identifierToken(entry.kind, entry.value)) && previous.entityId === entityId) continue;
+      writes.push({
+        DeleteRequest: { Key: { pk: this.identifierPk(entry.kind, entry.value), sk: organizerSk("ORIG", originalId) } },
+      });
+    }
+    for (const entry of unique) {
+      if (previousTokens.has(this.identifierToken(entry.kind, entry.value)) && previous.entityId === entityId) continue;
+      writes.push({
+        PutRequest: {
+          Item: {
+            pk: this.identifierPk(entry.kind, entry.value),
+            sk: organizerSk("ORIG", originalId),
+            originalId,
+            entityId,
+            kind: entry.kind,
+            value: entry.value,
+          },
+        },
+      });
+    }
+    if (writes.length > 0) {
+      await this.batchWrite(writes);
+    }
+
+    if (!previous.compact && previous.entries.length > 0) {
+      const legacy = await this.query(organizerPk("ORIGIDX", originalId));
+      const stale = legacy.filter((item) => item.sk !== "META");
+      if (stale.length > 0) {
+        await this.batchWrite(stale.map((item) => ({ DeleteRequest: { Key: { pk: String(item.pk), sk: String(item.sk) } } })));
       }
     }
-    for (const entry of entries) {
-      await this.putPlain({
-        pk: this.identifierPk(entry.kind, entry.value),
-        sk: organizerSk("ORIG", originalId),
-        originalId,
-        entityId,
-        kind: entry.kind,
-        value: entry.value,
-      });
-      await this.putPlain({
-        pk: organizerPk("ORIGIDX", originalId),
-        sk: this.identifierSk(entry.kind, entry.value),
-        kind: entry.kind,
-        value: entry.value,
-      });
-    }
+    await this.putPlain({
+      pk: organizerPk("ORIGIDX", originalId),
+      sk: "META",
+      originalId,
+      entityId,
+      entries: unique,
+    });
   }
 
   async lookupIdentifier(kind: string, value: string, limit = 50): Promise<IdentifierHit[]> {
@@ -285,8 +382,16 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
   }
 
   async identifierCount(kind: string, value: string): Promise<number> {
-    const hits = await this.lookupIdentifier(kind, value, 200);
-    return new Set(hits.map((hit) => hit.entityId ?? hit.originalId)).size;
+    const result = await this.doc.send(
+      new QueryCommand({
+        TableName: this.table,
+        KeyConditionExpression: "pk = :pk",
+        ExpressionAttributeValues: { ":pk": this.identifierPk(kind, value) },
+        Select: "COUNT",
+        Limit: 201,
+      }),
+    );
+    return Number(result.Count ?? 0);
   }
 
   async putVersion(version: OriginalVersion): Promise<void> {

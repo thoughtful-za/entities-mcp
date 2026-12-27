@@ -29,8 +29,11 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
       map.delete(originalId);
       if (map.size === 0) this.identifiers.delete(key);
     }
+    const seen = new Set<string>();
     for (const entry of entries) {
       const key = `${entry.kind}:${entry.value}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
       const map = this.identifiers.get(key) ?? new Map<string, IdentifierHit>();
       map.set(originalId, { originalId, entityId });
       this.identifiers.set(key, map);

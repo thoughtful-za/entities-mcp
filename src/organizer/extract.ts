@@ -25,6 +25,50 @@ const SA_ID_RE = /\b\d{13}\b/g;
 const REG_RE = /\b\d{4}\/\d{6}\/\d{2}\b/g;
 const GTIN_RE = /\b\d{8}(?:\d{4,6})?\b/g;
 const SKU_RE = /\b[A-Z]{1,6}-?\d{2,6}(?:\/[A-Z0-9]+)?\b/g;
+const MAX_INDEXED_IDENTIFIERS = 32;
+const RELATIONSHIP_KEYS = new Set([
+  "relationships",
+  "relationship",
+  "relations",
+  "related",
+  "related_people",
+  "related_parties",
+  "contacts",
+  "contact_list",
+  "employees",
+  "members",
+  "staff",
+  "people",
+  "directors",
+  "shareholders",
+  "connections",
+  "associates",
+  "family",
+  "children",
+  "parents",
+  "colleagues",
+  "team",
+  "roster",
+  "attendees",
+  "participants",
+]);
+const INDEXABLE_NAMES = new Set(["full_name", "legal_name", "trading_name", "product_name", "given_name", "family_name"]);
+
+function isRelationshipKey(key: string): boolean {
+  const normalized = snakeKey(key);
+  return RELATIONSHIP_KEYS.has(normalized) || RELATIONSHIP_KEYS.has(key.trim().toLowerCase());
+}
+
+function looksLikeRelatedEntity(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const keys = Object.keys(value as Record<string, unknown>).map((key) => key.toLowerCase());
+  return keys.some((key) => ["name", "full_name", "id", "email", "mobile", "saved_as", "legal_name"].includes(key));
+}
+
+function isNestedEntityCollection(key: string, value: unknown): boolean {
+  if (isRelationshipKey(key)) return true;
+  return Array.isArray(value) && value.some((item) => looksLikeRelatedEntity(item));
+}
 
 function flatten(content: unknown, prefix = ""): Array<{ key: string; value: string }> {
   if (content === null || content === undefined) return [];
@@ -32,12 +76,40 @@ function flatten(content: unknown, prefix = ""): Array<{ key: string; value: str
     return [{ key: prefix || "text", value: String(content) }];
   }
   if (Array.isArray(content)) {
-    return content.flatMap((item, index) => flatten(item, prefix || `item_${index}`));
+    if (isNestedEntityCollection(prefix, content)) return [];
+    return content.flatMap((item) => flatten(item, prefix));
   }
   if (typeof content === "object") {
-    return Object.entries(content as Record<string, unknown>).flatMap(([key, value]) => flatten(value, key));
+    return Object.entries(content as Record<string, unknown>).flatMap(([key, value]) => {
+      if (isNestedEntityCollection(key, value)) return [];
+      return flatten(value, key);
+    });
   }
   return [];
+}
+
+function ownContentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  const strip = (value: unknown, key = ""): unknown => {
+    if (Array.isArray(value)) {
+      if (isNestedEntityCollection(key, value)) return undefined;
+      return value.map((item) => strip(item, key)).filter((item) => item !== undefined);
+    }
+    if (value && typeof value === "object") {
+      const next: Record<string, unknown> = {};
+      for (const [childKey, child] of Object.entries(value as Record<string, unknown>)) {
+        if (isNestedEntityCollection(childKey, child)) continue;
+        next[childKey] = strip(child, childKey);
+      }
+      return next;
+    }
+    return value;
+  };
+  try {
+    return JSON.stringify(strip(content));
+  } catch {
+    return contentText(content);
+  }
 }
 
 function parseLabeledText(text: string): Array<{ key: string; value: string }> {
@@ -180,6 +252,7 @@ export function extractRecord(input: {
   const rules = rulesFor(skillId === "generic" ? "generic" : skillId);
   const aliases = aliasMap(rules.facts);
   const pairs = typeof input.content === "string" ? parseLabeledText(input.content) : flatten(input.content);
+  const ownText = ownContentText(input.content);
   const facts: ExtractedFact[] = [];
 
   const consider = (key: string, value: string) => {
@@ -191,7 +264,7 @@ export function extractRecord(input: {
 
   for (const pair of pairs) consider(pair.key, pair.value);
   for (const pair of input.modelFacts ?? []) consider(pair.key, pair.value);
-  addPatternFacts(contentText(input.content), rules.id, rules, facts);
+  addPatternFacts(ownText, rules.id, rules, facts);
 
   if (typeof input.content === "string") {
     const text = input.content.trim();
@@ -251,16 +324,47 @@ export function extractRecord(input: {
   };
 }
 
+function indexableFact(fact: ExtractedFact): boolean {
+  if (fact.placeholder || !fact.normalized) return false;
+  if (fact.role === "noise") return false;
+  if (fact.role === "identity" || fact.role === "connection") return true;
+  return INDEXABLE_NAMES.has(fact.canonical);
+}
+
 export function identifierEntries(record: ExtractedRecord): Array<{ kind: string; value: string }> {
+  const ranked = [...record.facts].filter(indexableFact).sort((left, right) => {
+    const rank = (fact: ExtractedFact) => (fact.role === "identity" ? 0 : fact.role === "connection" ? 1 : 2);
+    return rank(left) - rank(right);
+  });
   const entries: Array<{ kind: string; value: string }> = [];
-  for (const fact of record.facts) {
-    if (fact.placeholder || !fact.normalized) continue;
+  const seen = new Set<string>();
+  const add = (kind: string, value: string) => {
+    if (!kind || !value) return;
+    const token = `${kind}\0${value}`;
+    if (seen.has(token)) return;
+    seen.add(token);
+    entries.push({ kind, value });
+  };
+  for (const fact of ranked) {
     for (const key of fact.lookupKeys) {
       const [kind, ...rest] = key.split(":");
-      entries.push({ kind: kind ?? fact.canonical, value: rest.join(":") });
+      add(kind ?? fact.canonical, rest.join(":"));
     }
-    entries.push({ kind: fact.canonical, value: fact.normalized });
+    add(fact.canonical === "mobile" || fact.canonical === "landline" ? "phone" : fact.canonical, fact.normalized);
+    if (entries.length >= MAX_INDEXED_IDENTIFIERS - 1) break;
   }
-  entries.push({ kind: "content", value: record.identicalKey });
-  return entries;
+  add("content", record.identicalKey);
+  return entries.slice(0, MAX_INDEXED_IDENTIFIERS);
+}
+
+export function dedupeIdentifierEntries(entries: Array<{ kind: string; value: string }>): Array<{ kind: string; value: string }> {
+  const seen = new Set<string>();
+  const unique: Array<{ kind: string; value: string }> = [];
+  for (const entry of entries) {
+    const token = `${entry.kind}\0${entry.value}`;
+    if (!entry.kind || !entry.value || seen.has(token)) continue;
+    seen.add(token);
+    unique.push(entry);
+  }
+  return unique;
 }

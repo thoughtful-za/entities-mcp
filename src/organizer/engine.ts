@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AppConfig } from "../config.js";
 import { AppError } from "../errors.js";
-import type { OrganizerStorage } from "../store/organizer-types.js";
+import type { IdentifierHit, OrganizerStorage } from "../store/organizer-types.js";
 import type { Store } from "../store/types.js";
 import { organizerTime } from "../time.js";
 import type { EntityRecord, RelatedRecord } from "../types.js";
@@ -138,12 +138,15 @@ export class OrganizerEngine {
     const skill = this.skillFor(record.type);
     const extracted = this.codeExtract(record, skill);
     const entityId = record.mergedInto || record.id;
-    await this.internals().setMembership({
-      originalId: record.id,
-      entityId,
-      skillId: skill.id,
-      skillVersion: skill.version,
-    });
+    const membership = await this.internals().getMembership(record.id);
+    if (!membership || membership.entityId !== entityId || membership.skillId !== skill.id || membership.skillVersion !== skill.version) {
+      await this.internals().setMembership({
+        originalId: record.id,
+        entityId,
+        skillId: skill.id,
+        skillVersion: skill.version,
+      });
+    }
     await this.internals().putIdentifiers(record.id, entityId, identifierEntries(extracted));
   }
 
@@ -163,12 +166,37 @@ export class OrganizerEngine {
     }
   }
 
-  async backfillIndex(): Promise<number> {
-    let count = 0;
-    for await (const record of this.streamTypeRecords()) {
-      await this.ensureIndexed(record);
-      count += 1;
+  async backfillIndex(options: { resume?: boolean; fresh?: boolean; concurrency?: number; onProgress?: (done: number, id: string) => void } = {}): Promise<number> {
+    const progressKey = "backfill:progress";
+    if (options.fresh) await this.internals().putCache(progressKey, null);
+    const saved = options.fresh ? null : ((await this.internals().getCache(progressKey)) as { typeName?: string; cursor?: string; done?: number; complete?: boolean } | null);
+    const resume = options.resume !== false && Boolean(saved && !saved.complete && (saved.typeName || saved.cursor || saved.done));
+    let count = resume ? Number(saved?.done ?? 0) : 0;
+    const concurrency = Math.max(1, options.concurrency ?? 8);
+    const types = (await this.store.listTypes()).map((type) => type.name);
+    let started = !resume;
+    for (const typeName of types) {
+      if (!started) {
+        if (typeName !== saved?.typeName) continue;
+        started = true;
+      }
+      let cursor = resume && typeName === saved?.typeName ? saved?.cursor : undefined;
+      do {
+        const page = this.store.listTypeRecordPage
+          ? await this.store.listTypeRecordPage(typeName, cursor, 50)
+          : { items: (await this.store.listTypeRecords?.(typeName)) ?? [], nextCursor: undefined };
+        for (let index = 0; index < page.items.length; index += concurrency) {
+          const batch = page.items.slice(index, index + concurrency);
+          await Promise.all(batch.map((record) => this.ensureIndexed(record)));
+          count += batch.length;
+          options.onProgress?.(count, batch[batch.length - 1]?.id ?? "");
+        }
+        cursor = page.nextCursor;
+        await this.internals().putCache(progressKey, { typeName, cursor, done: count });
+        if (!this.store.listTypeRecordPage) break;
+      } while (cursor);
     }
+    await this.internals().putCache(progressKey, { done: count, complete: true });
     return count;
   }
 
@@ -256,14 +284,36 @@ export class OrganizerEngine {
     return record?.mergedInto || id;
   }
 
-  private async candidates(record: EntityRecord, extracted: ExtractedRecord, skill: LoadedSkill): Promise<EntityRecord[]> {
+  private async lookupCached(
+    cache: Map<string, IdentifierHit[]>,
+    kind: string,
+    value: string,
+    limit: number,
+  ): Promise<IdentifierHit[]> {
+    const key = `${kind}\0${value}\0${limit}`;
+    const cached = cache.get(key);
+    if (cached) return cached;
+    const hits = await this.internals().lookupIdentifier(kind, value, limit);
+    cache.set(key, hits);
+    return hits;
+  }
+
+  private async candidates(
+    record: EntityRecord,
+    extracted: ExtractedRecord,
+    skill: LoadedSkill,
+    lookupCache: Map<string, IdentifierHit[]>,
+  ): Promise<EntityRecord[]> {
     const ids = new Set<string>();
     const selfEntity = await this.resolveEntityId(record.id);
+    const rules = skill.rules ?? rulesFor(skill.id);
     for (const entry of identifierEntries(extracted)) {
-      const hits = await this.internals().lookupIdentifier(entry.kind, entry.value, 25);
+      const hits = await this.lookupCached(lookupCache, entry.kind, entry.value, 25);
+      const commonLimit = rules.commonLimits[entry.kind];
+      if (hits.length >= 25 || (commonLimit !== undefined && hits.length > commonLimit)) continue;
       for (const hit of hits) {
         if (hit.originalId === record.id) continue;
-        const entityId = await this.resolveEntityId(hit.originalId);
+        const entityId = hit.entityId || (await this.resolveEntityId(hit.originalId));
         if (entityId !== selfEntity && entityId !== record.id) ids.add(entityId);
       }
     }
@@ -277,7 +327,6 @@ export class OrganizerEngine {
         if (item.id !== record.id && entityId !== selfEntity && entityId !== record.id) ids.add(entityId);
       }
     }
-    const rules = skill.rules ?? rulesFor(skill.id);
     const records: EntityRecord[] = [];
     for (const id of ids) {
       const item = await this.store.getEntity(id);
@@ -287,18 +336,33 @@ export class OrganizerEngine {
     return records;
   }
 
-  private async countsFor(extracted: ExtractedRecord): Promise<Record<string, number>> {
+  private async countsFor(extracted: ExtractedRecord, lookupCache: Map<string, IdentifierHit[]>): Promise<Record<string, number>> {
     const counts: Record<string, number> = {};
     for (const fact of extracted.facts) {
-      counts[`${fact.canonical}:${fact.normalized}`] = await this.internals().identifierCount(
-        fact.canonical === "mobile" || fact.canonical === "landline" ? "phone" : fact.canonical,
-        fact.normalized,
-      );
+      if (fact.placeholder || !fact.normalized) continue;
+      const kind = fact.canonical === "mobile" || fact.canonical === "landline" ? "phone" : fact.canonical;
+      const cached = lookupCache.get(`${kind}\0${fact.normalized}\0${25}`);
+      if (cached) {
+        counts[`${fact.canonical}:${fact.normalized}`] = new Set(cached.map((hit) => hit.entityId ?? hit.originalId)).size;
+      } else {
+        counts[`${fact.canonical}:${fact.normalized}`] = await this.internals().identifierCount(kind, fact.normalized);
+      }
       if (fact.canonical === "phone" || fact.canonical === "mobile" || fact.canonical === "landline") {
-        counts[`phone:${fact.normalized}`] = await this.internals().identifierCount("phone", fact.normalized);
+        const phoneHits = lookupCache.get(`phone\0${fact.normalized}\0${25}`);
+        counts[`phone:${fact.normalized}`] = phoneHits
+          ? new Set(phoneHits.map((hit) => hit.entityId ?? hit.originalId)).size
+          : await this.internals().identifierCount("phone", fact.normalized);
       }
     }
     return counts;
+  }
+
+  private async enqueueOverflow(record: EntityRecord, sourceHash: string): Promise<void> {
+    await this.internals().enqueueBacklog({ id: record.id, enqueuedAt: new Date().toISOString(), reason: "budget" });
+    if (!record.mergedInto && record.organizationStatus !== "pending") {
+      await this.store.saveRecord?.({ ...record, organizationStatus: "pending", sourceHash });
+    }
+    await this.scheduleDrainWake(900);
   }
 
   async organizeOne(
@@ -352,14 +416,12 @@ export class OrganizerEngine {
     const spec = sharedSpec();
     const cacheKey = extractCacheKey(record.content, skill);
     const cached = await this.internals().getCache(cacheKey);
+    if (!cached && !(await this.hasDailyBudget())) {
+      if (!options.shadowRunId) await this.enqueueOverflow(record, sourceHash);
+      return "backlogged";
+    }
     if (!cached && !(await consume())) {
-      if (!options.shadowRunId) {
-        await this.internals().enqueueBacklog({ id, enqueuedAt: new Date().toISOString(), reason: "budget" });
-        if (!record.mergedInto) {
-          await this.store.saveRecord?.({ ...record, organizationStatus: "pending", sourceHash });
-        }
-        await this.scheduleDrainWake(900);
-      }
+      if (!options.shadowRunId) await this.enqueueOverflow(record, sourceHash);
       return "backlogged";
     }
     const extracted = await this.extractOne(record, skill, async () => true);
@@ -370,8 +432,9 @@ export class OrganizerEngine {
       await this.internals().putIdentifiers(record.id, entityId, identifierEntries(extracted));
     }
 
-    const candidateRecords = await this.candidates(record, extracted, matchSkill);
-    const counts = await this.countsFor(extracted);
+    const lookupCache = new Map<string, IdentifierHit[]>();
+    const candidateRecords = await this.candidates(record, extracted, matchSkill, lookupCache);
+    const counts = await this.countsFor(extracted, lookupCache);
     const related: RelatedRecord[] = [];
     let mergeTarget: string | undefined;
     const pairLogs: unknown[] = [];

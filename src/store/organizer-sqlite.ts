@@ -86,7 +86,13 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
     const stmt = this.db.prepare(
       "INSERT OR REPLACE INTO organizer_identifiers (kind, value, original_id, entity_id) VALUES (?, ?, ?, ?)",
     );
-    for (const entry of entries) stmt.run(entry.kind, entry.value, originalId, entityId);
+    const seen = new Set<string>();
+    for (const entry of entries) {
+      const key = `${entry.kind}\0${entry.value}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      stmt.run(entry.kind, entry.value, originalId, entityId);
+    }
   }
 
   async lookupIdentifier(kind: string, value: string, limit = 50): Promise<IdentifierHit[]> {
