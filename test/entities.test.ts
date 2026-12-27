@@ -129,13 +129,16 @@ describe("entities", () => {
     const names = listed.tools.map((tool) => tool.name).sort();
     assert.deepEqual(names, [
       "add_type_alias",
+      "ask_entities",
       "create_type",
       "delete_entity",
       "get_entity",
+      "get_related_entities",
       "list_types",
       "rename_type",
       "search_entities",
       "store_entities",
+      "unmerge_entity",
       "update_entity",
     ]);
     const result = await client.callTool({

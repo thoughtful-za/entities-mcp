@@ -1,4 +1,5 @@
 export type StoreKind = "memory" | "sqlite" | "dynamodb" | "mongodb";
+export type OrganizerProviderKind = "off" | "fake" | "bedrock" | "openai";
 
 export interface InitialType {
   name: string;
@@ -32,6 +33,16 @@ export interface AppConfig {
   searchMaxLimit: number;
   initialTypes: InitialType[];
   logLevel: "debug" | "info" | "warn" | "error";
+  organizerProvider: OrganizerProviderKind;
+  organizerModel: string;
+  openaiBaseUrl: string;
+  openaiApiKey: string;
+  organizerQueueUrl: string;
+  organizerDlqUrl: string;
+  organizerConcurrency: number;
+  organizerDailyLimit: number;
+  organizerMaxAttempts: number;
+  organizerPollMs: number;
 }
 
 function readInt(name: string, fallback: number): number {
@@ -75,6 +86,12 @@ function readInitialTypes(): InitialType[] {
   });
 }
 
+function readOrganizerProvider(): OrganizerProviderKind {
+  const raw = (process.env.ORGANIZER_PROVIDER ?? "off").toLowerCase();
+  if (raw === "off" || raw === "fake" || raw === "bedrock" || raw === "openai") return raw;
+  throw new Error("ORGANIZER_PROVIDER must be off, fake, bedrock, or openai");
+}
+
 function readLogLevel(): AppConfig["logLevel"] {
   const raw = (process.env.LOG_LEVEL ?? "info").toLowerCase();
   if (raw === "debug" || raw === "info" || raw === "warn" || raw === "error") return raw;
@@ -113,6 +130,16 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     searchMaxLimit: readInt("SEARCH_MAX_LIMIT", 100),
     initialTypes: readInitialTypes(),
     logLevel: readLogLevel(),
+    organizerProvider: readOrganizerProvider(),
+    organizerModel: process.env.ORGANIZER_MODEL ?? "",
+    openaiBaseUrl: process.env.OPENAI_BASE_URL ?? "",
+    openaiApiKey: process.env.OPENAI_API_KEY ?? "",
+    organizerQueueUrl: process.env.ORGANIZER_QUEUE_URL ?? "",
+    organizerDlqUrl: process.env.ORGANIZER_DLQ_URL ?? "",
+    organizerConcurrency: readInt("ORGANIZER_CONCURRENCY", 2),
+    organizerDailyLimit: readInt("ORGANIZER_DAILY_LIMIT", 500),
+    organizerMaxAttempts: readInt("ORGANIZER_MAX_ATTEMPTS", 3),
+    organizerPollMs: readInt("ORGANIZER_POLL_MS", 250),
   };
   return { ...config, ...overrides };
 }

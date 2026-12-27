@@ -25,5 +25,7 @@ export interface Store {
   consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean>;
   seedTypes(types: Array<{ name: string; description?: string; aliases?: string[] }>): Promise<void>;
   rebuildIndex?(typeName?: string): Promise<{ rebuilt: string[] }>;
+  listTypeRecords?(typeName: string): Promise<EntityRecord[]>;
+  saveRecord?(record: EntityRecord): Promise<void>;
   close(): Promise<void>;
 }

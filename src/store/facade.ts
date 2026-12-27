@@ -200,6 +200,26 @@ export class CompositeStore implements Store {
     return { items, nextCursor: hits.nextCursor };
   }
 
+  async listTypeRecords(typeName: string): Promise<EntityRecord[]> {
+    const type = await this.registry.resolveType(typeName);
+    if (!type) return [];
+    const items: EntityRecord[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await this.records.listAll(type.storageId, cursor, 50);
+      items.push(...page.items.map((item) => withType(item, type.name)));
+      cursor = page.nextCursor;
+    } while (cursor);
+    return items;
+  }
+
+  async saveRecord(record: EntityRecord): Promise<void> {
+    const location = await this.registry.lookupId(record.id);
+    if (!location) throw new AppError("not_found", `Record "${record.id}" was not found`, 404);
+    await this.records.putMany(location.storageId, [record]);
+    await this.searchIndex.indexMany(location.storageId, [record]);
+  }
+
   async rebuildIndex(typeName?: string): Promise<{ rebuilt: string[] }> {
     const types = typeName
       ? [await this.registry.resolveType(typeName)].filter((type): type is TypeStorageInfo => Boolean(type))

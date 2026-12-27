@@ -1,43 +1,14 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
-import { loadConfig } from "./config.js";
-import { createHttpApp, resolveOriginSecret } from "./http.js";
-import { setLogLevel, log } from "./log.js";
-import { isValidTypeName, normalizeTypeName } from "./normalize.js";
-import { createStore } from "./store/index.js";
+import { createRuntime, type Runtime } from "./runtime.js";
 
-let runtimePromise:
-  | Promise<{
-      fetch: (request: Request) => Promise<Response>;
-    }>
-  | undefined;
+let runtimePromise: Promise<Runtime> | undefined;
 
-async function getApp() {
-  const config = loadConfig({ store: "dynamodb" });
-  setLogLevel(config.logLevel);
-  const store = await createStore(config);
-  if (config.initialTypes.length > 0) {
-    await store.seedTypes(
-      config.initialTypes.map((type) => {
-        const name = normalizeTypeName(type.name);
-        if (!isValidTypeName(name)) {
-          throw new Error(`Invalid initial type name: ${type.name}`);
-        }
-        return {
-          name,
-          description: type.description,
-          aliases: (type.aliases ?? []).map((alias) => normalizeTypeName(alias)).filter(Boolean),
-        };
-      }),
-    );
+function getRuntime(): Promise<Runtime> {
+  if (!runtimePromise) {
+    runtimePromise = createRuntime({
+      store: "dynamodb",
+    });
   }
-  const originSecret = await resolveOriginSecret(config);
-  const app = createHttpApp(store, config, originSecret);
-  log.info("runtime_ready", { store: "dynamodb", mcpPath: config.mcpPath });
-  return app;
-}
-
-function getRuntime() {
-  if (!runtimePromise) runtimePromise = getApp();
   return runtimePromise;
 }
 
@@ -72,7 +43,7 @@ function eventToRequest(event: APIGatewayProxyEventV2): Request {
 export async function handler(event: APIGatewayProxyEventV2): Promise<APIGatewayProxyStructuredResultV2> {
   const runtime = await getRuntime();
   const request = eventToRequest(event);
-  const response = await runtime.fetch(request);
+  const response = await runtime.app.fetch(request);
   const headers: Record<string, string> = {};
   response.headers.forEach((value, key) => {
     headers[key] = value;

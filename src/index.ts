@@ -12,6 +12,7 @@ log.info("listening", {
 
 async function shutdown() {
   server.close();
+  runtime.stopOrganizer?.();
   await runtime.app.close();
   await runtime.store.close();
 }

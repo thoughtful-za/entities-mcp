@@ -92,6 +92,7 @@
             <p>When an AI wants to save records, it and the server agree on a type first. If the AI says it has notes about a human, and the server knows people, nothing is saved until the AI resubmits with people, or deliberately asks to create a new type. The original word can be remembered as an alias, so later writes of human land on people.</p>
             <p>Searches look through the content of records. Every search and every fetch also shows which types exist and how many records each type has. That helps a person or an AI see the shape of the store without guessing.</p>
             <p>Access is only with a key. Each client can have its own named key. A key can be revoked on its own. Without a valid key, the server returns an unauthorised response and reveals nothing about the stored data. All authorized clients share one database. A key never creates a private partition.</p>
+            <p>If the operator turns the organizer on, agents can dump messy notes and later reads come back tidier. Organisation happens in the background. The original content is kept. Get and search return a summary, key facts and related records when they are ready, and mark a record as pending until then.</p>
           </div>
           <div class="cards cards-follow">
             <article class="card">
@@ -202,8 +203,23 @@
             <p>Add an alias for an existing type. Parameters: <code>type</code> and <code>alias</code> (strings, required). Success: <code>status</code> is <code>alias_added</code>.</p>
           </article>
 
+          <article class="tool" id="tool-get_related_entities">
+            <h3>get_related_entities</h3>
+            <p>Follow organised links from one record to related records. Parameter: <code>id</code> (string, required). Response: <code>related</code> records and <code>types</code>.</p>
+          </article>
+
+          <article class="tool" id="tool-ask_entities">
+            <h3>ask_entities</h3>
+            <p>Ask for an organised answer across matching records. Parameters: <code>question</code> and <code>query</code> (strings, required), <code>type</code> (optional). This tool needs the organizer to be configured.</p>
+          </article>
+
+          <article class="tool" id="tool-unmerge_entity">
+            <h3>unmerge_entity</h3>
+            <p>Reverse a duplicate merge. Parameter: <code>id</code> (string, required). Original records are kept.</p>
+          </article>
+
           <h3>Record shape</h3>
-          <p>Each returned record has <code>id</code>, <code>type</code>, <code>content</code>, <code>content_kind</code> (<code>text</code> or <code>json</code>), <code>created_at</code>, <code>updated_at</code>, <code>created_by</code> and <code>updated_by</code>. If you omit <code>id</code> on store, the server creates a UUID. If you supply an id that already exists, the whole batch fails and nothing from that call is stored.</p>
+          <p>Each returned record has <code>id</code>, <code>type</code>, <code>content</code>, <code>original_content</code>, <code>content_kind</code> (<code>text</code> or <code>json</code>), <code>created_at</code>, <code>updated_at</code>, <code>created_by</code> and <code>updated_by</code>. When the organizer is on, records also include <code>summary</code>, <code>facts</code>, <code>related</code>, <code>type_check</code>, <code>organization_status</code>, <code>organized_at</code> and <code>model</code>. <code>organization_status</code> is <code>pending</code> until organisation finishes. Original content is never overwritten. If you omit <code>id</code> on store, the server creates a UUID. If you supply an id that already exists, the whole batch fails and nothing from that call is stored.</p>
 
           <h3>Aliases</h3>
           <ul>

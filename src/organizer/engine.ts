@@ -1,0 +1,241 @@
+import type { AppConfig } from "../config.js";
+import { AppError } from "../errors.js";
+import type { Store } from "../store/types.js";
+import type { EntityRecord } from "../types.js";
+import { hashContent, organizedSearchText } from "./hash.js";
+import { buildAnswerPrompt, buildOrganizerPrompt, ORGANIZER_SYSTEM_PROMPT } from "./prompt.js";
+import type { OrganizerProvider } from "./providers.js";
+import type { OrganizerQueue } from "./queue.js";
+import { extractJsonObject, validateOrganizerOutput } from "./validate.js";
+
+export class OrganizerEngine {
+  constructor(
+    private store: Store,
+    private config: AppConfig,
+    private provider: OrganizerProvider,
+    private queue: OrganizerQueue,
+  ) {}
+
+  enabled(): boolean {
+    return this.config.organizerProvider !== "off";
+  }
+
+  async enqueue(ids: string[]): Promise<void> {
+    if (!this.enabled()) return;
+    for (const id of ids) {
+      const record = await this.store.getEntity(id);
+      if (!record) continue;
+      const sourceHash = hashContent(record.content);
+      if (record.organizationStatus === "organized" && record.sourceHash === sourceHash) continue;
+      await this.store.saveRecord?.({
+        ...record,
+        organizationStatus: "pending",
+        sourceHash,
+      });
+      await this.queue.enqueue({ id, attempt: 0 });
+    }
+  }
+
+  private async candidates(record: EntityRecord) {
+    const types = await this.store.listTypes();
+    const rows: Array<{ id: string; type: string; summary: string }> = [];
+    for (const type of types) {
+      const records = (await this.store.listTypeRecords?.(type.name)) ?? [];
+      for (const item of records) {
+        if (item.id === record.id || item.mergedInto) continue;
+        rows.push({
+          id: item.id,
+          type: item.type,
+          summary: item.organized?.summary ?? String(typeof item.content === "string" ? item.content : JSON.stringify(item.content)).slice(0, 80),
+        });
+      }
+    }
+    return rows.slice(0, 40);
+  }
+
+  private async usedToday(): Promise<number> {
+    const today = new Date().toISOString().slice(0, 10);
+    let count = 0;
+    for (const type of await this.store.listTypes()) {
+      const records = (await this.store.listTypeRecords?.(type.name)) ?? [];
+      count += records.filter((record) => record.organized?.organizedAt.startsWith(today)).length;
+    }
+    return count;
+  }
+
+  async organizeOne(id: string): Promise<void> {
+    const record = await this.store.getEntity(id);
+    if (!record) return;
+    const sourceHash = hashContent(record.content);
+    if (record.organizationStatus === "organized" && record.sourceHash === sourceHash && record.organized) return;
+    if ((await this.usedToday()) >= this.config.organizerDailyLimit) {
+      throw new AppError("organizer_budget", "Daily organizer limit reached", 429, true);
+    }
+
+    const types = (await this.store.listTypes()).map((type) => ({
+      name: type.name,
+      description: type.description,
+      aliases: type.aliases,
+      count: type.count,
+    }));
+    const candidates = await this.candidates(record);
+    const rawText = await this.provider.complete(
+      ORGANIZER_SYSTEM_PROMPT,
+      buildOrganizerPrompt({ record, types, candidates }),
+    );
+    const validated = validateOrganizerOutput(extractJsonObject(rawText), {
+      recordId: record.id,
+      currentType: record.type,
+      types,
+      knownIds: new Set(candidates.map((item) => item.id).concat(record.id)),
+      model: this.provider.name,
+      sourceHash,
+    });
+
+    const organizedRecord: EntityRecord = {
+      ...record,
+      organized: validated.organized,
+      organizationStatus: "organized",
+      sourceHash,
+      searchText: organizedSearchText(
+        typeof record.content === "string" ? record.content.toLowerCase() : JSON.stringify(record.content).toLowerCase(),
+        validated.organized,
+      ),
+    };
+    await this.store.saveRecord?.(organizedRecord);
+
+    if (validated.duplicateOf) {
+      await this.mergeInto(record.id, validated.duplicateOf);
+    }
+  }
+
+  async mergeInto(duplicateId: string, canonicalId: string): Promise<void> {
+    if (duplicateId === canonicalId) return;
+    const duplicate = await this.store.getEntity(duplicateId);
+    const canonical = await this.store.getEntity(canonicalId);
+    if (!duplicate || !canonical) return;
+    const targetId = canonical.mergedInto || canonical.id;
+    const target = (await this.store.getEntity(targetId)) ?? canonical;
+    await this.store.saveRecord?.({
+      ...duplicate,
+      mergedInto: target.id,
+      organizationStatus: "merged",
+    });
+    const mergedFrom = [...new Set([...(target.mergedFrom ?? []), duplicate.id, ...(duplicate.mergedFrom ?? [])])];
+    await this.store.saveRecord?.({
+      ...target,
+      mergedFrom,
+    });
+  }
+
+  async unmerge(id: string): Promise<EntityRecord> {
+    const record = await this.store.getEntity(id);
+    if (!record) throw new AppError("not_found", `Record "${id}" was not found`, 404);
+    const canonicalId = record.mergedInto || (record.mergedFrom?.length ? record.id : null);
+    if (!canonicalId) return record;
+    const canonical = await this.store.getEntity(canonicalId);
+    const members = canonical?.mergedFrom ?? [];
+    for (const memberId of members) {
+      const member = await this.store.getEntity(memberId);
+      if (!member) continue;
+      await this.store.saveRecord?.({
+        ...member,
+        mergedInto: null,
+        organizationStatus: member.organized ? "organized" : "pending",
+      });
+    }
+    if (canonical) {
+      await this.store.saveRecord?.({ ...canonical, mergedFrom: [] });
+    }
+    return (await this.store.getEntity(id))!;
+  }
+
+  async processQueue(): Promise<number> {
+    const jobs = await this.queue.drain();
+    let done = 0;
+    const running: Promise<void>[] = [];
+    const run = async (job: { id: string; attempt: number }) => {
+      try {
+        await this.organizeOne(job.id);
+        done += 1;
+      } catch (error) {
+        const attempt = job.attempt + 1;
+        if (attempt >= this.config.organizerMaxAttempts) {
+          const record = await this.store.getEntity(job.id);
+          if (record) await this.store.saveRecord?.({ ...record, organizationStatus: "failed" });
+          await this.queue.deadLetter({ id: job.id, attempt }, error instanceof Error ? error.message : "failed");
+        } else {
+          await this.queue.enqueue({ id: job.id, attempt });
+        }
+      }
+    };
+    for (const job of jobs) {
+      running.push(run(job));
+      if (running.length >= this.config.organizerConcurrency) {
+        await Promise.all(running.splice(0, running.length));
+      }
+    }
+    await Promise.all(running);
+    return done;
+  }
+
+  async answer(question: string, query: string, type?: string) {
+    const search = await this.store.search({ text: query, type, limit: this.config.searchDefaultLimit });
+    const records = [];
+    for (const item of search.items) {
+      if (item.mergedInto) continue;
+      records.push({
+        id: item.id,
+        type: item.type,
+        summary: item.organized?.summary ?? "",
+        facts: item.organized?.facts ?? [],
+        content: item.content,
+      });
+    }
+    const raw = await this.provider.complete(ORGANIZER_SYSTEM_PROMPT, buildAnswerPrompt(question, records));
+    let answer = raw;
+    try {
+      const parsed = extractJsonObject(raw) as { answer?: string };
+      if (typeof parsed.answer === "string") answer = parsed.answer;
+    } catch {
+      answer = raw.slice(0, 2000);
+    }
+    return { status: "ok" as const, answer, records: records.map((record) => record.id) };
+  }
+
+  async status() {
+    const queue = await this.queue.stats();
+    let pending = 0;
+    let failed = 0;
+    let organized = 0;
+    let merged = 0;
+    for (const type of await this.store.listTypes()) {
+      const records = (await this.store.listTypeRecords?.(type.name)) ?? [];
+      for (const record of records) {
+        if (record.organizationStatus === "pending") pending += 1;
+        else if (record.organizationStatus === "failed") failed += 1;
+        else if (record.organizationStatus === "merged") merged += 1;
+        else if (record.organizationStatus === "organized") organized += 1;
+      }
+    }
+    return { enabled: this.enabled(), pending, failed, organized, merged, queue };
+  }
+
+  async rerun(id?: string): Promise<number> {
+    if (id) {
+      await this.enqueue([id]);
+      return 1;
+    }
+    const ids: string[] = [];
+    for (const type of await this.store.listTypes()) {
+      const records = (await this.store.listTypeRecords?.(type.name)) ?? [];
+      for (const record of records) {
+        if (record.organizationStatus !== "organized" || record.sourceHash !== hashContent(record.content)) {
+          ids.push(record.id);
+        }
+      }
+    }
+    await this.enqueue(ids);
+    return ids.length;
+  }
+}

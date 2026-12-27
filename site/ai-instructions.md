@@ -10,6 +10,8 @@ Types are a managed list, for example `people`, `organization` and `product`. A 
 
 You may read and write only with a valid client key.
 
+If the operator has turned the organizer on, writes stay fast and organisation happens in the background. Get and search then return an organised view by default, plus the original content. Records not yet organised are still returned with `organization_status` set to `pending`. The organizer never overwrites original content and cannot create types.
+
 All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. `created_by` and `updated_by` are metadata only.
 
 ## How to connect
@@ -211,6 +213,34 @@ Parameters:
 
 Success: `status` is `alias_added`, with `type` and `types`.
 
+### get_related_entities
+
+Follow organised links from one record to related records.
+
+Parameters:
+
+- `id` (string, required)
+
+Response: `status`, `id`, `related` and `types`.
+
+### ask_entities
+
+Ask for an organised answer across records that match a search. This tool needs the organizer to be configured.
+
+Parameters:
+
+- `question` (string, required)
+- `query` (string, required)
+- `type` (string, optional)
+
+### unmerge_entity
+
+Reverse a duplicate merge. Original records are kept.
+
+Parameters:
+
+- `id` (string, required)
+
 ## Record shape
 
 Each returned record has:
@@ -218,11 +248,14 @@ Each returned record has:
 - `id`
 - `type`
 - `content`
+- `original_content`
 - `content_kind`: `text` or `json`
 - `created_at`
 - `updated_at`
 - `created_by`
 - `updated_by`
+
+When the organizer is on, records also include `summary`, `facts`, `related`, `type_check`, `organization_status`, `organized_at` and `model`. Search uses both the raw content and the organised text. Duplicate merges keep every original record and can be reversed with `unmerge_entity`.
 
 If you omit `id` on store, the server creates a UUID. If you supply an id that already exists, the whole batch fails and nothing from that call is stored.
 

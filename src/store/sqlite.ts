@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { AppError } from "../errors.js";
 import { decodeCursor, encodeCursor, tokenizeQuery } from "../normalize.js";
 import type { EntityRecord, KeyRecord, SearchQuery } from "../types.js";
+
 import { CompositeStore } from "./facade.js";
 import type { IdLocation, RecordStorage, Registry, SearchHitResult, SearchIndex, TypeStorageInfo } from "./interfaces.js";
 import { COUNT_SHARDS, countShard, sqliteFtsTable, sqliteRecordTable } from "./names.js";
@@ -260,6 +261,11 @@ function readEntity(row: Record<string, unknown> | undefined): EntityRecord | nu
     updatedAt: String(row.updated_at),
     createdBy: String(row.created_by),
     updatedBy: String(row.updated_by),
+    organizationStatus: row.organization_status ? (String(row.organization_status) as EntityRecord["organizationStatus"]) : undefined,
+    organized: row.organized_json ? parseJson(String(row.organized_json)) : null,
+    sourceHash: row.source_hash ? String(row.source_hash) : undefined,
+    mergedInto: row.merged_into ? String(row.merged_into) : null,
+    mergedFrom: row.merged_from ? parseJson<string[]>(String(row.merged_from)) : [],
   };
 }
 
@@ -278,9 +284,21 @@ class SqliteRecords implements RecordStorage {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         created_by TEXT NOT NULL,
-        updated_by TEXT NOT NULL
+        updated_by TEXT NOT NULL,
+        organization_status TEXT,
+        organized_json TEXT,
+        source_hash TEXT,
+        merged_into TEXT,
+        merged_from TEXT
       );
     `);
+    for (const column of ["organization_status", "organized_json", "source_hash", "merged_into", "merged_from"]) {
+      try {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} TEXT`);
+      } catch {
+        // Column already exists.
+      }
+    }
   }
 
   async dropUnit(storageId: string): Promise<void> {
@@ -291,21 +309,41 @@ class SqliteRecords implements RecordStorage {
     await this.ensureUnit(storageId);
     const table = sqliteRecordTable(storageId);
     const stmt = this.db.prepare(`
-      INSERT INTO ${table} (id, type, content, content_kind, search_text, created_at, updated_at, created_by, updated_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO ${table} (id, type, content, content_kind, search_text, created_at, updated_at, created_by, updated_by, organization_status, organized_json, source_hash, merged_into, merged_from)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         type = excluded.type,
         content = excluded.content,
         content_kind = excluded.content_kind,
         search_text = excluded.search_text,
         updated_at = excluded.updated_at,
-        updated_by = excluded.updated_by
+        updated_by = excluded.updated_by,
+        organization_status = excluded.organization_status,
+        organized_json = excluded.organized_json,
+        source_hash = excluded.source_hash,
+        merged_into = excluded.merged_into,
+        merged_from = excluded.merged_from
     `);
     this.db.exec("BEGIN");
     try {
       for (const record of records) {
         const content = record.contentKind === "json" ? JSON.stringify(record.content) : String(record.content);
-        stmt.run(record.id, record.type, content, record.contentKind, record.searchText, record.createdAt, record.updatedAt, record.createdBy, record.updatedBy);
+        stmt.run(
+          record.id,
+          record.type,
+          content,
+          record.contentKind,
+          record.searchText,
+          record.createdAt,
+          record.updatedAt,
+          record.createdBy,
+          record.updatedBy,
+          record.organizationStatus ?? null,
+          record.organized ? JSON.stringify(record.organized) : null,
+          record.sourceHash ?? null,
+          record.mergedInto ?? null,
+          JSON.stringify(record.mergedFrom ?? []),
+        );
       }
       this.db.exec("COMMIT");
     } catch (error) {

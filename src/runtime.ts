@@ -4,11 +4,14 @@ import { createHttpApp, resolveOriginSecret, type HttpApp } from "./http.js";
 import { createStore } from "./store/index.js";
 import type { Store } from "./store/types.js";
 import { isValidTypeName, normalizeTypeName } from "./normalize.js";
+import { createOrganizer, startLocalOrganizer, type OrganizerEngine } from "./organizer/index.js";
 
 export interface Runtime {
   config: AppConfig;
   store: Store;
   app: HttpApp;
+  organizer: OrganizerEngine | null;
+  stopOrganizer?: () => void;
 }
 
 export async function createRuntime(overrides: Partial<AppConfig> = {}, storeOverride?: Store): Promise<Runtime> {
@@ -31,7 +34,10 @@ export async function createRuntime(overrides: Partial<AppConfig> = {}, storeOve
     );
   }
   const originSecret = await resolveOriginSecret(config);
-  const app = createHttpApp(store, config, originSecret);
-  log.info("runtime_ready", { store: config.store, mcpPath: config.mcpPath });
-  return { config, store, app };
+  const organizer = createOrganizer(store, config);
+  const app = createHttpApp(store, config, originSecret, organizer);
+  const stopOrganizer =
+    organizer && !config.organizerQueueUrl ? startLocalOrganizer(organizer, config.organizerPollMs) : undefined;
+  log.info("runtime_ready", { store: config.store, mcpPath: config.mcpPath, organizer: config.organizerProvider });
+  return { config, store, app, organizer, stopOrganizer };
 }

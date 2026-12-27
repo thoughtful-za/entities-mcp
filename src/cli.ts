@@ -4,6 +4,7 @@ import { generateAccessKey, hashKey } from "./auth.js";
 import { loadConfig } from "./config.js";
 import { isValidTypeName, normalizeTypeName } from "./normalize.js";
 import { createStore } from "./store/index.js";
+import { createOrganizer } from "./organizer/index.js";
 
 function usage(): never {
   console.error(`Usage:
@@ -14,6 +15,8 @@ function usage(): never {
   entities-mcp types seed --name <type> [--description <text>] [--alias <alias>]
   entities-mcp types list
   entities-mcp index rebuild [--type <type>]
+  entities-mcp organizer status
+  entities-mcp organizer rerun [--id <id>]
 `);
   process.exit(1);
 }
@@ -92,6 +95,25 @@ async function main() {
         const aliases = type.aliases.length ? ` aliases=${type.aliases.join(",")}` : "";
         console.log(`${type.name}\tcount=${type.count}${aliases}\t${type.description}`);
       }
+      return;
+    }
+
+    if (group === "organizer" && action === "status") {
+      const organizer = createOrganizer(store, config);
+      if (!organizer) {
+        console.log("Organizer is off");
+        return;
+      }
+      console.log(JSON.stringify(await organizer.status(), null, 2));
+      return;
+    }
+
+    if (group === "organizer" && action === "rerun") {
+      const organizer = createOrganizer(store, config);
+      if (!organizer) throw new Error("Organizer is off");
+      const count = await organizer.rerun(arg("--id"));
+      if (!config.organizerQueueUrl) await organizer.processQueue();
+      console.log(`Queued ${count} record(s) for organisation`);
       return;
     }
 

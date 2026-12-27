@@ -8,6 +8,7 @@ import {
   normalizeTypeName,
   serializeContent,
 } from "./normalize.js";
+import type { OrganizerEngine } from "./organizer/engine.js";
 import type { Store } from "./store/types.js";
 import type { EntityRecord, TypeSummary } from "./types.js";
 
@@ -17,11 +18,22 @@ export interface IncomingRecord {
 }
 
 function publicEntity(record: EntityRecord) {
+  const organized = record.organized ?? null;
   return {
     id: record.id,
     type: record.type,
+    summary: organized?.summary ?? null,
+    facts: organized?.facts ?? [],
+    related: organized?.related ?? [],
+    type_check: organized?.typeCheck ?? null,
     content: record.content,
+    original_content: record.content,
     content_kind: record.contentKind,
+    organization_status: record.organizationStatus ?? "off",
+    organized_at: organized?.organizedAt ?? null,
+    model: organized?.model ?? null,
+    merged_into: record.mergedInto ?? null,
+    merged_from: record.mergedFrom ?? [],
     created_at: record.createdAt,
     updated_at: record.updatedAt,
     created_by: record.createdBy,
@@ -33,6 +45,7 @@ export class EntityService {
   constructor(
     private store: Store,
     private config: AppConfig,
+    private organizer: OrganizerEngine | null = null,
   ) {}
 
   async typeSummaries(): Promise<TypeSummary[]> {
@@ -116,8 +129,13 @@ export class EntityService {
       typeName,
       createType: !resolved && input.createType ? { name: typeName, description: input.typeDescription ?? "" } : undefined,
       addAlias,
-      records,
+      records: records.map((record) => ({
+        ...record,
+        organizationStatus: this.organizer ? "pending" : "off",
+        sourceHash: undefined,
+      })),
     });
+    await this.organizer?.enqueue(records.map((record) => record.id));
 
     return {
       status: "stored" as const,
@@ -150,11 +168,20 @@ export class EntityService {
       limit,
       cursor: input.cursor,
     });
+    const visible: EntityRecord[] = [];
+    for (const item of result.items) {
+      if (item.mergedInto) {
+        const canonical = await this.store.getEntity(item.mergedInto);
+        if (canonical && !visible.some((record) => record.id === canonical.id)) visible.push(canonical);
+        continue;
+      }
+      visible.push(item);
+    }
     return {
       status: "ok" as const,
       query: input.query ?? "",
       type: type ?? null,
-      results: result.items.map(publicEntity),
+      results: visible.map(publicEntity),
       next_cursor: result.nextCursor ?? null,
       types: await this.typeSummaries(),
     };
@@ -162,9 +189,17 @@ export class EntityService {
 
   async getEntity(id: string) {
     const record = await this.store.getEntity(id);
+    if (!record) {
+      return { status: "not_found" as const, record: null, types: await this.typeSummaries() };
+    }
+    const view = record.mergedInto ? ((await this.store.getEntity(record.mergedInto)) ?? record) : record;
     return {
-      status: record ? ("ok" as const) : ("not_found" as const),
-      record: record ? publicEntity(record) : null,
+      status: "ok" as const,
+      record: {
+        ...publicEntity(view),
+        requested_id: id,
+        original_content: record.content,
+      },
       types: await this.typeSummaries(),
     };
   }
@@ -199,7 +234,17 @@ export class EntityService {
       updatedAt: new Date().toISOString(),
       updatedBy: input.client,
     };
-    await this.store.updateEntity(updated, existing.type);
+    await this.store.updateEntity(
+      {
+        ...updated,
+        organizationStatus: this.organizer ? "pending" : existing.organizationStatus ?? "off",
+        organized: existing.organized,
+        mergedInto: existing.mergedInto,
+        mergedFrom: existing.mergedFrom,
+      },
+      existing.type,
+    );
+    await this.organizer?.enqueue([updated.id]);
     return {
       status: "updated" as const,
       record: publicEntity(updated),
@@ -234,6 +279,33 @@ export class EntityService {
     if (!source) throw new AppError("type_not_found", `Type "${input.from}" was not found`);
     const type = await this.store.renameOrMergeType(source.name, to);
     return { status: "renamed" as const, type, types: await this.typeSummaries() };
+  }
+
+  async getRelated(id: string) {
+    const record = await this.store.getEntity(id);
+    if (!record) return { status: "not_found" as const, related: [], types: await this.typeSummaries() };
+    const related = [];
+    for (const link of record.organized?.related ?? []) {
+      const target = await this.store.getEntity(link.id);
+      if (target) related.push({ ...publicEntity(target), reason: link.reason });
+    }
+    return { status: "ok" as const, id, related, types: await this.typeSummaries() };
+  }
+
+  async askEntities(input: { question: string; query: string; type?: string }) {
+    if (!this.organizer) {
+      throw new AppError("organizer_off", "The organizer is not configured");
+    }
+    const type = input.type ? (await this.store.resolveType(this.requireTypeName(input.type)))?.name : undefined;
+    return this.organizer.answer(input.question, input.query, type);
+  }
+
+  async unmergeEntity(id: string) {
+    if (!this.organizer) {
+      throw new AppError("organizer_off", "The organizer is not configured");
+    }
+    const record = await this.organizer.unmerge(id);
+    return { status: "unmerged" as const, record: publicEntity(record), types: await this.typeSummaries() };
   }
 
   async addAlias(input: { type: string; alias: string }) {

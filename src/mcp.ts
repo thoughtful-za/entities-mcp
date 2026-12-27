@@ -2,6 +2,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 import type { AppConfig } from "./config.js";
 import { AppError } from "./errors.js";
+import type { OrganizerEngine } from "./organizer/engine.js";
 import { EntityService } from "./service.js";
 import type { Store } from "./store/types.js";
 
@@ -24,8 +25,8 @@ function toolError(error: unknown) {
   };
 }
 
-export function createEntitiesMcpHandler(store: Store, config: AppConfig) {
-  const service = new EntityService(store, config);
+export function createEntitiesMcpHandler(store: Store, config: AppConfig, organizer: OrganizerEngine | null = null) {
+  const service = new EntityService(store, config, organizer);
 
   return createMcpHandler(
     ({ authInfo }) => {
@@ -219,6 +220,59 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig) {
         async (args) => {
           try {
             return toolResult(await service.addAlias(args));
+          } catch (error) {
+            return toolError(error);
+          }
+        },
+      );
+
+      server.registerTool(
+        "get_related_entities",
+        {
+          description: "Follow organised links from one record to related records.",
+          inputSchema: z.object({
+            id: z.string(),
+          }),
+        },
+        async ({ id }) => {
+          try {
+            return toolResult(await service.getRelated(id));
+          } catch (error) {
+            return toolError(error);
+          }
+        },
+      );
+
+      server.registerTool(
+        "ask_entities",
+        {
+          description: "Ask for an organised answer across records that match a search.",
+          inputSchema: z.object({
+            question: z.string(),
+            query: z.string(),
+            type: z.string().optional(),
+          }),
+        },
+        async (args) => {
+          try {
+            return toolResult(await service.askEntities(args));
+          } catch (error) {
+            return toolError(error);
+          }
+        },
+      );
+
+      server.registerTool(
+        "unmerge_entity",
+        {
+          description: "Reverse a duplicate merge and restore the original records as separate entities.",
+          inputSchema: z.object({
+            id: z.string(),
+          }),
+        },
+        async ({ id }) => {
+          try {
+            return toolResult(await service.unmergeEntity(id));
           } catch (error) {
             return toolError(error);
           }

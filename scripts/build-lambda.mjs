@@ -6,24 +6,24 @@ rmSync("dist/lambda", { recursive: true, force: true });
 mkdirSync("dist/lambda", { recursive: true });
 
 await esbuild.build({
-  entryPoints: ["src/lambda.ts"],
+  entryPoints: ["src/lambda.ts", "src/worker.ts"],
   bundle: true,
   platform: "node",
   target: "node22",
   format: "cjs",
-  outfile: "dist/lambda/lambda.js",
+  outdir: "dist/lambda",
   sourcemap: false,
   minify: false,
   legalComments: "none",
   banner: {
-    js: "/* Entities MCP Lambda handler */",
+    js: "/* Entities MCP Lambda handlers */",
   },
   footer: {
     js: "module.exports = { handler };",
   },
 });
 
-const zip = spawnSync("zip", ["-j", "dist/entities-mcp-lambda.zip", "dist/lambda/lambda.js"], {
+const zip = spawnSync("zip", ["-j", "dist/entities-mcp-lambda.zip", "dist/lambda/lambda.js", "dist/lambda/worker.js"], {
   stdio: "inherit",
 });
 if (zip.status !== 0) {
@@ -31,4 +31,5 @@ if (zip.status !== 0) {
 }
 
 console.log("Wrote dist/entities-mcp-lambda.zip");
-console.log("Handler: lambda.handler");
+console.log("API handler: lambda.handler");
+console.log("Worker handler: worker.handler");

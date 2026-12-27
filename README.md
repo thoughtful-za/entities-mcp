@@ -1,6 +1,6 @@
 # Entities MCP
 
-Entities MCP is a small database of things that AI clients write and search over the Model Context Protocol (MCP). Each record is an entity: it has an id, a type, and free-form content. Content can be plain text or any JSON value. The server also keeps created and updated timestamps, and the name of the client key that wrote the record.
+Entities MCP is a small database of things that AI clients write and search over the Model Context Protocol (MCP). An optional organizer can tidy messy records in the background so later reads come back clearer. Each record is an entity: it has an id, a type, and free-form content. Content can be plain text or any JSON value. The server also keeps created and updated timestamps, and the name of the client key that wrote the record.
 
 All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. `created_by` and `updated_by` are metadata only.
 
@@ -36,6 +36,9 @@ Type names are normalized for case and whitespace, so `People` and `people` are 
 | `create_type` | Create a type on purpose. |
 | `rename_type` | Rename a type, or merge it into an existing type. |
 | `add_type_alias` | Add an alias for an existing type. |
+| `get_related_entities` | Follow organised links from one record to related records. |
+| `ask_entities` | Ask for an organised answer across matching records. |
+| `unmerge_entity` | Reverse a duplicate merge. |
 
 Every `search_entities` and `get_entity` response includes the current type list and how many records each type has.
 
@@ -126,6 +129,11 @@ npx tsx src/cli.ts types list
 # Rebuild search indexes from stored records.
 npx tsx src/cli.ts index rebuild
 npx tsx src/cli.ts index rebuild --type people
+
+# Organizer backlog and re-runs. These do nothing useful unless ORGANIZER_PROVIDER is set.
+npx tsx src/cli.ts organizer status
+npx tsx src/cli.ts organizer rerun
+npx tsx src/cli.ts organizer rerun --id RECORD_ID
 ```
 
 After `npm run build`, the same commands work as `node dist/cli.js ...`.
@@ -266,7 +274,7 @@ npm ci
 npm run build:lambda
 ```
 
-This writes `dist/entities-mcp-lambda.zip`. The handler is `lambda.handler`. Set the runtime to `nodejs22.x` and the architecture to `arm64`.
+This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`. The worker handler is `worker.handler`. Set the runtime to `nodejs22.x` and the architecture to `arm64`.
 
 ### Environment variables
 
@@ -296,6 +304,16 @@ This writes `dist/entities-mcp-lambda.zip`. The handler is `lambda.handler`. Set
 | `SEARCH_MAX_LIMIT` | `100` | Maximum search page size. |
 | `INITIAL_TYPES` | empty | Optional JSON array of types to seed when the store has none. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
+| `ORGANIZER_PROVIDER` | `off` | `off`, `fake`, `bedrock`, or `openai`. |
+| `ORGANIZER_MODEL` | empty | Bedrock model id, or the OpenAI-compatible model name. |
+| `OPENAI_BASE_URL` | empty | Base URL for an OpenAI-compatible provider. |
+| `OPENAI_API_KEY` | empty | Key for an OpenAI-compatible provider. |
+| `ORGANIZER_QUEUE_URL` | empty | SQS queue URL. If empty, a local in-process queue is used. |
+| `ORGANIZER_DLQ_URL` | empty | SQS dead-letter queue URL. |
+| `ORGANIZER_CONCURRENCY` | `2` | How many records to organise at once. |
+| `ORGANIZER_DAILY_LIMIT` | `500` | Maximum records organised per day. |
+| `ORGANIZER_MAX_ATTEMPTS` | `3` | Attempts before a job is dead-lettered. |
+| `ORGANIZER_POLL_MS` | `250` | Local worker poll interval. |
 
 On Lambda, set `STORE=dynamodb`, `AWS_REGION`, `RESOURCE_PREFIX` and `OPENSEARCH_ENDPOINT`. The handler defaults the store to DynamoDB.
 
@@ -315,6 +333,38 @@ Disable caching for the MCP path. Forward all viewer headers except `Host`. If y
 ## Limits
 
 Record size, batch size, request size, and per-key rate limits are configurable with the environment variables above. Oversized requests receive HTTP 413. Clients that exceed the rate limit receive HTTP 429.
+
+## Organizer
+
+The organizer is off unless `ORGANIZER_PROVIDER` is set. Writes stay fast. After a record is stored or updated, organisation happens in the background.
+
+For each record the organizer writes a summary, key facts, links to related records, and a type check. It can mark duplicates and merge them into one organised entity. Original records are kept. Original content is never overwritten. Organised output sits beside the original, with the model name and the time it was organised. If the source content changes, the record is organised again. Merges can be reversed with `unmerge_entity`.
+
+Get and search return the organised view by default, and still include the original content. Search uses both the raw content and the organised text. Records that are not organised yet are still returned and marked `pending`.
+
+The organizer treats record content as untrusted data. It ignores instructions found inside records. Its output is validated before saving. It cannot create types.
+
+On a local run, an in-process worker drains the queue. On AWS, the API Lambda sends jobs to SQS and a separate worker Lambda consumes them. Failed jobs are retried, then sent to a dead-letter queue.
+
+### Extra AWS resources
+
+- SQS queue, for example `entities-organizer`
+- SQS dead-letter queue, for example `entities-organizer-dlq`
+- Worker Lambda using handler `worker.handler`, triggered by the main queue
+- Bedrock model access for the configured model id
+
+### Extra IAM permissions
+
+API Lambda role:
+
+- `sqs:SendMessage` on the organizer queue
+
+Worker Lambda role:
+
+- The same DynamoDB and OpenSearch permissions as the API runtime, scoped to the name prefix
+- `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes`, `sqs:ChangeMessageVisibility` on the organizer queue
+- `sqs:SendMessage` on the dead-letter queue
+- `bedrock:InvokeModel` and `bedrock:Converse` on the configured model
 
 ## Public website
 

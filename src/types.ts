@@ -1,4 +1,30 @@
 export type ContentKind = "text" | "json";
+export type OrganizationStatus = "off" | "pending" | "organized" | "failed" | "merged";
+
+export interface OrganizedFact {
+  key: string;
+  value: string;
+}
+
+export interface RelatedRecord {
+  id: string;
+  type: string;
+  reason: string;
+}
+
+export interface OrganizedView {
+  summary: string;
+  facts: OrganizedFact[];
+  related: RelatedRecord[];
+  typeCheck: {
+    ok: boolean;
+    suggestedType?: string;
+    reason: string;
+  };
+  model: string;
+  organizedAt: string;
+  sourceHash: string;
+}
 
 export interface EntityRecord {
   id: string;
@@ -10,6 +36,11 @@ export interface EntityRecord {
   updatedAt: string;
   createdBy: string;
   updatedBy: string;
+  organizationStatus?: OrganizationStatus;
+  organized?: OrganizedView | null;
+  sourceHash?: string;
+  mergedInto?: string | null;
+  mergedFrom?: string[];
 }
 
 export interface TypeRecord {

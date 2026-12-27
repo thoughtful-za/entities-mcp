@@ -17,6 +17,7 @@ export async function startTestServer(options: {
   originSecret?: string;
   seedTypes?: boolean;
   extraClients?: string[];
+  organizer?: boolean;
 } = {}): Promise<TestServer> {
   const port = 20000 + Math.floor(Math.random() * 20000);
   const overrides: Partial<AppConfig> = {
@@ -31,6 +32,8 @@ export async function startTestServer(options: {
     ],
     originSecret: options.originSecret,
     rateLimitPerMinute: 1000,
+    organizerProvider: options.organizer ? "fake" : "off",
+    organizerPollMs: 50,
   };
   const runtime = await createRuntime(overrides);
   const token = generateAccessKey();
@@ -62,6 +65,7 @@ export async function startTestServer(options: {
     url: `http://127.0.0.1:${port}/mcp`,
     close: async () => {
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+      runtime.stopOrganizer?.();
       await runtime.app.close();
       await runtime.store.close();
     },
