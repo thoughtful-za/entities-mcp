@@ -90,7 +90,8 @@ async function processWorkerRecord(
     return;
   }
   if (job.kind === "reprocess" && job.runId) {
-    await organizer.organizeOne(job.id, { shadowRunId: job.runId });
+    const { processReprocessJob } = await import("./organizer/reprocess.js");
+    await processReprocessJob(organizer, store, job.runId, job.id);
     return;
   }
   const result = await organizer.organizeOne(job.id);
@@ -108,18 +109,23 @@ export async function handler(event: SQSEvent | { kind?: string }, context?: Con
   const store = await createStore(config);
   const organizer = createOrganizer(store, config);
   try {
+    const remainingTimeMs = context ? () => context.getRemainingTimeInMillis() : undefined;
+    const minRemainingMs = Math.max(20000, config.organizerTimeoutMs);
     if (!("Records" in event) || !Array.isArray(event.Records)) {
-      const drained = organizer ? await organizer.drainBacklog() : 0;
+      const drained = organizer ? await organizer.drainBacklog(config.organizerBacklogDrain, { remainingTimeMs, minRemainingMs }) : 0;
       return { drained };
     }
     if (organizer && event.Records.length === 0) {
-      const drained = await organizer.drainBacklog();
+      const drained = await organizer.drainBacklog(config.organizerBacklogDrain, { remainingTimeMs, minRemainingMs });
       return { batchItemFailures: [], drained } as SQSBatchResponse;
     }
     const result = await processWorkerBatch(event, store, organizer, config, {
-      remainingTimeMs: context ? () => context.getRemainingTimeInMillis() : undefined,
+      remainingTimeMs,
+      minRemainingMs,
     });
-    if (organizer) await organizer.drainBacklog();
+    if (organizer) {
+      await organizer.drainBacklog(config.organizerBacklogDrain, { remainingTimeMs, minRemainingMs });
+    }
     return result;
   } finally {
     await store.close();

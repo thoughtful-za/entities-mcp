@@ -30,6 +30,7 @@ export interface LoadedSkill {
   sha256: string;
   text: string;
   specVersion: string;
+  rules?: SkillRules;
 }
 
 export interface ExtractedFact {
@@ -92,4 +93,6 @@ export interface SkillRules {
   commonLimits: Record<string, number>;
   facts: CanonicalFactDef[];
   mergeNeedsStrong: boolean;
+  weights: Record<string, number>;
+  phoneClasses: Record<string, { role: "strong" | "supporting" | "connection"; weight: number }>;
 }

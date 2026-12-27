@@ -119,14 +119,27 @@ export class OrganizerEngine {
     await this.internals().putIdentifiers(record.id, entityId, identifierEntries(extracted));
   }
 
+  async *streamTypeRecords(typeName?: string): AsyncGenerator<EntityRecord> {
+    const types = typeName ? [await this.store.resolveType(typeName)].filter(Boolean) : await this.store.listTypes();
+    for (const type of types) {
+      if (!type) continue;
+      let cursor: string | undefined;
+      do {
+        const page = this.store.listTypeRecordPage
+          ? await this.store.listTypeRecordPage(type.name, cursor, 50)
+          : { items: (await this.store.listTypeRecords?.(type.name)) ?? [], nextCursor: undefined };
+        for (const record of page.items) yield record;
+        cursor = page.nextCursor;
+        if (!this.store.listTypeRecordPage) break;
+      } while (cursor);
+    }
+  }
+
   async backfillIndex(): Promise<number> {
     let count = 0;
-    for (const type of await this.store.listTypes()) {
-      const records = (await this.store.listTypeRecords?.(type.name)) ?? [];
-      for (const record of records) {
-        await this.ensureIndexed(record);
-        count += 1;
-      }
+    for await (const record of this.streamTypeRecords()) {
+      await this.ensureIndexed(record);
+      count += 1;
     }
     return count;
   }
@@ -309,7 +322,7 @@ export class OrganizerEngine {
       if (!record.mergedInto) {
         await this.store.saveRecord?.({ ...record, organizationStatus: "pending", sourceHash });
       }
-      await this.queue.enqueue({ id: "drain", attempt: 0, kind: "drain", delaySeconds: 900 });
+      await this.scheduleDrainWake(900);
       return "backlogged";
     }
     const extracted = await this.extractOne(record, skill, async () => true);
@@ -333,24 +346,29 @@ export class OrganizerEngine {
       let decision = scored.decision;
       let votes: unknown;
       if (needsPanel(scored) || scored.decision === "uncertain") {
-        const panel = await runPanel({
-          providers: this.panel.length ? this.panel : [this.provider],
-          tieBreak: this.tieBreak,
-          left: extracted,
-          right: other,
-          leftContent: record.content,
-          rightContent: candidate.content,
-          score: scored,
-          skillText: matchSkill.text,
-          timeoutMs: this.config.organizerTimeoutMs,
-          consume: () => this.consumePanel(),
-        });
-        votes = panel;
-        if (panel.unresolved) {
+        if (this.config.organizerPanelModels.length === 0) {
           decision = "separate";
           related.push({ id: candidate.id, type: candidate.type, reason: "possible duplicate" });
         } else {
-          decision = panel.decision;
+          const panel = await runPanel({
+            providers: this.panel,
+            tieBreak: this.tieBreak,
+            left: extracted,
+            right: other,
+            leftContent: record.content,
+            rightContent: candidate.content,
+            score: scored,
+            skillText: matchSkill.text,
+            timeoutMs: this.config.organizerTimeoutMs,
+            consume: () => this.consumePanel(),
+          });
+          votes = panel;
+          if (panel.unresolved) {
+            decision = "separate";
+            related.push({ id: candidate.id, type: candidate.type, reason: "possible duplicate" });
+          } else {
+            decision = panel.decision;
+          }
         }
       }
       pairLogs.push({ candidate: candidate.id, scored, decision, votes });
@@ -466,6 +484,7 @@ export class OrganizerEngine {
       organizationStatus: "organized",
       sourceHash: extracted.contentHash,
       mergedInto: null,
+      mergedFrom: [],
       searchText: organizedSearchText(contentText(record.content).toLowerCase(), organized),
     });
     await this.internals().putIdentifiers(record.id, record.id, identifierEntries(extracted));
@@ -484,17 +503,21 @@ export class OrganizerEngine {
       return;
     }
     const owner = randomUUID();
-    const lockKey = [duplicateId, canonicalId].sort().join(":");
-    const locked = await this.internals().tryLock(lockKey, owner, 30000);
-    if (!locked) {
+    const lockKey = `CLUSTER#${[duplicateId, canonicalId].sort().join(":")}`;
+    const locked = await this.internals().tryLock(lockKey, owner, 120000);
+    const clusterLocked = locked ? await this.internals().tryLock(`CLUSTER#${canonicalId}`, owner, 120000) : false;
+    if (locked && !clusterLocked) await this.internals().unlock(lockKey, owner);
+    if (!locked || !clusterLocked) {
       await this.internals().enqueueBacklog({ id: duplicateId, enqueuedAt: new Date().toISOString(), reason: "lock" });
       return;
     }
+    let lockedCanonical = canonicalId;
     try {
       const duplicate = await this.store.getEntity(duplicateId);
       const canonical = await this.store.getEntity(canonicalId);
       if (!duplicate || !canonical) return;
       const targetId = canonical.mergedInto || canonical.id;
+      lockedCanonical = targetId;
       const target = (await this.store.getEntity(targetId)) ?? canonical;
       const loadedSkill = skill ?? this.skillFor(target.type);
       const loadedSpec = spec ?? sharedSpec();
@@ -550,11 +573,23 @@ export class OrganizerEngine {
         });
       }
     } finally {
+      await this.internals().unlock(`CLUSTER#${lockedCanonical}`, owner);
       await this.internals().unlock(lockKey, owner);
     }
   }
 
   async rebuildEntity(entityId: string): Promise<void> {
+    const owner = randomUUID();
+    const locked = await this.internals().tryLock(`CLUSTER#${entityId}`, owner, 120000);
+    if (!locked) return;
+    try {
+      await this.rebuildEntityLocked(entityId);
+    } finally {
+      await this.internals().unlock(`CLUSTER#${entityId}`, owner);
+    }
+  }
+
+  private async rebuildEntityLocked(entityId: string): Promise<void> {
     const entity = await this.store.getEntity(entityId);
     if (!entity) return;
     const skill = this.skillFor(entity.organized?.organizedType ?? entity.type);
@@ -616,37 +651,72 @@ export class OrganizerEngine {
     return (await this.store.getEntity(id))!;
   }
 
-  async drainBacklog(limit = this.config.organizerBacklogDrain): Promise<number> {
+  async scheduleDrainWake(delaySeconds = 900): Promise<void> {
+    const claimed = await this.internals().tryLock("DRAIN_WAKE", "drain", Math.max(60_000, delaySeconds * 1000 + 60_000));
+    if (!claimed) return;
+    await this.queue.enqueue({ id: "drain", attempt: 0, kind: "drain", delaySeconds });
+  }
+
+  async drainBacklog(
+    limit = this.config.organizerBacklogDrain,
+    options: { remainingTimeMs?: () => number; minRemainingMs?: number } = {},
+  ): Promise<number> {
+    await this.internals().unlock("DRAIN_WAKE", "drain");
     const items = await this.internals().listBacklog(limit);
     let done = 0;
+    let budgetGone = false;
     for (const item of items) {
-      const result = await this.organizeOne(item.id);
-      if (result === "backlogged") break;
-      done += 1;
+      const remaining = options.remainingTimeMs?.();
+      if (remaining !== undefined && remaining < (options.minRemainingMs ?? 20000)) break;
+      try {
+        const result = await this.organizeOne(item.id);
+        if (result === "backlogged") {
+          budgetGone = true;
+          break;
+        }
+        done += 1;
+      } catch (error) {
+        const attempts = (item.attempts ?? 0) + 1;
+        await this.internals().removeBacklog(item.id);
+        if (attempts >= this.config.organizerMaxAttempts) {
+          await this.internals().putCache(`poison:${item.id}`, {
+            ...item,
+            attempts,
+            reason: error instanceof Error ? error.message : "failed",
+          });
+          const record = await this.store.getEntity(item.id);
+          if (record) await this.store.saveRecord?.({ ...record, organizationStatus: "failed" });
+        } else {
+          await this.internals().enqueueBacklog({ ...item, attempts, reason: "retry" });
+        }
+      }
     }
-    if ((await this.internals().backlogCount()) > 0) {
-      await this.queue.enqueue({ id: "drain", attempt: 0, kind: "drain", delaySeconds: 900 });
+    const remainingBacklog = await this.internals().backlogCount();
+    if (remainingBacklog > 0 && !budgetGone) {
+      const pending = await this.internals().listBacklog(Math.max(limit, 100));
+      for (const item of pending) {
+        await this.queue.enqueue({ id: item.id, attempt: item.attempts ?? 0, kind: "organize" });
+      }
+    } else if (remainingBacklog > 0) {
+      await this.scheduleDrainWake(900);
     }
     return done;
   }
 
   async recoverFailed(): Promise<number> {
     let count = 0;
-    for (const type of await this.store.listTypes()) {
-      const records = (await this.store.listTypeRecords?.(type.name)) ?? [];
-      for (const record of records) {
-        if (record.organizationStatus === "failed" || record.organizationStatus === "pending") {
-          await this.store.saveRecord?.({ ...record, organizationStatus: record.mergedInto ? "merged" : "pending" });
-          await this.internals().enqueueBacklog({
-            id: record.id,
-            enqueuedAt: new Date().toISOString(),
-            reason: record.organizationStatus === "failed" ? "recovered" : "pending",
-          });
-          count += 1;
-        }
+    for await (const record of this.streamTypeRecords()) {
+      if (record.organizationStatus === "failed" || record.organizationStatus === "pending") {
+        await this.store.saveRecord?.({ ...record, organizationStatus: record.mergedInto ? "merged" : "pending" });
+        await this.internals().enqueueBacklog({
+          id: record.id,
+          enqueuedAt: new Date().toISOString(),
+          reason: record.organizationStatus === "failed" ? "recovered" : "pending",
+        });
+        count += 1;
       }
     }
-    await this.queue.enqueue({ id: "drain", attempt: 0, kind: "drain" });
+    await this.drainBacklog();
     return count;
   }
 
@@ -662,7 +732,7 @@ export class OrganizerEngine {
         }
         if (job.kind === "reprocess" && job.runId) {
           const { processReprocessJob } = await import("./reprocess.js");
-          await processReprocessJob(this, job.runId, job.id);
+          await processReprocessJob(this, this.store, job.runId, job.id);
           done += 1;
           return;
         }
@@ -748,13 +818,10 @@ export class OrganizerEngine {
       return 1;
     }
     const ids: string[] = [];
-    for (const type of await this.store.listTypes()) {
-      const records = (await this.store.listTypeRecords?.(type.name)) ?? [];
-      for (const record of records) {
-        if (record.organizationStatus === "merged") continue;
-        if (record.organizationStatus !== "organized" || record.sourceHash !== hashContent(record.content)) {
-          ids.push(record.id);
-        }
+    for await (const record of this.streamTypeRecords()) {
+      if (record.organizationStatus === "merged") continue;
+      if (record.organizationStatus !== "organized" || record.sourceHash !== hashContent(record.content)) {
+        ids.push(record.id);
       }
     }
     await this.enqueue(ids);

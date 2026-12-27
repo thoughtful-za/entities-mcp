@@ -16,20 +16,25 @@ export interface ReprocessSelection {
   all?: boolean;
 }
 
-async function allRecords(store: Store, typeName?: string): Promise<EntityRecord[]> {
+async function* streamRecords(store: Store, typeName?: string): AsyncGenerator<EntityRecord> {
   const types = typeName ? [await store.resolveType(typeName)].filter(Boolean) : await store.listTypes();
-  const records: EntityRecord[] = [];
   for (const type of types) {
     if (!type) continue;
-    records.push(...((await store.listTypeRecords?.(type.name)) ?? []));
+    let cursor: string | undefined;
+    do {
+      const page = store.listTypeRecordPage
+        ? await store.listTypeRecordPage(type.name, cursor, 50)
+        : { items: (await store.listTypeRecords?.(type.name)) ?? [], nextCursor: undefined };
+      for (const record of page.items) yield record;
+      cursor = page.nextCursor;
+      if (!store.listTypeRecordPage) break;
+    } while (cursor);
   }
-  return records;
 }
 
 export async function planSelection(store: Store, selection: ReprocessSelection): Promise<string[]> {
-  const records = await allRecords(store, selection.type);
   const selected = new Set<string>();
-  for (const record of records) {
+  for await (const record of streamRecords(store, selection.type)) {
     if (selection.ids?.length && !selection.ids.includes(record.id)) continue;
     const time = recordTime(record);
     if (selection.from && time < selection.from) continue;
@@ -44,7 +49,7 @@ export async function planSelection(store: Store, selection: ReprocessSelection)
     selected.add(record.id);
   }
   if (selection.all) {
-    for (const record of records) selected.add(record.id);
+    for await (const record of streamRecords(store, selection.type)) selected.add(record.id);
   }
 
   const expanded = new Set(selected);
@@ -207,9 +212,24 @@ export async function rollbackRun(store: Store, runId: string): Promise<Reproces
   return next;
 }
 
-export async function processReprocessJob(engine: OrganizerEngine, runId: string, _id: string): Promise<void> {
-  void engine;
-  void runId;
+export async function processReprocessJob(engine: OrganizerEngine, store: Store, runId: string, id: string): Promise<void> {
+  const run = await store.organizerStore?.getRun(runId);
+  if (!run || run.state === "paused" || run.state === "cancelled") return;
+  const apply = run.state === "applying";
+  await engine.organizeOne(id, {
+    shadowRunId: apply ? undefined : runId,
+    force: apply,
+    consume: () => engine.consumeReprocess(),
+  });
+  const latest = (await store.organizerStore?.getRun(runId)) ?? run;
+  const done = (latest.progress.done ?? 0) + 1;
+  const finished = done >= latest.progress.total;
+  await store.organizerStore?.putRun({
+    ...latest,
+    progress: { ...latest.progress, done, modelCalls: latest.progress.modelCalls + 1 },
+    updatedAt: new Date().toISOString(),
+    state: finished ? (apply ? "done" : "preview") : latest.state,
+  });
 }
 
 export function listSkills() {

@@ -81,3 +81,42 @@ Example B: variants.
     Record 2: Exampleco shirt, model SH-20, size L, blue
 
     mpn agrees +8, size differs: contradiction. Separate, link "variant of same model".
+
+## Machine-readable rules
+
+```json
+{
+  "sameAt": 7,
+  "relatedAt": 2,
+  "uncertainMin": 4,
+  "uncertainMax": 6,
+  "candidateLimit": 12,
+  "mergeNeedsStrong": true,
+  "commonLimits": { "sku": 5, "gtin": 3 },
+  "weights": {
+    "gtin": 10,
+    "gtin_invalid": 1,
+    "sku_same": 7,
+    "sku_other": 1,
+    "mpn": 8,
+    "url": 6,
+    "brand": 1,
+    "product_name": 2,
+    "variant": 1,
+    "identical": 10
+  },
+  "phoneClasses": {},
+  "facts": [
+    { "name": "sku", "cardinality": "multi", "aliases": ["code", "item code", "product code", "stock code", "part number", "part no", "sku"], "normalizer": "sku", "role": "identity" },
+    { "name": "mpn", "cardinality": "multi", "aliases": ["manufacturer part number", "model", "model number", "model no", "mpn"], "normalizer": "sku", "role": "identity" },
+    { "name": "gtin", "cardinality": "multi", "aliases": ["barcode", "ean", "upc", "gtin13", "ean13", "gtin"], "normalizer": "gtin", "role": "identity" },
+    { "name": "brand", "cardinality": "single", "aliases": ["make", "manufacturer", "vendor brand", "brand"], "normalizer": "name", "role": "supporting" },
+    { "name": "product_name", "cardinality": "single", "aliases": ["name", "title", "product_name"], "normalizer": "text", "role": "supporting" },
+    { "name": "variant", "cardinality": "multi", "aliases": ["size", "colour", "color", "voltage", "pack", "length", "capacity", "variant"], "normalizer": "text", "role": "supporting" },
+    { "name": "category", "cardinality": "single", "aliases": ["type", "group", "category"], "normalizer": "text", "role": "noise" },
+    { "name": "price", "cardinality": "single", "aliases": ["cost", "retail", "selling price", "price"], "normalizer": "text", "role": "noise" },
+    { "name": "supplier", "cardinality": "multi", "aliases": ["supplier name", "vendor", "supplier"], "normalizer": "name", "role": "connection" },
+    { "name": "url", "cardinality": "multi", "aliases": ["product url", "link", "page", "url"], "normalizer": "url", "role": "identity" }
+  ]
+}
+```

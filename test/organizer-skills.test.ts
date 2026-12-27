@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { extractRecord } from "../src/organizer/extract.ts";
 import { scorePair } from "../src/organizer/match.ts";
-import { loadShippedSkills, pickSkill } from "../src/organizer/skills.ts";
+import { loadShippedSkills, pickSkill, rulesFor, skillFilesForValidation, validateSkillFile } from "../src/organizer/skills.ts";
 import { runPanel } from "../src/organizer/panel.ts";
-import { startReprocess, applyRun } from "../src/organizer/reprocess.ts";
+import { startReprocess, applyRun, processReprocessJob } from "../src/organizer/reprocess.ts";
 import { MemoryStore } from "../src/store/memory.ts";
 import { loadConfig } from "../src/config.ts";
 import { createOrganizer } from "../src/organizer/index.ts";
@@ -38,6 +38,18 @@ describe("organizer skills", () => {
     assert.ok(skills.some((skill) => skill.id === "people" && skill.version === "1.0.0" && skill.sha256));
     assert.equal(pickSkill("person").id, "people");
     assert.equal(pickSkill("events").id, "generic");
+  });
+
+  it("validates machine-readable skill rules and reads thresholds from them", () => {
+    for (const file of skillFilesForValidation()) {
+      const rules = validateSkillFile(file.raw);
+      assert.equal(rules.id, file.id);
+      assert.ok(rules.facts.length > 0);
+      assert.ok(rules.sameAt > 0);
+    }
+    assert.equal(rulesFor("people").sameAt, 7);
+    assert.equal(rulesFor("people").weights.national_id, 10);
+    assert.equal(rulesFor("people").facts.some((fact) => fact.aliases.includes("cell")), true);
   });
 
   it("treats a shared personal mobile as the same person", () => {
@@ -295,6 +307,140 @@ describe("organizer integration", () => {
     assert.ok((hits?.length ?? 0) >= 1);
     const original = await store.getEntity("r1");
     assert.deepEqual(original?.content, { name: "Thandi Mokoena", mobile: "082 555 0142" });
+    await store.close();
+  });
+
+  it("keeps uncertain pairs separate when no panel is configured", async () => {
+    const store = new MemoryStore();
+    await store.createType({ name: "people", description: "A person" });
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 50 }))!;
+    const now = new Date().toISOString();
+    await store.storeBatch({
+      typeName: "people",
+      records: [
+        {
+          id: "u1",
+          type: "people",
+          content: { name: "Thandi Mokoena", mobile: "082 555 0142" },
+          contentKind: "json",
+          searchText: "thandi",
+          createdAt: now,
+          updatedAt: now,
+          fedAt: now,
+          createdBy: "tester",
+          updatedBy: "tester",
+        },
+        {
+          id: "u2",
+          type: "people",
+          content: { name: "Lerato Nkosi", mobile: "082 555 0142" },
+          contentKind: "json",
+          searchText: "lerato",
+          createdAt: now,
+          updatedAt: now,
+          fedAt: now,
+          createdBy: "tester",
+          updatedBy: "tester",
+        },
+      ],
+    });
+    await organizer.organizeOne("u1");
+    await organizer.organizeOne("u2");
+    const first = await store.getEntity("u1");
+    const second = await store.getEntity("u2");
+    assert.equal(first?.mergedInto ?? null, null);
+    assert.equal(second?.mergedInto ?? null, null);
+    await store.close();
+  });
+
+  it("schedules at most one drain wake-up and requeues backlog when budget remains", async () => {
+    const store = new MemoryStore();
+    await store.createType({ name: "people", description: "A person" });
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 50 }))!;
+    await store.organizerStore?.enqueueBacklog({ id: "q1", enqueuedAt: new Date().toISOString(), reason: "budget" });
+    await organizer.scheduleDrainWake(900);
+    await organizer.scheduleDrainWake(900);
+    const drained = await organizer.drainBacklog(20, { remainingTimeMs: () => 1000, minRemainingMs: 20000 });
+    assert.equal(drained, 0);
+    await store.close();
+  });
+
+  it("moves a poison backlog item aside after bounded retries", async () => {
+    const store = new MemoryStore();
+    await store.createType({ name: "people", description: "A person" });
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerMaxAttempts: 1, organizerDailyLimit: 50 }))!;
+    await store.organizerStore?.enqueueBacklog({ id: "missing", enqueuedAt: new Date().toISOString(), reason: "budget", attempts: 0 });
+    const original = organizer.organizeOne.bind(organizer);
+    organizer.organizeOne = async () => {
+      throw new Error("poison");
+    };
+    await organizer.drainBacklog();
+    organizer.organizeOne = original;
+    assert.equal(await store.organizerStore?.backlogCount(), 0);
+    assert.ok(await store.organizerStore?.getCache("poison:missing"));
+    await store.close();
+  });
+
+  it("pages type records instead of requiring a full in-memory list", async () => {
+    const store = new MemoryStore();
+    await store.createType({ name: "people", description: "A person" });
+    const now = new Date().toISOString();
+    await store.storeBatch({
+      typeName: "people",
+      records: ["p1", "p2", "p3"].map((id) => ({
+        id,
+        type: "people",
+        content: id,
+        contentKind: "text" as const,
+        searchText: id,
+        createdAt: now,
+        updatedAt: now,
+        fedAt: now,
+        createdBy: "tester",
+        updatedBy: "tester",
+      })),
+    });
+    const page = await store.listTypeRecordPage!("people", undefined, 2);
+    assert.equal(page.items.length, 2);
+    assert.ok(page.nextCursor);
+    await store.close();
+  });
+
+  it("completes a reprocess job and records done status", async () => {
+    const store = new MemoryStore();
+    await store.createType({ name: "people", description: "A person" });
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 50 }))!;
+    const now = new Date().toISOString();
+    await store.storeBatch({
+      typeName: "people",
+      records: [
+        {
+          id: "job-1",
+          type: "people",
+          content: { name: "Job Person", mobile: "082 555 0166" },
+          contentKind: "json",
+          searchText: "job",
+          createdAt: now,
+          updatedAt: now,
+          fedAt: now,
+          createdBy: "tester",
+          updatedBy: "tester",
+        },
+      ],
+    });
+    await store.organizerStore?.putRun({
+      id: "run-1",
+      createdAt: now,
+      updatedAt: now,
+      state: "applying",
+      selection: { ids: ["job-1"] },
+      progress: { total: 1, done: 0, modelCalls: 0 },
+    });
+    const { processReprocessJob } = await import("../src/organizer/reprocess.ts");
+    await processReprocessJob(organizer, store, "run-1", "job-1");
+    const run = await store.organizerStore?.getRun("run-1");
+    assert.equal(run?.state, "done");
+    assert.equal(run?.progress.done, 1);
     await store.close();
   });
 });

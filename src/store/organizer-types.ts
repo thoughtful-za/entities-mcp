@@ -37,6 +37,7 @@ export interface BacklogItem {
   id: string;
   enqueuedAt: string;
   reason: string;
+  attempts?: number;
 }
 
 export interface ExtractCacheEntry {

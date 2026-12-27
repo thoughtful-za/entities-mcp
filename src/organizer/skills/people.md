@@ -197,3 +197,59 @@ Example E: mobile shared by many.
 
     A mobile +27 71 555 0177 appears on 25 organized people (a sales agent's phone).
     It is above common_limit 3, so it counts as connection only.
+
+## Machine-readable rules
+
+```json
+{
+  "sameAt": 7,
+  "relatedAt": 1,
+  "uncertainMin": 4,
+  "uncertainMax": 6,
+  "candidateLimit": 12,
+  "mergeNeedsStrong": true,
+  "commonLimits": { "mobile": 3, "email": 3, "phone": 3, "full_name": 20 },
+  "weights": {
+    "name_exact": 2,
+    "name_partial": 1,
+    "name_family_diff": -1,
+    "national_id": 10,
+    "national_id_invalid": 2,
+    "email": 6,
+    "passport": 8,
+    "address": 2,
+    "identical": 10
+  },
+  "phoneClasses": {
+    "mobile": { "role": "strong", "weight": 7 },
+    "mobile_small": { "role": "strong", "weight": 5 },
+    "fixed_or_mobile": { "role": "strong", "weight": 4 },
+    "landline": { "role": "connection", "weight": 0 },
+    "voip": { "role": "connection", "weight": 0 },
+    "toll_free": { "role": "connection", "weight": 0 },
+    "premium": { "role": "connection", "weight": 0 },
+    "shared_cost": { "role": "connection", "weight": 0 },
+    "unknown": { "role": "supporting", "weight": 1 },
+    "country_unknown": { "role": "supporting", "weight": 1 }
+  },
+  "facts": [
+    { "name": "full_name", "cardinality": "single", "aliases": ["name", "fullname", "full name", "contact name", "customer"], "normalizer": "name", "role": "supporting" },
+    { "name": "given_name", "cardinality": "single", "aliases": ["first name", "firstname", "forename"], "normalizer": "name", "role": "supporting" },
+    { "name": "family_name", "cardinality": "single", "aliases": ["surname", "last name", "lastname"], "normalizer": "name", "role": "supporting" },
+    { "name": "nickname", "cardinality": "multi", "aliases": ["aka", "also known as", "known as"], "normalizer": "name", "role": "supporting" },
+    { "name": "phone", "cardinality": "multi", "aliases": ["tel", "telephone", "phone number", "contact number", "phone"], "normalizer": "phone", "role": "identity" },
+    { "name": "mobile", "cardinality": "multi", "aliases": ["cell", "cellphone", "mobile number", "cell number", "whatsapp", "mobile"], "normalizer": "phone", "role": "identity" },
+    { "name": "landline", "cardinality": "multi", "aliases": ["office", "office tel", "work phone"], "normalizer": "phone", "role": "connection" },
+    { "name": "email", "cardinality": "multi", "aliases": ["e-mail", "mail", "email address", "email"], "normalizer": "email", "role": "identity" },
+    { "name": "national_id", "cardinality": "multi", "aliases": ["id number", "id no", "identity number", "sa id", "national_id"], "normalizer": "id_number", "role": "identity" },
+    { "name": "passport_number", "cardinality": "multi", "aliases": ["passport", "passport no"], "normalizer": "text", "role": "identity" },
+    { "name": "date_of_birth", "cardinality": "single", "aliases": ["dob", "birthday", "birth date", "born", "date_of_birth"], "normalizer": "date", "role": "noise" },
+    { "name": "address", "cardinality": "multi", "aliases": ["street", "home address", "residential address", "postal address", "address"], "normalizer": "text", "role": "supporting" },
+    { "name": "city", "cardinality": "single", "aliases": ["town", "location", "city"], "normalizer": "text", "role": "noise" },
+    { "name": "employer", "cardinality": "multi", "aliases": ["company", "organisation", "organization", "works at", "workplace", "employer"], "normalizer": "name", "role": "connection" },
+    { "name": "job_title", "cardinality": "single", "aliases": ["role", "position", "title", "job_title"], "normalizer": "text", "role": "noise" },
+    { "name": "website", "cardinality": "multi", "aliases": ["url", "homepage", "profile", "website"], "normalizer": "url", "role": "supporting" },
+    { "name": "social_handle", "cardinality": "multi", "aliases": ["linkedin", "facebook", "twitter", "instagram", "handle"], "normalizer": "url", "role": "identity" }
+  ]
+}
+```

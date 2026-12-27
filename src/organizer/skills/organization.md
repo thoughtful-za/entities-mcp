@@ -109,3 +109,43 @@ Example C: shared accountant phone.
 
     A landline on 12 organizations, all with different names and registration numbers.
     Above common_limit 3: connection only. Link "shared contact" if useful, no merge.
+
+## Machine-readable rules
+
+```json
+{
+  "sameAt": 6,
+  "relatedAt": 1,
+  "uncertainMin": 3,
+  "uncertainMax": 5,
+  "candidateLimit": 12,
+  "mergeNeedsStrong": false,
+  "commonLimits": { "phone": 3, "email": 3 },
+  "weights": {
+    "name_exact": 3,
+    "name_partial": 1,
+    "registration_number": 10,
+    "vat_number": 8,
+    "website": 6,
+    "email": 4,
+    "phone": 3,
+    "address": 2,
+    "identical": 10
+  },
+  "phoneClasses": {},
+  "facts": [
+    { "name": "legal_name", "cardinality": "single", "aliases": ["registered name", "company name", "company", "name", "legal_name"], "normalizer": "name", "role": "supporting" },
+    { "name": "trading_name", "cardinality": "multi", "aliases": ["trade name", "brand", "trading as", "t/a", "dba"], "normalizer": "name", "role": "supporting" },
+    { "name": "registration_number", "cardinality": "multi", "aliases": ["reg no", "cipc", "company registration", "enterprise number", "reg", "registration_number"], "normalizer": "registration_number", "role": "identity" },
+    { "name": "vat_number", "cardinality": "multi", "aliases": ["vat", "vat no", "tax number"], "normalizer": "text", "role": "identity" },
+    { "name": "website", "cardinality": "multi", "aliases": ["url", "site", "homepage", "domain", "website"], "normalizer": "url", "role": "identity" },
+    { "name": "email", "cardinality": "multi", "aliases": ["e-mail", "contact email", "email"], "normalizer": "email", "role": "identity" },
+    { "name": "phone", "cardinality": "multi", "aliases": ["tel", "telephone", "contact number", "switchboard", "phone"], "normalizer": "phone", "role": "supporting" },
+    { "name": "address", "cardinality": "multi", "aliases": ["street", "physical address", "premises", "address"], "normalizer": "text", "role": "supporting" },
+    { "name": "city", "cardinality": "single", "aliases": ["town", "city"], "normalizer": "text", "role": "noise" },
+    { "name": "industry", "cardinality": "single", "aliases": ["sector", "category", "industry"], "normalizer": "text", "role": "noise" },
+    { "name": "contact_person", "cardinality": "multi", "aliases": ["contact", "representative", "manager"], "normalizer": "name", "role": "connection" },
+    { "name": "branch", "cardinality": "multi", "aliases": ["branch name", "store", "location name", "branch"], "normalizer": "text", "role": "supporting" }
+  ]
+}
+```

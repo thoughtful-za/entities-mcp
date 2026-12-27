@@ -57,3 +57,33 @@ Without a hint, a phone is supporting (+2), lowered by rarity (common_limit 3).
 
     title agrees +2, venue +1, date agrees 0. email only on record 1.
     score 3: separate. Not sent to panel (below uncertain band).
+
+## Machine-readable rules
+
+```json
+{
+  "sameAt": 8,
+  "relatedAt": 2,
+  "uncertainMin": 4,
+  "uncertainMax": 7,
+  "candidateLimit": 12,
+  "mergeNeedsStrong": true,
+  "commonLimits": { "phone": 3, "email": 3 },
+  "weights": {
+    "email": 6,
+    "phone": 2,
+    "url": 5,
+    "name": 2,
+    "identical": 10
+  },
+  "phoneClasses": {},
+  "facts": [
+    { "name": "email", "cardinality": "multi", "aliases": ["email", "e-mail", "contact"], "normalizer": "email", "role": "identity" },
+    { "name": "phone", "cardinality": "multi", "aliases": ["phone", "tel", "mobile"], "normalizer": "phone", "role": "supporting" },
+    { "name": "url", "cardinality": "multi", "aliases": ["url", "website", "link"], "normalizer": "url", "role": "identity" },
+    { "name": "name", "cardinality": "single", "aliases": ["name", "title"], "normalizer": "name", "role": "supporting" },
+    { "name": "date", "cardinality": "single", "aliases": ["date"], "normalizer": "date", "role": "noise" },
+    { "name": "city", "cardinality": "single", "aliases": ["city", "venue", "place", "country"], "normalizer": "text", "role": "noise" }
+  ]
+}
+```

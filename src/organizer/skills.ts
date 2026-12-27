@@ -62,7 +62,43 @@ function readSkillFile(path: string): LoadedSkill | null {
     sha256: sha256(body),
     text: raw,
     specVersion: SPEC_VERSION,
+    rules: parseSkillRules(header.skill ?? "", raw),
   };
+}
+
+export function parseSkillRules(skillId: string, raw: string): SkillRules | undefined {
+  const match = raw.match(/```json\s*([\s\S]*?)```/);
+  if (!match) return undefined;
+  const parsed = JSON.parse(match[1]!) as Partial<SkillRules> & { facts?: CanonicalFactDef[] };
+  if (!parsed.sameAt || !parsed.relatedAt || !Array.isArray(parsed.facts) || parsed.facts.length === 0) {
+    throw new Error(`Skill ${skillId} is missing required machine-readable rules`);
+  }
+  for (const fact of parsed.facts) {
+    if (!fact.name || !fact.cardinality || !fact.normalizer || !Array.isArray(fact.aliases)) {
+      throw new Error(`Skill ${skillId} has an invalid fact definition`);
+    }
+  }
+  return {
+    id: skillId,
+    sameAt: parsed.sameAt,
+    relatedAt: parsed.relatedAt,
+    uncertainMin: parsed.uncertainMin ?? 0,
+    uncertainMax: parsed.uncertainMax ?? 0,
+    candidateLimit: parsed.candidateLimit ?? 12,
+    commonLimits: parsed.commonLimits ?? {},
+    facts: parsed.facts,
+    mergeNeedsStrong: parsed.mergeNeedsStrong ?? true,
+    weights: parsed.weights ?? {},
+    phoneClasses: parsed.phoneClasses ?? {},
+  };
+}
+
+export function validateSkillFile(raw: string): SkillRules {
+  const { header } = parseHeader(raw);
+  if (!header.skill || !header.version) throw new Error("Skill file is missing skill or version");
+  const rules = parseSkillRules(header.skill, raw);
+  if (!rules) throw new Error(`Skill ${header.skill} has no machine-readable rules block`);
+  return rules;
 }
 
 let cached: LoadedSkill[] | null = null;
@@ -85,6 +121,12 @@ export function loadShippedSkills(): LoadedSkill[] {
 
 export function resetSkillCache(): void {
   cached = null;
+}
+
+export function skillFilesForValidation(): Array<{ id: string; raw: string }> {
+  return loadShippedSkills()
+    .filter((skill) => ["people", "organization", "product", "generic"].includes(skill.id))
+    .map((skill) => ({ id: skill.id, raw: skill.text }));
 }
 
 export function compareVersions(a: string, b: string): number {
@@ -173,73 +215,10 @@ const GENERIC_FACTS: CanonicalFactDef[] = [
   { name: "city", cardinality: "single", aliases: ["city", "venue", "place", "country"], normalizer: "text", role: "noise" },
 ];
 
-function numberFromSkill(text: string, label: string, fallback: number): number {
-  const match = text.match(new RegExp(`${label}:\\s*(\\d+)`, "i"));
-  return match ? Number(match[1]) : fallback;
-}
-
-function bandFromSkill(text: string, fallbackMin: number, fallbackMax: number): { min: number; max: number } {
-  const match = text.match(/Uncertain band:\s*score\s*(\d+)\s*to\s*(\d+)/i);
-  return match ? { min: Number(match[1]), max: Number(match[2]) } : { min: fallbackMin, max: fallbackMax };
-}
-
 export function rulesFor(skillId: string): SkillRules {
-  const skill = loadShippedSkills().find((item) => item.id === skillId);
-  const text = skill?.text ?? "";
-  if (skillId === "people") {
-    const band = bandFromSkill(text, 4, 6);
-    return {
-      id: "people",
-      sameAt: numberFromSkill(text, "same_at", 7),
-      relatedAt: numberFromSkill(text, "related_at", 1),
-      uncertainMin: band.min,
-      uncertainMax: band.max,
-      candidateLimit: 12,
-      commonLimits: { mobile: 3, email: 3, phone: 3, full_name: 20 },
-      facts: PEOPLE_FACTS,
-      mergeNeedsStrong: true,
-    };
-  }
-  if (skillId === "organization") {
-    const band = bandFromSkill(text, 3, 5);
-    return {
-      id: "organization",
-      sameAt: numberFromSkill(text, "same_at", 6),
-      relatedAt: numberFromSkill(text, "related_at", 1),
-      uncertainMin: band.min,
-      uncertainMax: band.max,
-      candidateLimit: 12,
-      commonLimits: { phone: 3, email: 3 },
-      facts: ORG_FACTS,
-      mergeNeedsStrong: false,
-    };
-  }
-  if (skillId === "product") {
-    const band = bandFromSkill(text, 4, 6);
-    return {
-      id: "product",
-      sameAt: numberFromSkill(text, "same_at", 7),
-      relatedAt: numberFromSkill(text, "related_at", 2),
-      uncertainMin: band.min,
-      uncertainMax: band.max,
-      candidateLimit: 12,
-      commonLimits: { sku: 5, gtin: 3 },
-      facts: PRODUCT_FACTS,
-      mergeNeedsStrong: true,
-    };
-  }
-  const band = bandFromSkill(text, 4, 7);
-  return {
-    id: "generic",
-    sameAt: numberFromSkill(text, "same_at", 8),
-    relatedAt: numberFromSkill(text, "related_at", 2),
-    uncertainMin: band.min,
-    uncertainMax: band.max,
-    candidateLimit: 12,
-    commonLimits: { phone: 3, email: 3 },
-    facts: GENERIC_FACTS,
-    mergeNeedsStrong: true,
-  };
+  const skill = loadShippedSkills().find((item) => item.id === skillId) ?? loadShippedSkills().find((item) => item.id === "generic");
+  if (skill?.rules) return skill.rules;
+  throw new Error(`Skill ${skillId} has no machine-readable rules`);
 }
 
 export function aliasMap(facts: CanonicalFactDef[]): Map<string, CanonicalFactDef> {
