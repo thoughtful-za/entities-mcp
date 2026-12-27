@@ -1,5 +1,9 @@
 # Entities MCP: instructions for AI agents
 
+Entities MCP. AI Server for Organized Data. Zero Human Involvement
+
+Agents feed in raw data. The server organises it with AI, without people doing that work.
+
 These instructions match the Entities MCP server in https://github.com/thoughtful-za/entities-mcp. Use them when you connect to a running server. Example host: `https://mcp.example.com`. Placeholder key: `ent_replace_with_issued_key`.
 
 ## What this server is

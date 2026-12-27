@@ -1,5 +1,9 @@
 # Entities MCP
 
+Entities MCP. AI Server for Organized Data. Zero Human Involvement
+
+Agents feed in raw data. The server organises it with AI, without people doing that work.
+
 Entities MCP is a small database of things that AI clients write and search over the Model Context Protocol (MCP). An optional organizer can tidy messy records in the background so later reads come back clearer. Each record is an entity: it has an id, a type, and free-form content. Content can be plain text or any JSON value. The server also keeps created and updated timestamps, and the name of the client key that wrote the record. Every record stores `fed_at`, the server time when it was fed in. The feeding agent may also supply `observed_at`, the time when the information was true. Both are kept.
 
 Old data is kept. Records are never hidden, expired or down-ranked because of age. Search can optionally filter by a time range using the observed-at time, or the fed-in time when observed-at is absent.
@@ -338,7 +342,7 @@ Record size, batch size, request size, and per-key rate limits are configurable 
 
 ## Organizer
 
-The organizer is off unless `ORGANIZER_PROVIDER` is set. Writes stay fast. After a record is stored or updated, organisation happens in the background.
+The organizer is off unless `ORGANIZER_PROVIDER` is set. Agents feed in raw data. Writes stay fast. After a record is stored or updated, the server organises it with AI in the background, without people doing that work.
 
 For each record the organizer writes a summary, key facts, links to related records, and a type check. It can mark duplicates and merge them into one organised entity. Original records are kept. Original content is never overwritten. Organised output sits beside the original, with the model name and the time it was organised. If the source content changes, the record is organised again. Merges can be reversed with `unmerge_entity`.
 
