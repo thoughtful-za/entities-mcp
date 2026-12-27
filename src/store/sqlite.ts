@@ -7,6 +7,7 @@ import { recordTime } from "../time.js";
 import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery } from "../types.js";
 
 import { CompositeStore } from "./facade.js";
+import { SqliteOrganizerStorage } from "./organizer-sqlite.js";
 import type { IdLocation, RecordStorage, Registry, SearchHitResult, SearchIndex, TypeStorageInfo } from "./interfaces.js";
 import { COUNT_SHARDS, countShard, sqliteFtsTable, sqliteRecordTable } from "./names.js";
 import type { Store } from "./types.js";
@@ -504,11 +505,13 @@ class SqliteSearch implements SearchIndex {
 
 export class SqliteStore extends CompositeStore implements Store {
   private db: DatabaseSync;
+  organizerStore: SqliteOrganizerStorage;
 
   constructor(path: string) {
     const db = openDb(path);
     super(new SqliteRegistry(db), new SqliteRecords(db), new SqliteSearch(db));
     this.db = db;
+    this.organizerStore = new SqliteOrganizerStorage(db);
   }
 
   override async close(): Promise<void> {

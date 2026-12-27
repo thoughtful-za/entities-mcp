@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import * as esbuild from "esbuild";
 
@@ -24,8 +24,12 @@ await esbuild.build({
   },
 });
 
-const zip = spawnSync("zip", ["-j", "dist/entities-mcp-lambda.zip", "dist/lambda/lambda.js", "dist/lambda/worker.js"], {
+mkdirSync("dist/lambda/skills", { recursive: true });
+cpSync("src/organizer/skills", "dist/lambda/skills", { recursive: true });
+
+const zip = spawnSync("zip", ["-r", "../entities-mcp-lambda.zip", "lambda.js", "worker.js", "skills"], {
   stdio: "inherit",
+  cwd: "dist/lambda",
 });
 if (zip.status !== 0) {
   throw new Error("zip failed");

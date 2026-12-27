@@ -5,6 +5,7 @@ import { loadConfig } from "./config.js";
 import { isValidTypeName, normalizeTypeName } from "./normalize.js";
 import { createStore } from "./store/index.js";
 import { createOrganizer } from "./organizer/index.js";
+import { applyRun, executeRun, listSkills, rollbackRun, startReprocess } from "./organizer/reprocess.js";
 import { runWithSearchDeadline } from "./store/opensearch-deadline.js";
 
 function usage(): never {
@@ -19,6 +20,11 @@ function usage(): never {
   entities-mcp index rebuild [--type <type>]
   entities-mcp organizer status
   entities-mcp organizer rerun [--id <id>]
+  entities-mcp organizer skills list
+  entities-mcp organizer backlog drain
+  entities-mcp organizer backlog recover-failed
+  entities-mcp organizer reprocess [--type <type>] [--ids a,b] [--from <time>] [--to <time>] [--skill-version-below skill@version] [--all] [--dry-run]
+  entities-mcp organizer reprocess --run <id> --apply|--status|--pause|--resume|--cancel|--rollback
 `);
   process.exit(1);
 }
@@ -149,6 +155,79 @@ async function runCli(
       const count = await organizer.rerun(arg("--id"));
       if (!config.organizerQueueUrl) await organizer.processQueue();
       console.log(`Queued ${count} record(s) for organization`);
+      return;
+    }
+
+    if (group === "organizer" && action === "skills") {
+      console.log(JSON.stringify(listSkills(), null, 2));
+      return;
+    }
+
+    if (group === "organizer" && action === "backlog") {
+      const organizer = createOrganizer(store, config);
+      if (!organizer) throw new Error("Organizer is off");
+      const backlogAction = process.argv[4];
+      if (backlogAction === "recover-failed") {
+        const count = await organizer.recoverFailed();
+        if (!config.organizerQueueUrl) await organizer.processQueue();
+        console.log(`Recovered ${count} record(s) into the organizer backlog`);
+        return;
+      }
+      const drained = await organizer.drainBacklog();
+      console.log(`Drained ${drained} backlog record(s)`);
+      return;
+    }
+
+    if (group === "organizer" && action === "reprocess") {
+      const organizer = createOrganizer(store, config);
+      if (!organizer) throw new Error("Organizer is off");
+      const runId = arg("--run");
+      if (runId && hasFlag("--status")) {
+        console.log(JSON.stringify(await store.organizerStore?.getRun(runId), null, 2));
+        return;
+      }
+      if (runId && hasFlag("--pause")) {
+        const run = await store.organizerStore?.getRun(runId);
+        if (!run) throw new Error(`Run ${runId} was not found`);
+        await store.organizerStore?.putRun({ ...run, state: "paused", updatedAt: new Date().toISOString() });
+        console.log(`Paused run ${runId}`);
+        return;
+      }
+      if (runId && hasFlag("--resume")) {
+        const run = await executeRun(organizer, store, runId, { apply: false });
+        console.log(JSON.stringify(run, null, 2));
+        return;
+      }
+      if (runId && hasFlag("--cancel")) {
+        const run = await store.organizerStore?.getRun(runId);
+        if (!run) throw new Error(`Run ${runId} was not found`);
+        await store.organizerStore?.putRun({ ...run, state: "cancelled", updatedAt: new Date().toISOString() });
+        console.log(`Cancelled run ${runId}`);
+        return;
+      }
+      if (runId && hasFlag("--rollback")) {
+        console.log(JSON.stringify(await rollbackRun(store, runId), null, 2));
+        return;
+      }
+      if (runId && hasFlag("--apply")) {
+        console.log(JSON.stringify(await applyRun(organizer, store, runId), null, 2));
+        return;
+      }
+      const ids = arg("--ids")?.split(",").map((item) => item.trim()).filter(Boolean);
+      const run = await startReprocess(
+        organizer,
+        store,
+        {
+          type: arg("--type"),
+          ids,
+          from: arg("--from"),
+          to: arg("--to"),
+          skillVersionBelow: arg("--skill-version-below"),
+          all: hasFlag("--all"),
+        },
+        { dryRun: true },
+      );
+      console.log(JSON.stringify({ runId: run.id, state: run.state, preview: run.preview, progress: run.progress }, null, 2));
       return;
     }
 

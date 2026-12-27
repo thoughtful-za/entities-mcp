@@ -49,6 +49,12 @@ export interface AppConfig {
   organizerMaxTokens: number;
   organizerTemperature?: number;
   organizerTimeoutMs: number;
+  organizerPanelModels: string[];
+  organizerPanelTiebreak: string;
+  organizerPanelShare: number;
+  organizerReprocessShare: number;
+  organizerBacklogDrain: number;
+  organizerSkillsDir: string;
 }
 
 function readOptionalNumber(name: string): number | undefined {
@@ -163,6 +169,15 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     organizerMaxTokens: readInt("ORGANIZER_MAX_TOKENS", 4096),
     organizerTemperature: readOptionalNumber("ORGANIZER_TEMPERATURE"),
     organizerTimeoutMs: readInt("ORGANIZER_TIMEOUT_MS", 60000),
+    organizerPanelModels: (process.env.ORGANIZER_PANEL_MODELS ?? "")
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean),
+    organizerPanelTiebreak: process.env.ORGANIZER_PANEL_TIEBREAK ?? "",
+    organizerPanelShare: Math.min(1, Math.max(0, Number(process.env.ORGANIZER_PANEL_SHARE ?? "0.2") || 0.2)),
+    organizerReprocessShare: Math.min(1, Math.max(0, Number(process.env.ORGANIZER_REPROCESS_SHARE ?? "0.5") || 0.5)),
+    organizerBacklogDrain: readInt("ORGANIZER_BACKLOG_DRAIN", 20),
+    organizerSkillsDir: process.env.ORGANIZER_SKILLS_DIR ?? "",
   };
   return { ...config, ...overrides };
 }

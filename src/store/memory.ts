@@ -3,6 +3,7 @@ import { decodeCursor, encodeCursor, matchesQuery } from "../normalize.js";
 import { inTimeRange, recordTime } from "../time.js";
 import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery } from "../types.js";
 import { CompositeStore } from "./facade.js";
+import { MemoryOrganizerStorage } from "./organizer-memory.js";
 import type { IdLocation, RecordStorage, Registry, SearchHitResult, SearchIndex, TypeStorageInfo } from "./interfaces.js";
 import { COUNT_SHARDS, countShard } from "./names.js";
 import type { Store } from "./types.js";
@@ -270,6 +271,8 @@ class MemorySearch implements SearchIndex {
 }
 
 export class MemoryStore extends CompositeStore implements Store {
+  organizerStore = new MemoryOrganizerStorage();
+
   constructor() {
     super(new MemoryRegistry(), new MemoryRecords(), new MemorySearch());
   }

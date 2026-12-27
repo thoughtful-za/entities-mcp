@@ -16,7 +16,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/copy-skills.mjs",
     "build:lambda": "node scripts/build-lambda.mjs",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
@@ -36,6 +36,7 @@
     "@opensearch-project/opensearch": "^3.10.0",
     "@smithy/protocol-http": "^5.6.2",
     "@smithy/signature-v4": "^5.7.6",
+    "libphonenumber-js": "^1.13.19",
     "mongodb": "^8.0.0",
     "zod": "^4.3.5"
   },

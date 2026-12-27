@@ -149,7 +149,7 @@ describe("organizer", () => {
       records: [
         {
           id: "ada-old",
-          content: "Ada Lovelace role: clerk",
+          content: "Ada Lovelace role: clerk mobile 082 555 0101",
           observed_at: "2020-01-01T00:00:00.000Z",
         },
       ],
@@ -160,7 +160,7 @@ describe("organizer", () => {
       records: [
         {
           id: "ada-new",
-          content: "Ada Lovelace role: analyst",
+          content: "Ada Lovelace role: analyst mobile 082 555 0101",
           observed_at: "2026-01-01T00:00:00.000Z",
         },
       ],
@@ -177,13 +177,13 @@ describe("organizer", () => {
     const newestRecord = (newest.parsed as { record: MergeRecord }).record;
     const oldestRecord = (oldest.parsed as { record: MergeRecord }).record;
     assert.equal(newestRecord.id, oldestRecord.id);
-    const role = newestRecord.facts.find((fact) => fact.key === "role");
+    const role = newestRecord.facts.find((fact) => fact.key === "job_title" || fact.key === "role");
     assert.equal(role?.value, "analyst");
-    assert.ok(newestRecord.fact_history.some((fact) => fact.key === "role" && fact.value === "clerk"));
+    assert.ok(newestRecord.fact_history.some((fact) => (fact.key === "job_title" || fact.key === "role") && fact.value === "clerk"));
     const rawOld = await server.runtime.store.getEntity("ada-old");
     const rawNew = await server.runtime.store.getEntity("ada-new");
     assert.ok(rawOld?.mergedInto || rawNew?.mergedInto);
-    assert.equal(rawOld?.content, "Ada Lovelace role: clerk");
-    assert.equal(rawNew?.content, "Ada Lovelace role: analyst");
+    assert.equal(rawOld?.content, "Ada Lovelace role: clerk mobile 082 555 0101");
+    assert.equal(rawNew?.content, "Ada Lovelace role: analyst mobile 082 555 0101");
   });
 });

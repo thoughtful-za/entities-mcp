@@ -1,0 +1,158 @@
+import type {
+  BacklogItem,
+  EvidenceEntry,
+  IdentifierHit,
+  Membership,
+  OrganizerStorage,
+  OriginalVersion,
+  ReprocessRun,
+} from "./organizer-types.js";
+
+export class MemoryOrganizerStorage implements OrganizerStorage {
+  private identifiers = new Map<string, Map<string, IdentifierHit>>();
+  private versions = new Map<string, OriginalVersion[]>();
+  private membership = new Map<string, Membership>();
+  private members = new Map<string, Set<string>>();
+  private evidence = new Map<string, EvidenceEntry[]>();
+  private backlog = new Map<string, BacklogItem>();
+  private cache = new Map<string, unknown>();
+  private runs = new Map<string, ReprocessRun>();
+  private locks = new Map<string, { owner: string; expires: number }>();
+  private skills = new Map<string, string>();
+  private shares = new Map<string, number>();
+
+  async ensure(): Promise<void> {}
+
+  async putIdentifiers(originalId: string, entityId: string, entries: Array<{ kind: string; value: string }>): Promise<void> {
+    for (const [key, map] of this.identifiers) {
+      map.delete(originalId);
+      if (map.size === 0) this.identifiers.delete(key);
+    }
+    for (const entry of entries) {
+      const key = `${entry.kind}:${entry.value}`;
+      const map = this.identifiers.get(key) ?? new Map<string, IdentifierHit>();
+      map.set(originalId, { originalId, entityId });
+      this.identifiers.set(key, map);
+    }
+  }
+
+  async lookupIdentifier(kind: string, value: string, limit = 50): Promise<IdentifierHit[]> {
+    return [...(this.identifiers.get(`${kind}:${value}`)?.values() ?? [])].slice(0, limit);
+  }
+
+  async identifierCount(kind: string, value: string): Promise<number> {
+    const hits = await this.lookupIdentifier(kind, value, 500);
+    return new Set(hits.map((hit) => hit.entityId ?? hit.originalId)).size;
+  }
+
+  async putVersion(version: OriginalVersion): Promise<void> {
+    const list = this.versions.get(version.id) ?? [];
+    list.push(structuredClone(version));
+    this.versions.set(version.id, list);
+  }
+
+  async listVersions(originalId: string): Promise<OriginalVersion[]> {
+    return (this.versions.get(originalId) ?? []).map((item) => structuredClone(item));
+  }
+
+  async getMembership(originalId: string): Promise<Membership | null> {
+    const item = this.membership.get(originalId);
+    return item ? { ...item } : null;
+  }
+
+  async setMembership(membership: Membership): Promise<void> {
+    const previous = this.membership.get(membership.originalId);
+    if (previous) this.members.get(previous.entityId)?.delete(membership.originalId);
+    this.membership.set(membership.originalId, { ...membership });
+    const set = this.members.get(membership.entityId) ?? new Set<string>();
+    set.add(membership.originalId);
+    this.members.set(membership.entityId, set);
+  }
+
+  async listMembers(entityId: string): Promise<string[]> {
+    return [...(this.members.get(entityId) ?? [])];
+  }
+
+  async clearMembership(originalId: string): Promise<void> {
+    const previous = this.membership.get(originalId);
+    if (previous) this.members.get(previous.entityId)?.delete(originalId);
+    this.membership.delete(originalId);
+  }
+
+  async appendEvidence(entry: EvidenceEntry): Promise<void> {
+    const list = this.evidence.get(entry.recordId) ?? [];
+    list.push(structuredClone(entry));
+    this.evidence.set(entry.recordId, list);
+  }
+
+  async listEvidence(recordId: string): Promise<EvidenceEntry[]> {
+    return (this.evidence.get(recordId) ?? []).map((item) => structuredClone(item));
+  }
+
+  async enqueueBacklog(item: BacklogItem): Promise<void> {
+    if (!this.backlog.has(item.id)) this.backlog.set(item.id, { ...item });
+  }
+
+  async removeBacklog(id: string): Promise<void> {
+    this.backlog.delete(id);
+  }
+
+  async listBacklog(limit = 50): Promise<BacklogItem[]> {
+    return [...this.backlog.values()].sort((a, b) => a.enqueuedAt.localeCompare(b.enqueuedAt) || a.id.localeCompare(b.id)).slice(0, limit);
+  }
+
+  async backlogCount(): Promise<number> {
+    return this.backlog.size;
+  }
+
+  async getCache(key: string): Promise<unknown | null> {
+    return this.cache.has(key) ? structuredClone(this.cache.get(key)) : null;
+  }
+
+  async putCache(key: string, value: unknown): Promise<void> {
+    this.cache.set(key, structuredClone(value));
+  }
+
+  async putRun(run: ReprocessRun): Promise<void> {
+    this.runs.set(run.id, structuredClone(run));
+  }
+
+  async getRun(id: string): Promise<ReprocessRun | null> {
+    const run = this.runs.get(id);
+    return run ? structuredClone(run) : null;
+  }
+
+  async listRuns(): Promise<ReprocessRun[]> {
+    return [...this.runs.values()].map((run) => structuredClone(run));
+  }
+
+  async tryLock(key: string, owner: string, ttlMs: number): Promise<boolean> {
+    const current = this.locks.get(key);
+    if (current && current.expires > Date.now() && current.owner !== owner) return false;
+    this.locks.set(key, { owner, expires: Date.now() + ttlMs });
+    return true;
+  }
+
+  async unlock(key: string, owner: string): Promise<void> {
+    const current = this.locks.get(key);
+    if (current?.owner === owner) this.locks.delete(key);
+  }
+
+  async getSkillOverride(skillId: string): Promise<string | null> {
+    return this.skills.get(skillId) ?? null;
+  }
+
+  async putSkillOverride(skillId: string, markdown: string): Promise<void> {
+    this.skills.set(skillId, markdown);
+  }
+
+  async consumeShare(day: string, share: string, limit: number): Promise<boolean> {
+    const key = `${day}:${share}`;
+    const next = (this.shares.get(key) ?? 0) + 1;
+    if (next > limit) return false;
+    this.shares.set(key, next);
+    return true;
+  }
+
+  async close(): Promise<void> {}
+}

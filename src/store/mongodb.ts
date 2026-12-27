@@ -4,6 +4,7 @@ import { decodeCursor, encodeCursor, tokenizeQuery } from "../normalize.js";
 import { recordTime } from "../time.js";
 import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery } from "../types.js";
 import { CompositeStore } from "./facade.js";
+import { MongoOrganizerStorage } from "./organizer-mongodb.js";
 import type { IdLocation, RecordStorage, Registry, SearchHitResult, SearchIndex, TypeStorageInfo } from "./interfaces.js";
 import { COUNT_SHARDS, countShard, typeCollectionName } from "./names.js";
 import type { Store } from "./types.js";
@@ -309,12 +310,15 @@ class MongoSearch implements SearchIndex {
 }
 
 export class MongoStore extends CompositeStore implements Store {
+  organizerStore: MongoOrganizerStorage;
+
   constructor(
     private client: MongoClient,
     db: Db,
     prefix: string,
   ) {
     super(new MongoRegistry(db, prefix), new MongoRecords(db, prefix), new MongoSearch(db, prefix));
+    this.organizerStore = new MongoOrganizerStorage(db);
   }
 
   static async connect(uri: string, dbName: string, prefix: string): Promise<MongoStore> {
@@ -323,7 +327,9 @@ export class MongoStore extends CompositeStore implements Store {
     const db = client.db(dbName);
     const registry = new MongoRegistry(db, prefix);
     await registry.ensure();
-    return new MongoStore(client, db, prefix);
+    const store = new MongoStore(client, db, prefix);
+    await store.organizerStore.ensure();
+    return store;
   }
 
   override async close(): Promise<void> {

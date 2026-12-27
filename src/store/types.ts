@@ -34,5 +34,6 @@ export interface Store {
   countOrganizationStatuses?(): Promise<{ pending: number; failed: number; organized: number; merged: number }>;
   saveRecord?(record: EntityRecord): Promise<void>;
   syncIndex?(id: string, storageId?: string): Promise<void>;
+  organizerStore?: import("./organizer-types.js").OrganizerStorage;
   close(): Promise<void>;
 }

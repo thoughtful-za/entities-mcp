@@ -16,6 +16,8 @@ function withType(record: EntityRecord, typeName: string): EntityRecord {
 }
 
 export class CompositeStore implements Store {
+  organizerStore?: import("./organizer-types.js").OrganizerStorage;
+
   constructor(
     private registry: Registry,
     private records: RecordStorage,
@@ -361,6 +363,7 @@ export class CompositeStore implements Store {
   }
 
   async close(): Promise<void> {
+    await this.organizerStore?.close();
     await this.searchIndex.close();
     await this.records.close();
     await this.registry.close();

@@ -11,6 +11,7 @@ interface WorkerJob {
   attempt?: number;
   kind?: string;
   storageId?: string;
+  runId?: string;
 }
 
 export interface WorkerBatchOptions {
@@ -49,7 +50,7 @@ export async function processWorkerBatch(
       if (receiveCount >= config.organizerMaxAttempts) {
         try {
           const job = JSON.parse(record.body) as WorkerJob;
-          if (job.id && job.kind !== "index") {
+          if (job.id && job.kind !== "index" && job.kind !== "drain") {
             const entity = await store.getEntity(job.id);
             if (entity) await store.saveRecord?.({ ...entity, organizationStatus: "failed" });
           }
@@ -84,18 +85,38 @@ async function processWorkerRecord(
     return;
   }
   if (!organizer) throw new Error("Organizer is off");
-  await organizer.organizeOne(job.id);
+  if (job.kind === "drain") {
+    await organizer.drainBacklog();
+    return;
+  }
+  if (job.kind === "reprocess" && job.runId) {
+    await organizer.organizeOne(job.id, { shadowRunId: job.runId });
+    return;
+  }
+  const result = await organizer.organizeOne(job.id);
+  if (result === "backlogged") return;
 }
 
-export async function handler(event: SQSEvent, context?: Context): Promise<SQSBatchResponse> {
+export async function handlerDrain(store: Store, organizer: OrganizerEngine | null): Promise<void> {
+  if (organizer) await organizer.drainBacklog();
+  void store;
+}
+
+export async function handler(event: SQSEvent | { kind?: string }, context?: Context): Promise<SQSBatchResponse | { drained: number }> {
   const config = loadConfig({ store: "dynamodb" });
   setLogLevel(config.logLevel);
   const store = await createStore(config);
   const organizer = createOrganizer(store, config);
   try {
-    return await processWorkerBatch(event, store, organizer, config, {
+    if (!("Records" in event) || !Array.isArray(event.Records)) {
+      const drained = organizer ? await organizer.drainBacklog() : 0;
+      return { drained };
+    }
+    const result = await processWorkerBatch(event, store, organizer, config, {
       remainingTimeMs: context ? () => context.getRemainingTimeInMillis() : undefined,
     });
+    if (organizer) await organizer.drainBacklog();
+    return result;
   } finally {
     await store.close();
   }
