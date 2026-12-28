@@ -1,6 +1,7 @@
 import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
 import type { AppConfig } from "../config.js";
 import { AppError } from "../errors.js";
+import { levenshtein } from "../normalize.js";
 import { converseText } from "./bedrock-text.js";
 
 export interface CompleteOptions {
@@ -52,6 +53,45 @@ class FakeProvider implements OrganizerProvider {
       candidates?: Array<{ id: string; type: string; summary: string }>;
       records?: Array<{ id: string; summary: string }>;
     };
+    if (payload.task === "type_review" || payload.task === "rename_review" || payload.task === "alias_review") {
+      const review = payload as {
+        task: string;
+        request?: { name?: string; description?: string; from?: string; to?: string; reason?: string };
+        alias?: string;
+        type?: string;
+        types?: Array<{ name: string; aliases?: string[] }>;
+      };
+      if (review.task === "alias_review") {
+        const alias = String(review.alias ?? "");
+        if (!alias || /^(test|foo|asdf|tmp)/.test(alias)) {
+          return JSON.stringify({ decision: "reject", reason_code: "nonsense", reason: "Alias is not a real name" });
+        }
+        return JSON.stringify({ decision: "approve", reason_code: "approved", reason: "Alias is acceptable" });
+      }
+      if (review.task === "rename_review") {
+        const from = String(review.request?.from ?? "");
+        const to = String(review.request?.to ?? "");
+        const misspelled = Boolean(from && to && from !== to && (from.includes("peple") || levenshtein(from, to) <= 2));
+        if (misspelled) {
+          return JSON.stringify({ decision: "approve", reason_code: "approved", reason: "Current name is misspelled" });
+        }
+        return JSON.stringify({
+          decision: "reject",
+          reason_code: "rename_rejected",
+          reason: "Rename is cosmetic or would churn existing clients",
+          suggested_type: from,
+        });
+      }
+      const name = String(review.request?.name ?? "");
+      const existing = (review.types ?? []).some((type) => type.name === name || (type.aliases ?? []).includes(name));
+      if (existing) {
+        return JSON.stringify({ decision: "reject", reason_code: "duplicate", reason: "Type already exists", suggested_type: name });
+      }
+      if (!name || /^(test|foo|asdf|tmp)/.test(name)) {
+        return JSON.stringify({ decision: "reject", reason_code: "nonsense", reason: "Name is nonsense" });
+      }
+      return JSON.stringify({ decision: "approve", reason_code: "approved", reason: "Type is distinct and useful" });
+    }
     if (payload.task === "answer_from_records") {
       const bits = (payload.records ?? []).map((record) => record.summary).join(" ");
       return JSON.stringify({ answer: bits || "No organized records matched." });

@@ -7,6 +7,7 @@ import { createStore } from "./store/index.js";
 import { createOrganizer } from "./organizer/index.js";
 import { applyRun, executeRun, listSkills, rollbackRun, startReprocess } from "./organizer/reprocess.js";
 import { runWithSearchDeadline } from "./store/opensearch-deadline.js";
+import { TypeReviewService } from "./type-review.js";
 
 function usage(): never {
   console.error(`Usage:
@@ -17,6 +18,9 @@ function usage(): never {
   entities-mcp types seed --file <path>
   entities-mcp types seed --name <type> [--description <text>] [--alias <alias>]
   entities-mcp types list
+  entities-mcp types requests list
+  entities-mcp types requests approve --id <id>
+  entities-mcp types requests reject --id <id> --reason <text>
   entities-mcp index rebuild [--type <type>]
   entities-mcp organizer status
   entities-mcp organizer rerun [--id <id>]
@@ -138,6 +142,41 @@ async function runCli(
         console.log(`${type.name}\tcount=${type.count}${aliases}\t${type.description}`);
       }
       return;
+    }
+
+    if (group === "types" && action === "requests") {
+      const sub = process.argv[4];
+      const review = new TypeReviewService(store, config);
+      if (sub === "list") {
+        const requests = await review.listRequests();
+        if (requests.length === 0) {
+          console.log("No type requests");
+          return;
+        }
+        for (const request of requests) {
+          const extra = request.state === "rejected" ? `\t${request.rejectCode}\t${request.rejectReason}` : "";
+          console.log(`${request.id}\t${request.kind}\t${request.state}\t${request.name}${extra}`);
+        }
+        return;
+      }
+      if (sub === "approve") {
+        const id = arg("--id");
+        if (!id) usage();
+        const approved = await review.operatorApprove(id);
+        if (approved.state === "pending") throw new Error(`Type request ${id} is still pending`);
+        console.log(`Approved ${approved.kind} request ${approved.id} for ${approved.name}`);
+        return;
+      }
+      if (sub === "reject") {
+        const id = arg("--id");
+        const reason = arg("--reason");
+        if (!id || !reason) usage();
+        const rejected = await review.operatorReject(id, reason);
+        if (rejected.state === "pending") throw new Error(`Type request ${id} is still pending`);
+        console.log(`Rejected ${rejected.kind} request ${rejected.id} for ${rejected.name}`);
+        return;
+      }
+      usage();
     }
 
     if (group === "organizer" && action === "status") {

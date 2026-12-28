@@ -127,13 +127,27 @@ export class EntitiesApi {
           name: payload.name,
           description: optionalString(payload.description),
           aliases: Array.isArray(payload.aliases) ? payload.aliases.filter((item): item is string => typeof item === "string") : undefined,
+          client,
         });
-        return json(201, created);
+        return json(202, created);
+      }
+      if (path === "/v1/type-requests" && method === "GET") {
+        const state = url.searchParams.get("state");
+        if (state && state !== "pending" && state !== "approved" && state !== "rejected") {
+          throw new AppError("invalid_json", "state must be pending, approved, or rejected");
+        }
+        return respond(
+          json(200, await this.service.listTypeRequests(state ? { state: state as "pending" | "approved" | "rejected" } : undefined)),
+        );
+      }
+      if (matched.route.path === "/v1/type-requests/{id}" && method === "GET") {
+        return respond(json(200, await this.service.getTypeRequest(matched.params.id!)));
       }
       if (matched.route.path === "/v1/types/{type}/rename") {
         const payload = asObject(parseJson(body));
         if (typeof payload.to !== "string") throw new AppError("invalid_type", "to is required");
-        return json(200, await this.service.renameType({ from: matched.params.type!, to: payload.to }));
+        if (typeof payload.reason !== "string") throw new AppError("invalid_description", "reason is required");
+        return json(202, await this.service.renameType({ from: matched.params.type!, to: payload.to, reason: payload.reason, client }));
       }
       if (matched.route.path === "/v1/types/{type}/aliases") {
         const payload = asObject(parseJson(body));
@@ -166,6 +180,9 @@ export class EntitiesApi {
         });
         if (stored.status === "type_negotiation_required") {
           return json(409, apiErrorBody("type_negotiation_required", stored.message, false, stored));
+        }
+        if (stored.status === "type_pending") {
+          return json(409, apiErrorBody("type_pending", stored.message, true, stored));
         }
         return json(201, stored);
       }

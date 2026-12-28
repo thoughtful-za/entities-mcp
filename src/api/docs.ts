@@ -33,6 +33,12 @@ export function renderDocsPage(): string {
     </ul>
     <h2>Type negotiation</h2>
     <p>If a write uses an unknown type and <code>create_type</code> is not true, nothing is stored. The API returns HTTP 409 with code <code>type_negotiation_required</code> and the current type list so the client can resubmit.</p>
+    <h2>Type review</h2>
+    <p>Type management is AI driven. Callers only propose. <code>POST /v1/types</code> creates a pending request and returns HTTP 202 with the request id, name, description, aliases, and <code>review_ends_at</code>. A meaningful description is required. The type and its storage are created only after approval. <code>POST /v1/types/{type}/rename</code> uses the same pending period and needs a <code>reason</code>. Renames mostly fail. <code>GET /v1/type-requests</code> and <code>GET /v1/type-requests/{id}</code> show request state. <code>GET /v1/types</code> lists approved types and pending requests separately. If a write sets <code>create_type</code> to true for an unknown type, nothing is stored and the API returns HTTP 409 with code <code>type_pending</code>. Alias adds use deterministic checks only. An alias the type already has is a no-op.</p>
+    <pre>curl -sS https://mcp.example.com/v1/types \\
+  -H "Authorization: Bearer ent_replace_with_issued_key" \\
+  -H "content-type: application/json" \\
+  -d '{"name":"vessel","description":"A ship or boat used on water"}'</pre>
     <h2>Listing</h2>
     <p>List records with <code>GET /v1/records?type=people</code>. A time-filtered page can be short or empty while <code>next_cursor</code> is still present. Keep paging until <code>next_cursor</code> is null.</p>
     <h2>Routes</h2>

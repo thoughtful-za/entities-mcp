@@ -5,6 +5,8 @@ import type {
   SearchResult,
   StoreBatchInput,
   TypeRecord,
+  TypeRequest,
+  TypeRequestFilter,
 } from "../types.js";
 
 export interface Store {
@@ -28,6 +30,18 @@ export interface Store {
   consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean>;
   consumeOrganizerBudget(day: string, limit: number): Promise<boolean>;
   hasOrganizerBudget(day: string, limit: number): Promise<boolean>;
+  putTypeRequest(request: TypeRequest): Promise<void>;
+  getTypeRequest(id: string, consistent?: boolean): Promise<TypeRequest | null>;
+  listTypeRequests(filter?: TypeRequestFilter): Promise<TypeRequest[]>;
+  listPendingTypeRequests(): Promise<TypeRequest[]>;
+  findPendingTypeRequestByName(name: string): Promise<TypeRequest | null>;
+  findPendingRenameForType(fromName: string): Promise<TypeRequest | null>;
+  countPendingTypeRequests(requestedBy: string): Promise<number>;
+  findLatestRejectedTypeRequest(name: string, kind: TypeRequest["kind"]): Promise<TypeRequest | null>;
+  claimTypeRequestFinalize(id: string, owner: string, leaseMs: number): Promise<boolean>;
+  completeTypeRequest(request: TypeRequest, owner: string): Promise<boolean>;
+  consumeTypeReviewBudget(day: string, limit: number): Promise<boolean>;
+  hasTypeReviewBudget(day: string, limit: number): Promise<boolean>;
   setIndexRetry?(handler: (jobs: Array<{ id: string; storageId: string }>) => Promise<void>): void;
   seedTypes(types: Array<{ name: string; description?: string; aliases?: string[] }>): Promise<void>;
   rebuildIndex?(typeName?: string): Promise<{ rebuilt: string[] }>;

@@ -1,7 +1,8 @@
 import { AppError } from "../errors.js";
 import { encodeCursor, matchesQuery, parseIdCursor, parseSearchCursor } from "../normalize.js";
 import { inTimeRange, recordTime } from "../time.js";
-import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery } from "../types.js";
+import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery, type TypeRequest, type TypeRequestFilter } from "../types.js";
+import { canClaimTypeRequest, cloneTypeRequest, matchesTypeRequestFilter, sortTypeRequests } from "./type-request-store.js";
 import { CompositeStore } from "./facade.js";
 import { MemoryOrganizerStorage } from "./organizer-memory.js";
 import type { IdLocation, RecordStorage, Registry, SearchHitResult, SearchIndex, TypeStorageInfo } from "./interfaces.js";
@@ -16,6 +17,8 @@ class MemoryRegistry implements Registry {
   keys = new Map<string, KeyRecord>();
   rates = new Map<string, number>();
   budgets = new Map<string, number>();
+  typeReviewBudgets = new Map<string, number>();
+  typeRequests = new Map<string, TypeRequest>();
 
   async listTypes(): Promise<TypeStorageInfo[]> {
     return [...this.types.values()].map((type) => ({ ...type, aliases: [...type.aliases] }));
@@ -173,6 +176,70 @@ class MemoryRegistry implements Registry {
     const next = (this.rates.get(key) ?? 0) + 1;
     this.rates.set(key, next);
     return next <= limit;
+  }
+
+  async putTypeRequest(request: TypeRequest): Promise<void> {
+    this.typeRequests.set(request.id, cloneTypeRequest(request));
+  }
+
+  async getTypeRequest(id: string, _consistent?: boolean): Promise<TypeRequest | null> {
+    const request = this.typeRequests.get(id);
+    return request ? cloneTypeRequest(request) : null;
+  }
+
+  async listTypeRequests(filter?: TypeRequestFilter): Promise<TypeRequest[]> {
+    return sortTypeRequests([...this.typeRequests.values()].filter((request) => matchesTypeRequestFilter(request, filter)).map(cloneTypeRequest));
+  }
+
+  async listPendingTypeRequests(): Promise<TypeRequest[]> {
+    return this.listTypeRequests({ state: "pending" });
+  }
+
+  async findPendingTypeRequestByName(name: string): Promise<TypeRequest | null> {
+    const found = [...this.typeRequests.values()].find((request) => request.state === "pending" && request.kind === "create" && request.name === name);
+    return found ? cloneTypeRequest(found) : null;
+  }
+
+  async findPendingRenameForType(fromName: string): Promise<TypeRequest | null> {
+    const found = [...this.typeRequests.values()].find((request) => request.state === "pending" && request.kind === "rename" && request.fromName === fromName);
+    return found ? cloneTypeRequest(found) : null;
+  }
+
+  async countPendingTypeRequests(requestedBy: string): Promise<number> {
+    return [...this.typeRequests.values()].filter((request) => request.state === "pending" && request.requestedBy === requestedBy).length;
+  }
+
+  async findLatestRejectedTypeRequest(name: string, kind: TypeRequest["kind"]): Promise<TypeRequest | null> {
+    const matches = sortTypeRequests(
+      [...this.typeRequests.values()].filter((request) => request.state === "rejected" && request.name === name && request.kind === kind),
+    );
+    return matches[0] ? cloneTypeRequest(matches[0]) : null;
+  }
+
+  async claimTypeRequestFinalize(id: string, owner: string, leaseMs: number): Promise<boolean> {
+    const request = this.typeRequests.get(id);
+    if (!request || !canClaimTypeRequest(request)) return false;
+    request.finalizeOwner = owner;
+    request.finalizeExpires = Date.now() + leaseMs;
+    return true;
+  }
+
+  async completeTypeRequest(request: TypeRequest, owner: string): Promise<boolean> {
+    const current = this.typeRequests.get(request.id);
+    if (!current || current.state !== "pending" || current.finalizeOwner !== owner) return false;
+    this.typeRequests.set(request.id, cloneTypeRequest({ ...request, finalizeOwner: null, finalizeExpires: null }));
+    return true;
+  }
+
+  async consumeTypeReviewBudget(day: string, limit: number): Promise<boolean> {
+    const next = (this.typeReviewBudgets.get(day) ?? 0) + 1;
+    if (next > limit) return false;
+    this.typeReviewBudgets.set(day, next);
+    return true;
+  }
+
+  async hasTypeReviewBudget(day: string, limit: number): Promise<boolean> {
+    return (this.typeReviewBudgets.get(day) ?? 0) < limit;
   }
 
   async close(): Promise<void> {}

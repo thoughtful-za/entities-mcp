@@ -84,6 +84,39 @@ export interface TypeSummary {
   count: number;
 }
 
+export type TypeRequestKind = "create" | "rename";
+export type TypeRequestState = "pending" | "approved" | "rejected";
+
+export interface TypeRequest {
+  id: string;
+  kind: TypeRequestKind;
+  state: TypeRequestState;
+  name: string;
+  fromName: string | null;
+  description: string;
+  aliases: string[];
+  reason: string | null;
+  requestedBy: string;
+  createdAt: string;
+  reviewEndsAt: string;
+  finalizedAt: string | null;
+  rejectCode: string | null;
+  rejectReason: string | null;
+  suggestedType: string | null;
+  reviewAttempts: number;
+  recordCount: number | null;
+  finalizeOwner: string | null;
+  finalizeExpires: number | null;
+}
+
+export interface TypeRequestFilter {
+  state?: TypeRequestState;
+  requestedBy?: string;
+  name?: string;
+  kind?: TypeRequestKind;
+  fromName?: string;
+}
+
 export interface KeyRecord {
   name: string;
   hash: string;

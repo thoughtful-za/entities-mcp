@@ -68,11 +68,9 @@ Then do one of the following:
 
 1. Resubmit with an existing type, for example `people` instead of `human`.
 2. If you want the server to remember the original word, resubmit with `type` set to the chosen existing type and `remember_alias` set to the original word, for example `human`.
-3. Only if you deliberately want a new type, resubmit with the new name and `create_type` set to `true`. You may also send `type_description`.
+3. Only if you deliberately want a new type, resubmit with the new name and `create_type` set to `true`. Send a meaningful `type_description`. Nothing is stored. The response status is `type_pending`. Poll `get_type_request` and retry after approval.
 
-Creating a type is a deliberate choice. Do not set `create_type` unless a new type is actually needed.
-
-Batch writes are atomic with the type decision. Either every record in the call is stored, or none are.
+Type management is AI driven. Callers only propose. Do not set `create_type` unless a new type is actually needed. A proposal does not create the type. The internal review decides after a pending period.
 
 ## Tools
 
@@ -86,8 +84,8 @@ Parameters:
 
 - `type` (string, required): type name or alias
 - `records` (array, required, at least one): each item has `content` (string, object or array) and optional `id`
-- `create_type` (boolean, optional): set true only to create a new type on purpose
-- `type_description` (string, optional): used when creating a new type
+- `create_type` (boolean, optional): set true only to propose a new type for review
+- `type_description` (string, optional): meaningful description used when proposing a new type
 - `remember_alias` (string, optional): original word to store as an alias of the chosen type
 
 Success response when stored:
@@ -182,34 +180,51 @@ List managed types.
 
 Parameters: none.
 
-Response: `types`, each with `name`, `description`, `aliases` and `count`.
+Response: `types`, each with `name`, `description`, `aliases` and `count`. Pending requests are listed separately in `pending_requests`.
 
 ### create_type
 
-Create a new type. Use this only as a deliberate choice.
+Propose a new type. Callers only propose. The type is not created immediately.
 
 Parameters:
 
 - `name` (string, required)
-- `description` (string, optional)
+- `description` (string, required): meaningful description
 - `aliases` (array of strings, optional)
 
-Success: `status` is `created`, with `type` and `types`.
+Success: `status` is `pending`, with `request` including `id`, `name`, `description`, `aliases` and `review_ends_at`. After review the request is `approved` or `rejected`.
+
+### get_type_request
+
+Get one type request.
+
+Parameters:
+
+- `id` (string, required)
+
+### list_type_requests
+
+List type requests.
+
+Parameters:
+
+- `state` (string, optional): `pending`, `approved` or `rejected`
 
 ### rename_type
 
-Rename a type. If the target name already exists, records are merged into that type and the old name is kept as an alias.
+Propose a type rename. Callers only propose. The request uses the same pending period as `create_type`. Renames mostly fail. Approve only when the current name is clearly wrong, misleading or misspelled and the new name is clearly better. A reason is required. Without a model, client renames are rejected unless an operator approves them. Only one rename can be pending for a type.
 
 Parameters:
 
 - `from` (string, required)
 - `to` (string, required)
+- `reason` (string, required)
 
-Success: `status` is `renamed`, with `type` and `types`.
+Success: `status` is `pending`, with `request`.
 
 ### add_type_alias
 
-Add an alias for an existing type.
+Add an alias for an existing type. Checks are deterministic only. An alias the type already has is a no-op. Nonsense, attribute, duplicate and conflicting aliases are rejected.
 
 Parameters:
 
@@ -304,7 +319,7 @@ If you omit `id` on store, the server creates a UUID. If you supply an id that a
 - An alias resolves to one type.
 - Writing with an alias stores records under the canonical type.
 - `remember_alias` on `store_entities` adds the original word as an alias after the type is chosen.
-- `add_type_alias` adds an alias later.
+- `add_type_alias` adds an alias later, after lighter nonsense and conflict checks.
 - An alias cannot collide with another type or alias.
 
 ## Errors and limits

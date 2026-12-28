@@ -3,6 +3,7 @@ import type { Context, SQSEvent, SQSBatchResponse, SQSRecord } from "aws-lambda"
 import { loadConfig, type AppConfig } from "./config.js";
 import { log, setLogLevel } from "./log.js";
 import { createOrganizer, type OrganizerEngine } from "./organizer/index.js";
+import { TypeReviewService } from "./type-review.js";
 import { allowWorkerSelfInvoke } from "./organizer/invoke.js";
 import { loadShippedSkills } from "./organizer/skills.js";
 
@@ -35,6 +36,21 @@ interface DirectWorkerEvent {
 export interface WorkerBatchOptions {
   remainingTimeMs?: () => number;
   minRemainingMs?: number;
+}
+
+let lastSqsTypeReviewAt = 0;
+
+async function runTypeReview(
+  store: Store,
+  config: AppConfig,
+  options: { remainingTimeMs?: () => number; minRemainingMs?: number } = {},
+): Promise<number> {
+  try {
+    return await new TypeReviewService(store, config).finalizeDue(options);
+  } catch (error) {
+    log.error("type_review_failed", { error: error instanceof Error ? error.message : "failed" });
+    return 0;
+  }
 }
 
 export async function processWorkerBatch(
@@ -321,11 +337,17 @@ export async function handler(event: SQSEvent | DirectWorkerEvent, context?: Con
         });
         return { reprocess: direct.runId };
       }
+      if (kind === "type-review") {
+        const reviewed = await runTypeReview(store, config, { remainingTimeMs, minRemainingMs });
+        return { drained: reviewed };
+      }
+      await runTypeReview(store, config, { remainingTimeMs, minRemainingMs });
       if (organizer) await restartStalledChains(organizer, store);
       const drained = organizer ? await organizer.drainBacklog(config.organizerBacklogDrain, { remainingTimeMs, minRemainingMs }) : 0;
       return { drained };
     }
     if (organizer && event.Records.length === 0) {
+      await runTypeReview(store, config, { remainingTimeMs, minRemainingMs });
       const drained = await organizer.drainBacklog(config.organizerBacklogDrain, { remainingTimeMs, minRemainingMs });
       return { batchItemFailures: [], drained } as SQSBatchResponse;
     }
@@ -339,6 +361,11 @@ export async function handler(event: SQSEvent | DirectWorkerEvent, context?: Con
         const budgetLeft = await organizer.hasDailyBudget();
         await organizer.scheduleDrainWake(budgetLeft ? 0 : 900);
       }
+    }
+    const now = Date.now();
+    if (now - lastSqsTypeReviewAt >= 60000) {
+      lastSqsTypeReviewAt = now;
+      await runTypeReview(store, config, { remainingTimeMs, minRemainingMs });
     }
     return result;
   } finally {

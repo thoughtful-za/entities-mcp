@@ -55,6 +55,12 @@ export interface AppConfig {
   organizerReprocessShare: number;
   organizerBacklogDrain: number;
   organizerSkillsDir: string;
+  typeReviewPeriodMs: number;
+  typeRequestLimitPerKey: number;
+  typeReviewMaxAttempts: number;
+  typeReviewDailyLimit: number;
+  typeReviewMaxAliases: number;
+  typeReviewMaxDescription: number;
 }
 
 function readOptionalNumber(name: string): number | undefined {
@@ -178,6 +184,12 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     organizerReprocessShare: Math.min(1, Math.max(0, Number(process.env.ORGANIZER_REPROCESS_SHARE ?? "0.5") || 0.5)),
     organizerBacklogDrain: readInt("ORGANIZER_BACKLOG_DRAIN", 20),
     organizerSkillsDir: process.env.ORGANIZER_SKILLS_DIR ?? "",
+    typeReviewPeriodMs: readInt("TYPE_REVIEW_PERIOD_MS", 600000),
+    typeRequestLimitPerKey: readInt("TYPE_REQUEST_LIMIT_PER_KEY", 3),
+    typeReviewMaxAttempts: readInt("TYPE_REVIEW_MAX_ATTEMPTS", 3),
+    typeReviewDailyLimit: readInt("TYPE_REVIEW_DAILY_LIMIT", 200),
+    typeReviewMaxAliases: readInt("TYPE_REVIEW_MAX_ALIASES", 8),
+    typeReviewMaxDescription: readInt("TYPE_REVIEW_MAX_DESCRIPTION", 500),
   };
   return { ...config, ...overrides };
 }

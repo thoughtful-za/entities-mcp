@@ -70,12 +70,17 @@ describe("entities", () => {
     const created = await callTool(server.url, server.token, "store_entities", {
       type: "vessel",
       create_type: true,
-      type_description: "A ship or boat",
+      type_description: "A ship or boat used on water",
       records: [{ content: "The Beagle" }],
     });
-    assert.equal((created.parsed as { status: string; type: string }).status, "stored");
+    const parsed = created.parsed as { status: string; stored: boolean; code: string };
+    assert.equal(parsed.status, "type_pending");
+    assert.equal(parsed.stored, false);
+    assert.equal(parsed.code, "type_pending");
     const types = await callTool(server.url, server.token, "list_types", {});
-    assert.ok((types.parsed as { types: Array<{ name: string }> }).types.some((type) => type.name === "vessel"));
+    const listed = types.parsed as { types: Array<{ name: string }>; pending_requests: Array<{ name: string }> };
+    assert.equal(listed.types.some((type) => type.name === "vessel"), false);
+    assert.ok(listed.pending_requests.some((request) => request.name === "vessel"));
   });
 
   it("keeps a batch atomic when one record is invalid", async () => {
@@ -109,7 +114,10 @@ describe("entities", () => {
 
   it("normalizes type names so duplicates are not created by accident", async () => {
     server = await startTestServer();
-    const duplicate = await callTool(server.url, server.token, "create_type", { name: " People " });
+    const duplicate = await callTool(server.url, server.token, "create_type", {
+      name: " People ",
+      description: "A person already stored as people",
+    });
     assert.equal(duplicate.result?.isError, true);
     const stored = await callTool(server.url, server.token, "store_entities", {
       type: "PEOPLE",
@@ -139,7 +147,9 @@ describe("entities", () => {
       "get_entity_history",
       "get_related_entities",
       "get_store_stats",
+      "get_type_request",
       "list_entities",
+      "list_type_requests",
       "list_types",
       "rename_type",
       "search_entities",

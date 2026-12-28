@@ -1,7 +1,7 @@
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 
 export interface WorkerInvokeEvent {
-  kind: "organizer-backfill" | "organizer-reprocess" | "organizer-drain";
+  kind: "organizer-backfill" | "organizer-reprocess" | "organizer-drain" | "type-review";
   chainId?: string;
   runId?: string;
   concurrency?: number;
