@@ -358,7 +358,6 @@
   .kicker,
   .label,
   .hud-index,
-  .iris-caption,
   .chamber-caption,
   .console-title,
   .console-status,
@@ -531,12 +530,6 @@
 
   .js.canvas-ready .iris-fallback {
     opacity: 0;
-  }
-
-  .iris-caption {
-    position: absolute;
-    bottom: 0.2rem;
-    color: rgb(184 246 255 / 0.7);
   }
 
   .readouts {
