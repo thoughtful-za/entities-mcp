@@ -577,6 +577,19 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     return count;
   }
 
+  async putFailedId(id: string): Promise<void> {
+    await this.putPlain({ pk: "FAILED", sk: id, id });
+  }
+
+  async removeFailedId(id: string): Promise<void> {
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: "FAILED", sk: id } }));
+  }
+
+  async listFailedIds(): Promise<string[]> {
+    const items = await this.query("FAILED", true);
+    return items.map((item) => String(item.id ?? item.sk)).filter(Boolean).sort();
+  }
+
   async hasBacklog(): Promise<boolean> {
     for (let shard = 0; shard < 16; shard += 1) {
       const result = await this.doc.send(

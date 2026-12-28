@@ -41,9 +41,10 @@ Operator commands:
 entities-mcp organizer status
 entities-mcp organizer backlog drain
 entities-mcp organizer backlog recover-failed
+entities-mcp organizer backlog recover-failed --scan
 ```
 
-`recover-failed` puts previously failed records back into the backlog. It skips records that are already queued, leaves pending records alone, and does not drain the backlog. If search is warming up, it retries the status write and still queues the record.
+`recover-failed` puts previously failed records back into the backlog from a small failed-id index. It skips records that are already queued, leaves pending records alone, and does not drain the backlog. If search is warming up, it retries the status write and still queues the record. Use `--scan` only when older failed records are missing from that index.
 
 ## Reprocessing
 
@@ -62,7 +63,7 @@ entities-mcp organizer reprocess --run RUN_ID --cancel
 entities-mcp organizer reprocess --run RUN_ID --rollback
 ```
 
-Dry-run writes a preview and does not change live organized views or the live backlog. Apply follows that preview, including merges the preview removes. When `ORGANIZER_QUEUE_URL` is set, the CLI queues reprocess jobs for the worker instead of running them inline. Rollback restores the snapshot memberships, identifier links and organized views.
+Dry-run writes a preview and does not change live organized views or the live backlog. Apply follows that preview, including merges the preview removes. When `--worker` or `ORGANIZER_WORKER_FUNCTION` is set, the CLI invokes the worker Lambda directly for background reprocess instead of putting those jobs on the organizer queue. Rollback restores the snapshot memberships, identifier links and organized views.
 
 ## Environment variables
 
@@ -83,8 +84,8 @@ On DynamoDB the runtime creates `{RESOURCE_PREFIX}-organizer` if it does not exi
 
 1. Build with `npm run build:lambda`. The zip includes `skills/`.
 2. Deploy the API and worker as today.
-3. Existing records keep working. Run `entities-mcp organizer index backfill` so records organized by the old code enter the identifier index. Use `--concurrency` to set parallel writes, or `--remote` to queue a resumable worker job that continues within the Lambda time budget and does not spend model calls.
+3. Existing records keep working. Run `entities-mcp organizer index backfill` so records organized by the old code enter the identifier index. Use `--concurrency` to set parallel writes, or `--remote --worker wise-entities-worker` to invoke the worker Lambda directly. Each slice continues by invoking the same function again, within the Lambda time budget, and does not spend model calls.
 4. Leave the existing SQS jobs in place. Old messages with only `id` and `attempt` are still valid. Already organized records are indexed and skipped.
 5. Run `entities-mcp organizer reprocess --all --dry-run` and then `--apply` when you want the new skills to rebuild organized views.
-6. If older records were marked failed because the daily limit was hit, run `entities-mcp organizer backlog recover-failed`.
+6. If older records were marked failed because the daily limit was hit, run `entities-mcp organizer backlog recover-failed`. Use `--scan` once if those failures predate the failed-id index.
 7. If the delayed drain ping is not enough, create a Scheduler schedule that invokes the worker with `{"kind":"organizer-drain"}` every 15 minutes.

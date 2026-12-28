@@ -72,6 +72,9 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
       CREATE TABLE IF NOT EXISTS organizer_unmerge (
         pair TEXT PRIMARY KEY
       );
+      CREATE TABLE IF NOT EXISTS organizer_failed (
+        id TEXT PRIMARY KEY
+      );
     `);
     try {
       this.db.exec("ALTER TABLE organizer_backlog ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
@@ -217,6 +220,21 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
     await this.ensure();
     const row = this.db.prepare("SELECT COUNT(*) AS count FROM organizer_backlog").get() as { count: number };
     return Number(row.count);
+  }
+
+  async putFailedId(id: string): Promise<void> {
+    await this.ensure();
+    this.db.prepare("INSERT OR IGNORE INTO organizer_failed (id) VALUES (?)").run(id);
+  }
+
+  async removeFailedId(id: string): Promise<void> {
+    await this.ensure();
+    this.db.prepare("DELETE FROM organizer_failed WHERE id = ?").run(id);
+  }
+
+  async listFailedIds(): Promise<string[]> {
+    await this.ensure();
+    return (this.db.prepare("SELECT id FROM organizer_failed ORDER BY id ASC").all() as Array<{ id: string }>).map((row) => row.id);
   }
 
   async hasBacklog(): Promise<boolean> {

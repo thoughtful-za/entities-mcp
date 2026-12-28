@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Context, SQSEvent, SQSBatchResponse, SQSRecord } from "aws-lambda";
 import { loadConfig, type AppConfig } from "./config.js";
 import { log, setLogLevel } from "./log.js";
@@ -16,6 +17,15 @@ interface WorkerJob {
   kind?: string;
   storageId?: string;
   runId?: string;
+  concurrency?: number;
+  fresh?: boolean;
+  chainId?: string;
+}
+
+interface DirectWorkerEvent {
+  kind?: string;
+  runId?: string;
+  chainId?: string;
   concurrency?: number;
   fresh?: boolean;
 }
@@ -109,17 +119,13 @@ async function processWorkerRecord(
     return;
   }
   if (job.kind === "backfill") {
-    await organizer.backfillIndex({
-      resume: !job.fresh,
-      fresh: job.fresh,
+    await runBackfillSlice(organizer, store, {
       concurrency: job.concurrency,
+      fresh: job.fresh,
+      chainId: job.chainId,
       remainingTimeMs: options.remainingTimeMs,
       minRemainingMs: options.minRemainingMs ?? Math.max(20000, config.organizerTimeoutMs),
     });
-    const status = await organizer.backfillStatus();
-    if (!status.complete) {
-      await organizer.enqueueBackfill({ concurrency: job.concurrency });
-    }
     return;
   }
   if (job.kind === "reprocess" && job.runId) {
@@ -136,7 +142,69 @@ export async function handlerDrain(store: Store, organizer: OrganizerEngine | nu
   void store;
 }
 
-export async function handler(event: SQSEvent | { kind?: string }, context?: Context): Promise<SQSBatchResponse | { drained: number }> {
+async function runBackfillSlice(
+  organizer: OrganizerEngine,
+  store: Store,
+  options: {
+    concurrency?: number;
+    fresh?: boolean;
+    chainId?: string;
+    remainingTimeMs?: () => number;
+    minRemainingMs?: number;
+  },
+): Promise<{ done: number; complete: boolean; continued: boolean }> {
+  const chainId = options.chainId ?? randomUUID();
+  const locked = await store.organizerStore?.tryLock("BACKFILL_CHAIN", chainId, 16 * 60 * 1000);
+  if (!locked) return { done: 0, complete: false, continued: false };
+  try {
+    const before = options.fresh ? 0 : (await organizer.backfillStatus()).done;
+    await organizer.backfillIndex({
+      resume: !options.fresh,
+      fresh: options.fresh,
+      concurrency: options.concurrency,
+      remainingTimeMs: options.remainingTimeMs,
+      minRemainingMs: options.minRemainingMs,
+    });
+    const after = await organizer.backfillStatus();
+    const progressed = after.done > before;
+    if (!after.complete && progressed) {
+      await organizer.enqueueBackfill({ concurrency: options.concurrency, chainId });
+      return { ...after, continued: true };
+    }
+    await store.organizerStore?.unlock("BACKFILL_CHAIN", chainId);
+    return { ...after, continued: false };
+  } catch (error) {
+    await store.organizerStore?.unlock("BACKFILL_CHAIN", chainId);
+    throw error;
+  }
+}
+
+async function runReprocessSlice(
+  organizer: OrganizerEngine,
+  store: Store,
+  runId: string,
+  options: { remainingTimeMs?: () => number; minRemainingMs?: number },
+): Promise<void> {
+  const owner = randomUUID();
+  const locked = await store.organizerStore?.tryLock(`REPROCESS_CHAIN#${runId}`, owner, 16 * 60 * 1000);
+  if (!locked) return;
+  try {
+    const { executeRun } = await import("./organizer/reprocess.js");
+    const before = (await store.organizerStore?.getRun(runId))?.progress.done ?? 0;
+    const run = await executeRun(organizer, store, runId, {
+      remainingTimeMs: options.remainingTimeMs,
+      minRemainingMs: options.minRemainingMs,
+    });
+    const finished = run.state === "preview" || run.state === "done" || run.state === "paused" || run.state === "cancelled";
+    if (!finished && (run.progress.done ?? 0) > before) {
+      await organizer.enqueueReprocess(runId, run.snapshotIds ?? []);
+    }
+  } finally {
+    await store.organizerStore?.unlock(`REPROCESS_CHAIN#${runId}`, owner);
+  }
+}
+
+export async function handler(event: SQSEvent | DirectWorkerEvent, context?: Context): Promise<SQSBatchResponse | { drained: number } | { backfill: number; complete: boolean } | { reprocess: string }> {
   const config = loadConfig({ store: "dynamodb" });
   setLogLevel(config.logLevel);
   const store = await createStore(config);
@@ -145,6 +213,24 @@ export async function handler(event: SQSEvent | { kind?: string }, context?: Con
     const remainingTimeMs = context ? () => context.getRemainingTimeInMillis() : undefined;
     const minRemainingMs = Math.max(20000, config.organizerTimeoutMs);
     if (!("Records" in event) || !Array.isArray(event.Records)) {
+      const direct = event as DirectWorkerEvent;
+      const kind = direct.kind ?? "organizer-drain";
+      if (kind === "organizer-backfill" || kind === "backfill") {
+        if (!organizer) throw new Error("Organizer is off");
+        const result = await runBackfillSlice(organizer, store, {
+          concurrency: direct.concurrency,
+          fresh: direct.fresh,
+          chainId: direct.chainId,
+          remainingTimeMs,
+          minRemainingMs,
+        });
+        return { backfill: result.done, complete: result.complete };
+      }
+      if ((kind === "organizer-reprocess" || kind === "reprocess") && direct.runId) {
+        if (!organizer) throw new Error("Organizer is off");
+        await runReprocessSlice(organizer, store, direct.runId, { remainingTimeMs, minRemainingMs });
+        return { reprocess: direct.runId };
+      }
       const drained = organizer ? await organizer.drainBacklog(config.organizerBacklogDrain, { remainingTimeMs, minRemainingMs }) : 0;
       return { drained };
     }

@@ -170,6 +170,7 @@ export class CompositeStore implements Store {
     await this.registry.putIds(records.map((record) => ({ id: record.id, typeName: type!.name, storageId: type!.storageId })));
     await this.registry.adjustCount(type.storageId, records.length);
     await this.indexRecords(type.storageId, records);
+    await this.syncFailedIndex(records);
   }
 
   async getEntity(id: string): Promise<EntityRecord | null> {
@@ -191,6 +192,7 @@ export class CompositeStore implements Store {
     if (previous.storageId === next.storageId) {
       await this.records.putMany(next.storageId, [withType(record, next.name)]);
       await this.indexRecords(next.storageId, [withType(record, next.name)]);
+      await this.syncFailedIndex([record]);
       return;
     }
 
@@ -201,6 +203,7 @@ export class CompositeStore implements Store {
     await this.registry.adjustCount(next.storageId, 1);
     await this.indexRecords(next.storageId, [withType(record, next.name)]);
     await this.deleteIndexed(previous.storageId, record.id);
+    await this.syncFailedIndex([record]);
   }
 
   async deleteEntity(id: string): Promise<EntityRecord | null> {
@@ -211,6 +214,7 @@ export class CompositeStore implements Store {
     await this.registry.deleteId(id);
     await this.registry.adjustCount(location.storageId, -1);
     await this.deleteIndexed(location.storageId, id);
+    await this.organizerStore?.removeFailedId(id);
     const type = await this.registry.resolveType(deleted.type);
     return withType(deleted, type?.name ?? deleted.type);
   }
@@ -281,6 +285,15 @@ export class CompositeStore implements Store {
     if (!location) throw new AppError("not_found", `Record "${record.id}" was not found`, 404);
     await this.records.putMany(location.storageId, [record]);
     await this.indexRecords(location.storageId, [record]);
+    await this.syncFailedIndex([record]);
+  }
+
+  private async syncFailedIndex(records: EntityRecord[]): Promise<void> {
+    if (!this.organizerStore) return;
+    for (const record of records) {
+      if (record.organizationStatus === "failed") await this.organizerStore.putFailedId(record.id);
+      else await this.organizerStore.removeFailedId(record.id);
+    }
   }
 
   async syncIndex(id: string, storageId?: string): Promise<void> {

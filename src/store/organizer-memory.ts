@@ -15,6 +15,7 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
   private members = new Map<string, Set<string>>();
   private evidence = new Map<string, EvidenceEntry[]>();
   private backlog = new Map<string, BacklogItem>();
+  private failed = new Set<string>();
   private cache = new Map<string, unknown>();
   private runs = new Map<string, ReprocessRun>();
   private locks = new Map<string, { owner: string; expires: number }>();
@@ -130,6 +131,18 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
 
   async hasBacklog(): Promise<boolean> {
     return this.backlog.size > 0;
+  }
+
+  async putFailedId(id: string): Promise<void> {
+    this.failed.add(id);
+  }
+
+  async removeFailedId(id: string): Promise<void> {
+    this.failed.delete(id);
+  }
+
+  async listFailedIds(): Promise<string[]> {
+    return [...this.failed].sort();
   }
 
   async getCache(key: string): Promise<unknown | null> {

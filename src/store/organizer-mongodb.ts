@@ -20,6 +20,7 @@ export class MongoOrganizerStorage implements OrganizerStorage {
     await this.db.collection("organizer_membership").createIndex({ entityId: 1 });
     await this.db.collection("organizer_backlog").createIndex({ id: 1 }, { unique: true });
     await this.db.collection("organizer_backlog").createIndex({ enqueuedAt: 1, id: 1 });
+    await this.db.collection("organizer_failed").createIndex({ id: 1 }, { unique: true });
     await this.db.collection("organizer_runs").createIndex({ id: 1 }, { unique: true });
     await this.db.collection("organizer_cache").createIndex({ key: 1 }, { unique: true });
   }
@@ -113,6 +114,20 @@ export class MongoOrganizerStorage implements OrganizerStorage {
 
   async backlogCount(): Promise<number> {
     return this.db.collection("organizer_backlog").countDocuments();
+  }
+
+  async putFailedId(id: string): Promise<void> {
+    await this.ensure();
+    await this.db.collection("organizer_failed").updateOne({ id }, { $set: { id } }, { upsert: true });
+  }
+
+  async removeFailedId(id: string): Promise<void> {
+    await this.db.collection("organizer_failed").deleteOne({ id });
+  }
+
+  async listFailedIds(): Promise<string[]> {
+    const rows = await this.db.collection<{ id: string }>("organizer_failed").find({}, { projection: { _id: 0, id: 1 } }).sort({ id: 1 }).toArray();
+    return rows.map((row) => row.id);
   }
 
   async hasBacklog(): Promise<boolean> {

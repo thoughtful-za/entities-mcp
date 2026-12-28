@@ -13,6 +13,7 @@ import { needsPanel, runPanel } from "./panel.js";
 import { buildAnswerPrompt, ORGANIZER_SYSTEM_PROMPT } from "./prompt.js";
 import type { OrganizerProvider } from "./providers.js";
 import { remainingSearchMs, SEARCH_WARMING_MESSAGE } from "../store/opensearch-deadline.js";
+import { invokeWorker, workerFunctionName } from "./invoke.js";
 import type { OrganizerQueue } from "./queue.js";
 import { loadSkillMarkdown, pickSkill, rulesFor, sharedSpec } from "./skills.js";
 import type { ExtractedRecord, LoadedSkill, PairScore } from "./skill-types.js";
@@ -115,20 +116,30 @@ export class OrganizerEngine {
     return Boolean(this.config.organizerQueueUrl);
   }
 
-  async enqueueReprocess(runId: string, ids: string[]): Promise<void> {
+  async enqueueReprocess(runId: string, ids: string[], workerName?: string): Promise<void> {
+    const worker = workerFunctionName(workerName);
+    if (worker) {
+      await invokeWorker(worker, { kind: "organizer-reprocess", runId }, this.config.awsRegion);
+      return;
+    }
     for (const id of ids) {
       await this.queue.enqueue({ id, attempt: 0, kind: "reprocess", runId });
     }
   }
 
-  async enqueueBackfill(options: { concurrency?: number; fresh?: boolean } = {}): Promise<void> {
-    await this.queue.enqueue({
-      id: "backfill",
-      attempt: 0,
-      kind: "backfill",
-      concurrency: options.concurrency,
-      fresh: options.fresh,
-    });
+  async enqueueBackfill(options: { concurrency?: number; fresh?: boolean; chainId?: string; worker?: string } = {}): Promise<void> {
+    const worker = workerFunctionName(options.worker);
+    if (!worker) throw new Error("Set --worker, ORGANIZER_WORKER_FUNCTION, or AWS_LAMBDA_FUNCTION_NAME for remote backfill");
+    await invokeWorker(
+      worker,
+      {
+        kind: "organizer-backfill",
+        chainId: options.chainId,
+        concurrency: options.concurrency,
+        fresh: options.fresh,
+      },
+      this.config.awsRegion,
+    );
   }
 
   async backfillStatus(): Promise<{ done: number; complete: boolean }> {
@@ -193,9 +204,9 @@ export class OrganizerEngine {
   ): Promise<number> {
     const progressKey = "backfill:progress";
     if (options.fresh) await this.internals().putCache(progressKey, null);
-    const saved = options.fresh ? null : ((await this.internals().getCache(progressKey)) as { typeName?: string; cursor?: string; done?: number; complete?: boolean } | null);
+    const saved = options.fresh ? null : ((await this.internals().getCache(progressKey)) as { typeName?: string; cursor?: string; offset?: number; done?: number; complete?: boolean } | null);
     if (saved?.complete && options.resume !== false && !options.fresh) return Number(saved.done ?? 0);
-    const resume = options.resume !== false && Boolean(saved && !saved.complete && (saved.typeName || saved.cursor || saved.done));
+    const resume = options.resume !== false && Boolean(saved && !saved.complete && (saved.typeName || saved.cursor || saved.done || saved.offset));
     let count = resume ? Number(saved?.done ?? 0) : 0;
     const concurrency = Math.max(1, options.concurrency ?? 8);
     const types = (await this.store.listTypes()).map((type) => type.name);
@@ -210,26 +221,30 @@ export class OrganizerEngine {
         started = true;
       }
       let cursor = resume && typeName === saved?.typeName ? saved?.cursor : undefined;
+      let offset = resume && typeName === saved?.typeName ? Number(saved?.offset ?? 0) : 0;
       do {
         if (timeLow()) {
-          await this.internals().putCache(progressKey, { typeName, cursor, done: count, complete: false });
+          await this.internals().putCache(progressKey, { typeName, cursor, offset, done: count, complete: false });
           return count;
         }
         const page = this.store.listTypeRecordPage
           ? await this.store.listTypeRecordPage(typeName, cursor, 200)
           : { items: (await this.store.listTypeRecords?.(typeName)) ?? [], nextCursor: undefined };
-        for (let index = 0; index < page.items.length; index += concurrency) {
+        for (let index = offset; index < page.items.length; index += concurrency) {
           if (timeLow()) {
-            await this.internals().putCache(progressKey, { typeName, cursor, done: count, complete: false });
+            await this.internals().putCache(progressKey, { typeName, cursor, offset: index, done: count, complete: false });
             return count;
           }
           const batch = page.items.slice(index, index + concurrency);
           await Promise.all(batch.map((record) => this.ensureIndexed(record)));
           count += batch.length;
+          offset = index + batch.length;
+          await this.internals().putCache(progressKey, { typeName, cursor, offset, done: count, complete: false });
           options.onProgress?.(count, batch[batch.length - 1]?.id ?? "");
         }
         cursor = page.nextCursor;
-        await this.internals().putCache(progressKey, { typeName, cursor, done: count, complete: false });
+        offset = 0;
+        await this.internals().putCache(progressKey, { typeName, cursor, offset, done: count, complete: false });
         if (!this.store.listTypeRecordPage) break;
       } while (cursor);
     }
@@ -956,18 +971,37 @@ export class OrganizerEngine {
     }
   }
 
-  async recoverFailed(): Promise<number> {
+  private async recoverRecord(record: EntityRecord): Promise<boolean> {
+    if (record.organizationStatus !== "failed") {
+      await this.internals().removeFailedId(record.id);
+      return false;
+    }
+    if (await this.internals().getBacklog(record.id)) return false;
+    await this.saveRecoveredRecord({ ...record, organizationStatus: record.mergedInto ? "merged" : "pending" });
+    await this.internals().enqueueBacklog({
+      id: record.id,
+      enqueuedAt: new Date().toISOString(),
+      reason: "recovered",
+    });
+    await this.internals().removeFailedId(record.id);
+    return true;
+  }
+
+  async recoverFailed(options: { scan?: boolean } = {}): Promise<number> {
     let count = 0;
-    for await (const record of this.streamTypeRecords()) {
-      if (record.organizationStatus !== "failed") continue;
-      if (await this.internals().getBacklog(record.id)) continue;
-      await this.saveRecoveredRecord({ ...record, organizationStatus: record.mergedInto ? "merged" : "pending" });
-      await this.internals().enqueueBacklog({
-        id: record.id,
-        enqueuedAt: new Date().toISOString(),
-        reason: "recovered",
-      });
-      count += 1;
+    if (options.scan) {
+      for await (const record of this.streamTypeRecords()) {
+        if (await this.recoverRecord(record)) count += 1;
+      }
+      return count;
+    }
+    for (const id of await this.internals().listFailedIds()) {
+      const record = await this.store.getEntity(id);
+      if (!record) {
+        await this.internals().removeFailedId(id);
+        continue;
+      }
+      if (await this.recoverRecord(record)) count += 1;
     }
     return count;
   }
@@ -985,7 +1019,7 @@ export class OrganizerEngine {
         if (job.kind === "backfill") {
           await this.backfillIndex({ resume: !job.fresh, fresh: job.fresh, concurrency: job.concurrency });
           const status = await this.backfillStatus();
-          if (!status.complete) await this.enqueueBackfill({ concurrency: job.concurrency });
+          if (!status.complete && workerFunctionName()) await this.enqueueBackfill({ concurrency: job.concurrency });
           done += 1;
           return;
         }

@@ -117,7 +117,14 @@ describe("organizer operations", () => {
       ],
     });
     await store.organizerStore?.enqueueBacklog({ id: "fail-2", enqueuedAt: new Date().toISOString(), reason: "budget" });
+    let listed = 0;
+    const originalPage = store.listTypeRecordPage!.bind(store);
+    store.listTypeRecordPage = async (...args) => {
+      listed += 1;
+      return originalPage(...args);
+    };
     const recovered = await organizer.recoverFailed();
+    assert.equal(listed, 0);
     assert.equal(recovered, 1);
     assert.equal((await store.getEntity("fail-1"))?.organizationStatus, "pending");
     assert.equal((await store.getEntity("fail-2"))?.organizationStatus, "failed");
@@ -190,22 +197,49 @@ describe("organizer operations", () => {
 
     const config = loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 50, organizerTimeoutMs: 60000 });
     const queued: unknown[] = [];
+    let statusCalls = 0;
     const workerOrganizer = {
-      backfillIndex: async () => 0,
-      backfillStatus: async () => ({ done: 0, complete: false }),
+      backfillIndex: async () => 1,
+      backfillStatus: async () => {
+        statusCalls += 1;
+        return statusCalls === 1 ? { done: 0, complete: false } : { done: 1, complete: false };
+      },
       enqueueBackfill: async (options?: { concurrency?: number }) => {
         queued.push(options ?? {});
       },
     };
+    const lockStore = {
+      organizerStore: {
+        tryLock: async () => true,
+        unlock: async () => undefined,
+      },
+    };
     const result = await processWorkerBatch(
       event({ id: "backfill", kind: "backfill", concurrency: 2 }),
-      store,
+      lockStore as never,
       workerOrganizer as never,
       config,
       { remainingTimeMs: () => 45000, minRemainingMs: 20000 },
     );
     assert.equal(result.batchItemFailures.length, 0);
     assert.equal(queued.length, 1);
+
+    const stalled: unknown[] = [];
+    const stalledOrganizer = {
+      backfillIndex: async () => 1,
+      backfillStatus: async () => ({ done: 1, complete: false }),
+      enqueueBackfill: async (options?: { concurrency?: number }) => {
+        stalled.push(options ?? {});
+      },
+    };
+    await processWorkerBatch(
+      event({ id: "backfill", kind: "backfill", concurrency: 2 }),
+      lockStore as never,
+      stalledOrganizer as never,
+      config,
+      { remainingTimeMs: () => 45000, minRemainingMs: 20000 },
+    );
+    assert.equal(stalled.length, 0);
     await store.close();
   });
 

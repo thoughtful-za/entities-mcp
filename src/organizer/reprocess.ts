@@ -191,7 +191,7 @@ export async function executeRun(
   engine: OrganizerEngine,
   store: Store,
   runId: string,
-  options: { apply?: boolean } = {},
+  options: { apply?: boolean; remainingTimeMs?: () => number; minRemainingMs?: number } = {},
 ): Promise<ReprocessRun> {
   const run = await store.organizerStore?.getRun(runId);
   if (!run) throw new Error(`Run ${runId} was not found`);
@@ -206,6 +206,16 @@ export async function executeRun(
   const apply = Boolean(options.apply || run.mode === "apply" || run.state === "applying");
   const start = Number(run.cursor ?? 0);
   for (let i = start; i < records.length; i += 1) {
+    const remaining = options.remainingTimeMs?.();
+    if (remaining !== undefined && remaining < (options.minRemainingMs ?? 20000)) {
+      const pausedForTime = {
+        ...((await store.organizerStore?.getRun(runId)) ?? run),
+        cursor: String(i),
+        updatedAt: new Date().toISOString(),
+      };
+      await store.organizerStore?.putRun(pausedForTime);
+      return pausedForTime;
+    }
     const latest = await store.organizerStore?.getRun(runId);
     if (latest?.state === "paused" || latest?.state === "cancelled") return latest;
     const result = apply
