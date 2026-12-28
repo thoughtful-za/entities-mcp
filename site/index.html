@@ -34,6 +34,7 @@
         <nav class="nav" aria-label="Primary">
           <a href="#humans">For humans</a>
           <a href="#ai">For AI</a>
+          <a href="/api.html">API</a>
           <a href="https://github.com/thoughtful-za/entities-mcp">GitHub</a>
         </nav>
         <button class="motion-toggle" type="button" hidden>
@@ -280,7 +281,7 @@ count     1284        live</pre>
                 <li>Transport: stateless Streamable HTTP MCP.</li>
                 <li>Endpoint path: <code>/mcp</code></li>
                 <li>Example URL: <code>https://mcp.example.com/mcp</code></li>
-                <li>JSON API path: <code>/v1</code>. The OpenAPI spec is at <code>/v1/openapi.json</code> and a short reference is at <code>/v1/docs</code>.</li>
+                <li>JSON API path: <code>/v1</code>. The OpenAPI spec is at <code>/v1/openapi.json</code> and a short reference is at <code>/v1/docs</code>. The full public reference is at <a href="/api.html">/api.html</a>.</li>
                 <li>Every MCP request must send <code>Authorization: Bearer ent_replace_with_issued_key</code></li>
                 <li>Unauthenticated requests receive HTTP 401 and learn nothing about stored data.</li>
                 <li>All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. <code>created_by</code> and <code>updated_by</code> are metadata only.</li>
@@ -472,6 +473,7 @@ count     1284        live</pre>
               <li><a href="/" aria-current="page">Home</a></li>
               <li><a href="/#humans">For humans</a></li>
               <li><a href="/#ai">For AI</a></li>
+              <li><a href="/api.html">API</a></li>
             </ul>
           </nav>
           <nav class="footer-col" aria-label="Resources">
