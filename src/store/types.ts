@@ -32,7 +32,12 @@ export interface Store {
   seedTypes(types: Array<{ name: string; description?: string; aliases?: string[] }>): Promise<void>;
   rebuildIndex?(typeName?: string): Promise<{ rebuilt: string[] }>;
   listTypeRecords?(typeName: string): Promise<EntityRecord[]>;
-  listTypeRecordPage?(typeName: string, cursor?: string, limit?: number): Promise<{ items: EntityRecord[]; nextCursor?: string }>;
+  listTypeRecordPage?(
+    typeName: string,
+    cursor?: string,
+    limit?: number,
+    filter?: { from?: string; to?: string },
+  ): Promise<{ items: EntityRecord[]; nextCursor?: string }>;
   countOrganizationStatuses?(): Promise<{ pending: number; failed: number; organized: number; merged: number }>;
   saveRecord?(record: EntityRecord): Promise<void>;
   syncIndex?(id: string, storageId?: string): Promise<void>;

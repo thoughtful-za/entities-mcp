@@ -38,7 +38,7 @@ On DynamoDB, the runtime lists types from the registry. It never lists tables an
 2. Create one storage unit and one search index when `ensureUnit` or `ensureIndex` is called.
 3. Keep original content unchanged in record storage.
 4. Index only `id`, flattened `search_text` and `updated_at`. Do not map every JSON key.
-5. Use cursor pagination. Do not use numeric offsets for large stores.
+5. Use cursor pagination. Do not use numeric offsets for large stores. Listing one page must not load every record of that type.
 6. Keep type counts in shards, not one contended counter.
 7. Pass the shared suite in `test/conformance.ts`:
 

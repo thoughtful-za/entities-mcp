@@ -253,10 +253,15 @@ export class CompositeStore implements Store {
     return counts;
   }
 
-  async listTypeRecordPage(typeName: string, cursor?: string, limit = 50): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
+  async listTypeRecordPage(
+    typeName: string,
+    cursor?: string,
+    limit = 50,
+    filter?: { from?: string; to?: string },
+  ): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
     const type = await this.registry.resolveType(typeName);
     if (!type) return { items: [] };
-    const page = await this.records.listAll(type.storageId, cursor, limit);
+    const page = await this.records.listAll(type.storageId, cursor, limit, filter);
     return { items: page.items.map((item) => withType(item, type.name)), nextCursor: page.nextCursor };
   }
 

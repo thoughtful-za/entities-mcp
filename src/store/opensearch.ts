@@ -4,7 +4,7 @@ import { defaultProvider } from "@aws-sdk/credential-provider-node";
 import { HttpRequest } from "@smithy/protocol-http";
 import { SignatureV4 } from "@smithy/signature-v4";
 import { AppError } from "../errors.js";
-import { decodeCursor, encodeCursor, tokenizeQuery } from "../normalize.js";
+import { encodeCursor, parseSearchAfterCursor, tokenizeQuery } from "../normalize.js";
 import { recordTime } from "../time.js";
 import type { EntityRecord, SearchQuery } from "../types.js";
 import type { SearchHit, SearchHitResult, SearchIndex } from "./interfaces.js";
@@ -231,7 +231,7 @@ export class OpenSearchIndex implements SearchIndex {
     if (storageIds.length === 0) return { hits: [] };
     await Promise.all(storageIds.map((storageId) => this.ensureIndex(storageId)));
     const tokens = tokenizeQuery(query.text);
-    const cursor = decodeCursor<{ searchAfter?: Array<string | number> }>(query.cursor);
+    const searchAfter = parseSearchAfterCursor(query.cursor);
     const indexes = storageIds.map((storageId) => this.index(storageId)).join(",");
     const must = tokens.length ? tokens.map((token) => ({ match: { search_text: token } })) : [{ match_all: {} }];
     const filter = [];
@@ -250,7 +250,7 @@ export class OpenSearchIndex implements SearchIndex {
       sort: [{ updated_at: "desc" }, { id: "asc" }],
       query: { bool: { must, filter } },
     };
-    if (cursor?.searchAfter) body.search_after = cursor.searchAfter;
+    if (searchAfter) body.search_after = searchAfter;
     const result = await this.request("POST", `/${indexes}/_search`, body);
     const hits: SearchHit[] = (result.json?.hits?.hits ?? []).map((hit: any) => ({
       id: String(hit._id),

@@ -20,10 +20,23 @@ import {
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { AppError } from "../errors.js";
-import { decodeCursor, encodeCursor } from "../normalize.js";
+import { encodeCursor, parseIdCursor } from "../normalize.js";
+import { recordTime } from "../time.js";
 import { normalizeKeyRecord, type EntityRecord, type KeyRecord } from "../types.js";
-import type { IdLocation, RecordStorage, Registry, TypeStorageInfo } from "./interfaces.js";
+import type { IdLocation, ListRecordsFilter, RecordStorage, Registry, TypeStorageInfo } from "./interfaces.js";
 import { COUNT_SHARDS, countShard, typeTableName } from "./names.js";
+
+type StoredRecord = EntityRecord & { recordTime?: string };
+
+function storedRecord(record: EntityRecord): StoredRecord {
+  return { ...record, recordTime: recordTime(record) };
+}
+
+function publicRecord(item: StoredRecord | undefined | null): EntityRecord | null {
+  if (!item) return null;
+  const { recordTime: _recordTime, ...record } = item;
+  return record;
+}
 
 function typePk(name: string) { return `TYPE#${name}`; }
 function aliasPk(alias: string) { return `ALIAS#${alias}`; }
@@ -488,13 +501,13 @@ export class DynamoRecords implements RecordStorage {
     if (records.length === 0) return;
     if (records.length > 100) throw new AppError("batch_too_large", "A DynamoDB write can store at most 100 records");
     if (records.length === 1) {
-      await this.doc.send(new PutCommand({ TableName: this.table(storageId), Item: records[0] }));
+      await this.doc.send(new PutCommand({ TableName: this.table(storageId), Item: storedRecord(records[0]!) }));
       return;
     }
     await this.doc.send(
       new TransactWriteCommand({
         TransactItems: records.map((record) => ({
-          Put: { TableName: this.table(storageId), Item: record },
+          Put: { TableName: this.table(storageId), Item: storedRecord(record) },
         })),
       }),
     );
@@ -502,7 +515,7 @@ export class DynamoRecords implements RecordStorage {
 
   async get(storageId: string, id: string): Promise<EntityRecord | null> {
     const result = await this.doc.send(new GetCommand({ TableName: this.table(storageId), Key: { id } }));
-    return (result.Item as EntityRecord | undefined) ?? null;
+    return publicRecord(result.Item as StoredRecord | undefined);
   }
 
   async delete(storageId: string, id: string): Promise<EntityRecord | null> {
@@ -512,18 +525,66 @@ export class DynamoRecords implements RecordStorage {
     return existing;
   }
 
-  async listAll(storageId: string, cursor?: string, limit = 50): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
-    const startKey = decodeCursor<Record<string, unknown>>(cursor);
-    const result = await this.doc.send(
-      new ScanCommand({
-        TableName: this.table(storageId),
-        ExclusiveStartKey: startKey,
-        Limit: limit,
-      }),
-    );
+  private matchesTime(item: StoredRecord, filter?: ListRecordsFilter): boolean {
+    if (!filter?.from && !filter?.to) return true;
+    const time = item.recordTime ?? recordTime(item);
+    if (filter.from && time < filter.from) return false;
+    if (filter.to && time > filter.to) return false;
+    return true;
+  }
+
+  async listAll(
+    storageId: string,
+    cursor?: string,
+    limit = 50,
+    filter?: ListRecordsFilter,
+  ): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
+    await this.ensureUnit(storageId);
+    const after = parseIdCursor(cursor);
+    const timed = Boolean(filter?.from || filter?.to);
+    const items: EntityRecord[] = [];
+    let startKey: Record<string, unknown> | undefined = after ? { id: after } : undefined;
+    let lastExaminedId: string | undefined;
+    let examined = 0;
+    const budget = timed ? Math.max(limit * 20, 200) : limit;
+    let tableExhausted = false;
+
+    while (items.length < limit && examined < budget) {
+      const pageLimit = timed ? Math.min(100, budget - examined) : Math.max(1, limit - items.length);
+      const result = await this.doc.send(
+        new ScanCommand({
+          TableName: this.table(storageId),
+          ExclusiveStartKey: startKey,
+          Limit: pageLimit,
+        }),
+      );
+      const page = (result.Items ?? []) as StoredRecord[];
+      examined += page.length;
+      let stoppedEarly = false;
+      for (const item of page) {
+        lastExaminedId = item.id;
+        if (!this.matchesTime(item, filter)) continue;
+        const record = publicRecord(item);
+        if (record) items.push(record);
+        if (items.length >= limit) {
+          stoppedEarly = item.id !== page[page.length - 1]?.id;
+          break;
+        }
+      }
+      if (items.length >= limit) {
+        tableExhausted = !stoppedEarly && !result.LastEvaluatedKey;
+        break;
+      }
+      if (!result.LastEvaluatedKey) {
+        tableExhausted = true;
+        break;
+      }
+      startKey = lastExaminedId ? { id: lastExaminedId } : result.LastEvaluatedKey;
+    }
+
     return {
-      items: (result.Items ?? []) as EntityRecord[],
-      nextCursor: result.LastEvaluatedKey ? encodeCursor(result.LastEvaluatedKey) : undefined,
+      items,
+      nextCursor: !tableExhausted && lastExaminedId ? encodeCursor({ id: lastExaminedId }) : undefined,
     };
   }
 

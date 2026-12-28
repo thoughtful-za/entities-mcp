@@ -296,6 +296,115 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
         },
       );
 
+      server.registerTool(
+        "list_entities",
+        {
+          description: "List records of one type with cursor pagination. Optional time range uses observed-at, or fed-in time when observed-at is absent.",
+          inputSchema: z.object({
+            type: z.string().describe("Type name or alias"),
+            limit: z.number().int().positive().optional(),
+            cursor: z.string().optional(),
+            from: z.string().optional(),
+            to: z.string().optional(),
+          }),
+        },
+        async (args) => {
+          try {
+            return toolResult(await service.listEntities(args));
+          } catch (error) {
+            return toolError(error);
+          }
+        },
+      );
+
+      server.registerTool(
+        "get_entities",
+        {
+          description: "Get several records by id in one call.",
+          inputSchema: z.object({
+            ids: z.array(z.string()).min(1),
+          }),
+        },
+        async ({ ids }) => {
+          try {
+            return toolResult(await service.getEntities(ids));
+          } catch (error) {
+            return toolError(error);
+          }
+        },
+      );
+
+      server.registerTool(
+        "delete_entities",
+        {
+          description: "Delete several records by id in one call.",
+          inputSchema: z.object({
+            ids: z.array(z.string()).min(1),
+          }),
+        },
+        async ({ ids }) => {
+          try {
+            return toolResult(await service.deleteEntities(ids));
+          } catch (error) {
+            return toolError(error);
+          }
+        },
+      );
+
+      server.registerTool(
+        "get_entity_history",
+        {
+          description: "List kept original versions of a record. The current record is included separately.",
+          inputSchema: z.object({
+            id: z.string(),
+          }),
+        },
+        async ({ id }) => {
+          try {
+            return toolResult(await service.getEntityHistory(id));
+          } catch (error) {
+            return toolError(error);
+          }
+        },
+      );
+
+      server.registerTool(
+        "get_store_stats",
+        {
+          description: "Return type counts and the total number of stored records.",
+          inputSchema: z.object({}),
+        },
+        async () => {
+          try {
+            return toolResult(await service.getStats());
+          } catch (error) {
+            return toolError(error);
+          }
+        },
+      );
+
+      server.registerTool(
+        "describe_client",
+        {
+          description: "Describe the calling key and the request limits that apply to it.",
+          inputSchema: z.object({}),
+        },
+        async () => {
+          try {
+            const keys = await store.listKeys();
+            const key = keys.find((item) => item.name === client);
+            return toolResult(
+              service.describeClient({
+                name: client,
+                noRateLimit: key?.noRateLimit === true,
+              }),
+            );
+          } catch (error) {
+            return toolError(error);
+          }
+        },
+      );
+
       return server;
     },
     { responseMode: "json" },

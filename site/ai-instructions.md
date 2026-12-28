@@ -23,6 +23,7 @@ All authorized clients of a deployment share one database. A record stored by on
 - Transport: stateless Streamable HTTP MCP.
 - Endpoint path: `/mcp`
 - Example URL: `https://mcp.example.com/mcp`
+- JSON API path: `/v1`. The OpenAPI spec is at `/v1/openapi.json`.
 - Every MCP request must send: `Authorization: Bearer ent_replace_with_issued_key`
 - Unauthenticated requests receive HTTP 401 and learn nothing about stored data.
 - If the operator configured an origin secret, direct calls that lack the shared header receive HTTP 403.
@@ -244,6 +245,37 @@ Reverse a duplicate merge. Original records are kept.
 Parameters:
 
 - `id` (string, required)
+
+### list_entities
+
+List records of one type with cursor pagination.
+
+Parameters:
+
+- `type` (string, required)
+- `limit` (positive integer, optional)
+- `cursor` (string, optional)
+- `from` and `to` (optional ISO-8601 times)
+
+### get_entities
+
+Get several records by id. Parameter: `ids` (array of strings, required).
+
+### delete_entities
+
+Delete several records by id. Parameter: `ids` (array of strings, required).
+
+### get_entity_history
+
+List kept original versions of a record. Parameter: `id` (string, required).
+
+### get_store_stats
+
+Return type counts and the total number of stored records. No parameters.
+
+### describe_client
+
+Describe the calling key and the request limits that apply to it. No parameters.
 
 ## Record shape
 

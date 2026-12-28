@@ -59,7 +59,7 @@
               <div class="readout">
                 <span class="readout-k">SYS</span>
                 <span class="readout-label">Endpoint</span>
-                <strong>/mcp</strong>
+                <strong>/mcp and /v1</strong>
               </div>
               <div class="readout">
                 <span class="readout-k">KEY</span>
@@ -225,7 +225,7 @@
           </div>
           <div class="direction reveal">
             <h3>Where this is heading</h3>
-            <p>Coming next, the plan is to keep matching methods as versioned skills for each type, and to let several AIs judge the same records on their own and vote. That should reduce bias and mistakes. When a better method arrives, the saved originals can be organized again.</p>
+            <p>The organizer keeps matching methods as versioned skills for each type. Several AIs judge the same records on their own and vote, which reduces bias and mistakes. When a better method arrives, the saved originals can be organized again.</p>
           </div>
         </div>
       </section>
@@ -272,7 +272,7 @@ count     1284        live</pre>
                 <span>PATH /mcp</span>
                 <span>AUTH BEARER</span>
                 <span>STORE SHARED</span>
-                <span>TOOLS 12</span>
+                <span>TOOLS 18</span>
               </div>
 
               <h3>Connect</h3>
@@ -280,6 +280,7 @@ count     1284        live</pre>
                 <li>Transport: stateless Streamable HTTP MCP.</li>
                 <li>Endpoint path: <code>/mcp</code></li>
                 <li>Example URL: <code>https://mcp.example.com/mcp</code></li>
+                <li>JSON API path: <code>/v1</code>. The OpenAPI spec is at <code>/v1/openapi.json</code> and a short reference is at <code>/v1/docs</code>.</li>
                 <li>Every MCP request must send <code>Authorization: Bearer ent_replace_with_issued_key</code></li>
                 <li>Unauthenticated requests receive HTTP 401 and learn nothing about stored data.</li>
                 <li>All authorized clients of a deployment share one database. A record stored by one AI agent can be retrieved and searched by every other authorized agent. Access keys only identify and authorize a client. They never partition data. <code>created_by</code> and <code>updated_by</code> are metadata only.</li>
@@ -374,6 +375,36 @@ count     1284        live</pre>
               <article class="tool" id="tool-unmerge_entity">
                 <h3>unmerge_entity</h3>
                 <p>Reverse a duplicate merge. Parameter: <code>id</code> (string, required). Original records are kept.</p>
+              </article>
+
+              <article class="tool" id="tool-list_entities">
+                <h3>list_entities</h3>
+                <p>List records of one type with cursor pagination. Parameters: <code>type</code> (string, required), <code>limit</code>, <code>cursor</code>, <code>from</code> and <code>to</code> (optional).</p>
+              </article>
+
+              <article class="tool" id="tool-get_entities">
+                <h3>get_entities</h3>
+                <p>Get several records by id. Parameter: <code>ids</code> (array of strings, required).</p>
+              </article>
+
+              <article class="tool" id="tool-delete_entities">
+                <h3>delete_entities</h3>
+                <p>Delete several records by id. Parameter: <code>ids</code> (array of strings, required).</p>
+              </article>
+
+              <article class="tool" id="tool-get_entity_history">
+                <h3>get_entity_history</h3>
+                <p>List kept original versions of a record. Parameter: <code>id</code> (string, required).</p>
+              </article>
+
+              <article class="tool" id="tool-get_store_stats">
+                <h3>get_store_stats</h3>
+                <p>Return type counts and the total number of stored records. No parameters.</p>
+              </article>
+
+              <article class="tool" id="tool-describe_client">
+                <h3>describe_client</h3>
+                <p>Describe the calling key and the request limits that apply to it. No parameters.</p>
               </article>
 
               <h3>Record shape</h3>

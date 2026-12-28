@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { AppError } from "../errors.js";
-import { decodeCursor, encodeCursor, tokenizeQuery } from "../normalize.js";
+import { encodeCursor, parseIdCursor, parseSearchCursor, tokenizeQuery } from "../normalize.js";
 import { recordTime } from "../time.js";
 import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery } from "../types.js";
 
@@ -339,6 +339,8 @@ class SqliteRecords implements RecordStorage {
         fed_at TEXT,
         observed_at TEXT
       );
+      CREATE INDEX IF NOT EXISTS ${table}_list_id ON ${table}(id);
+      CREATE INDEX IF NOT EXISTS ${table}_list_time ON ${table}(COALESCE(observed_at, fed_at, created_at), id);
     `);
     for (const column of ["organization_status", "organized_json", "source_hash", "merged_into", "merged_from", "fed_at", "observed_at"]) {
       try {
@@ -416,12 +418,28 @@ class SqliteRecords implements RecordStorage {
     return existing;
   }
 
-  async listAll(storageId: string, cursor?: string, limit = 50): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
+  async listAll(
+    storageId: string,
+    cursor?: string,
+    limit = 50,
+    filter?: { from?: string; to?: string },
+  ): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
     await this.ensureUnit(storageId);
-    const after = decodeCursor<{ id: string }>(cursor)?.id ?? "";
+    const after = parseIdCursor(cursor) ?? "";
+    const clauses = ["id > ?"];
+    const params: Array<string | number> = [after];
+    if (filter?.from) {
+      clauses.push("COALESCE(observed_at, fed_at, created_at) >= ?");
+      params.push(filter.from);
+    }
+    if (filter?.to) {
+      clauses.push("COALESCE(observed_at, fed_at, created_at) <= ?");
+      params.push(filter.to);
+    }
+    params.push(limit);
     const rows = this.db
-      .prepare(`SELECT * FROM ${sqliteRecordTable(storageId)} WHERE id > ? ORDER BY id ASC LIMIT ?`)
-      .all(after, limit) as Record<string, unknown>[];
+      .prepare(`SELECT * FROM ${sqliteRecordTable(storageId)} WHERE ${clauses.join(" AND ")} ORDER BY id ASC LIMIT ?`)
+      .all(...params) as Record<string, unknown>[];
     const items = rows.map((row) => readEntity(row)!);
     return { items, nextCursor: items.length === limit ? encodeCursor({ id: items[items.length - 1]?.id }) : undefined };
   }
@@ -460,7 +478,7 @@ class SqliteSearch implements SearchIndex {
   async search(storageIds: string[], query: SearchQuery): Promise<SearchHitResult> {
     const tokens = tokenizeQuery(query.text);
     const match = tokens.length > 0 ? tokens.map((token) => `"${token.replaceAll('"', "")}"`).join(" ") : "";
-    const cursor = decodeCursor<{ updatedAt: string; id: string }>(query.cursor);
+    const cursor = parseSearchCursor(query.cursor);
     const hits = (
       await Promise.all(
         storageIds.map(async (storageId) => {

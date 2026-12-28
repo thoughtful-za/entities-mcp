@@ -29,7 +29,7 @@ await esbuild.build({
   ...shared,
   entryPoints: ["src/lambda.ts"],
   footer: {
-    js: "module.exports = { handler };",
+    js: "module.exports = { handler, smokeApi };",
   },
 });
 

@@ -10,7 +10,7 @@ The real work happens out of sight. The organizer turns that messy input into or
 
 | | |
 | --- | --- |
-| Endpoint | `/mcp` |
+| Endpoint | `/mcp` and `/v1` |
 | Auth | Bearer key |
 | Records | Free-form, typed |
 | License | MIT |
@@ -22,7 +22,8 @@ This repository contains the server code, docs, tests, and the static public web
 1. [Quick start](#quick-start)
 2. [For humans](#for-humans)
 3. [For AI](#for-ai)
-4. [Operator and technical reference](#operator-and-technical-reference)
+4. [HTTP API](#http-api)
+5. [Operator and technical reference](#operator-and-technical-reference)
 
 ## Quick start
 
@@ -46,7 +47,7 @@ Start the server:
 STORE=sqlite SQLITE_PATH=./data/entities.db npm start
 ```
 
-Connect a Streamable HTTP MCP client to `http://127.0.0.1:3000/mcp` with the issued bearer key. For a throwaway process, `STORE=memory` also works. SQLite is the default local store.
+Connect a Streamable HTTP MCP client to `http://127.0.0.1:3000/mcp` with the issued bearer key. The same key also works on the JSON API at `http://127.0.0.1:3000/v1`. For a throwaway process, `STORE=memory` also works. SQLite is the default local store.
 
 If no keys exist, the server fails closed and rejects every MCP request.
 
@@ -96,7 +97,7 @@ All authorized clients of a deployment share one database. A record stored by on
 
 ### Where this is heading
 
-Coming next, and not part of the current server: matching methods kept as versioned skills for each type, several AIs that judge the same records on their own and vote, and organizing the saved originals again when a better method arrives. The vote is meant to reduce bias and mistakes. Until that work lands, the organizer described above is what runs today.
+The organizer keeps matching methods as versioned skills for each type. When a match is unclear, several AIs judge the same records on their own and vote. The vote reduces bias and mistakes. Every original record is kept, so when a better method arrives the saved originals can be organized again.
 
 ## For AI
 
@@ -107,6 +108,7 @@ These instructions are for connecting to a running server and calling its tools.
 - Transport: stateless Streamable HTTP MCP.
 - Endpoint path: `/mcp`
 - Example URL: `https://mcp.example.com/mcp`
+- JSON API path: `/v1`. See [HTTP API](#http-api).
 - Every MCP request must send: `Authorization: Bearer ent_replace_with_issued_key`
 - Unauthenticated requests receive HTTP 401 and learn nothing about stored data.
 - If the operator configured an origin secret, direct calls that lack the shared header receive HTTP 403.
@@ -175,6 +177,12 @@ Successful tool results are JSON in the text content and in `structuredContent`.
 | `get_related_entities` | Follow organized links from one record to related records. |
 | `ask_entities` | Ask for an organized answer across matching records. |
 | `unmerge_entity` | Reverse a duplicate merge. |
+| `list_entities` | List records of one type with cursor pagination. |
+| `get_entities` | Get several records by id. |
+| `delete_entities` | Delete several records by id. |
+| `get_entity_history` | List kept original versions of a record. |
+| `get_store_stats` | Return type counts and the total number of records. |
+| `describe_client` | Describe the calling key and its limits. |
 
 Every `search_entities` and `get_entity` response includes the current type list and how many records each type has.
 
@@ -350,6 +358,30 @@ Parameters:
 
 Success: `status` is `unmerged`, with `record` and `types`.
 
+#### list_entities
+
+List records of one type with cursor pagination. Optional `from` and `to` filter by observed-at time, or fed-in time when observed-at is absent.
+
+#### get_entities
+
+Get several records by id in one call.
+
+#### delete_entities
+
+Delete several records by id in one call.
+
+#### get_entity_history
+
+List kept original versions of a record.
+
+#### get_store_stats
+
+Return type counts and the total number of stored records.
+
+#### describe_client
+
+Describe the calling key and the request limits that apply to it.
+
 ### Record shape
 
 Each returned record has:
@@ -407,6 +439,17 @@ Default limits, unless the operator changed them:
 - Search page size: default 20, maximum 100
 
 Tool error codes include `invalid_type`, `invalid_timestamp`, `empty_batch`, `batch_too_large`, `record_too_large`, `duplicate_id`, `id_exists`, `type_exists`, `alias_exists`, `type_not_found`, `not_found`, `organizer_off`, and `search_unavailable`. A `search_unavailable` error is retryable. If search returns `search_unavailable` with `retryable` true, wait 10 to 30 seconds and retry.
+
+## HTTP API
+
+Integrations that do not speak MCP can use the JSON API under `/v1`. It uses the same keys, limits, and store behavior as `/mcp`. The OpenAPI 3.1 spec is at `/v1/openapi.json`. A short reference page is at `/v1/docs`. Those two routes contain no stored records.
+
+```bash
+curl -sS http://127.0.0.1:3000/v1/types \
+  -H "Authorization: Bearer ent_replace_with_issued_key"
+```
+
+See [docs/api.md](docs/api.md) for routes, error codes, and more curl examples.
 
 ### Running a server
 
@@ -734,7 +777,7 @@ STORE=dynamodb AWS_REGION=REGION RESOURCE_PREFIX=entities OPENSEARCH_ENDPOINT=ht
 <details>
 <summary>CloudFront notes</summary>
 
-Disable caching for the MCP path. Forward all viewer headers except `Host`. Set the CloudFront origin response timeout to 60 seconds. OpenSearch work and `ask_entities` model calls on the API path stay inside `OPENSEARCH_DEADLINE_MS` (default 45 seconds). The whole API request can still take longer than that because of DynamoDB, auth, and response handling, so keep the API Lambda timeout at least 60 seconds. If indexing cannot finish in the OpenSearch window, the record stays in DynamoDB and the index update is handed to the async queue. If `ORGANIZER_QUEUE_URL` is unset, the inline index fallback also stops when the request deadline is reached. If you set an origin secret, configure CloudFront to add that header on origin requests. The Lambda function then rejects requests that did not come through CloudFront.
+Disable caching for `/mcp` and `/v1`. Forward all viewer headers except `Host`. Set the CloudFront origin response timeout to 60 seconds. OpenSearch work and `ask_entities` model calls on the API path stay inside `OPENSEARCH_DEADLINE_MS` (default 45 seconds). The whole API request can still take longer than that because of DynamoDB, auth, and response handling, so keep the API Lambda timeout at least 60 seconds. If indexing cannot finish in the OpenSearch window, the record stays in DynamoDB and the index update is handed to the async queue. If `ORGANIZER_QUEUE_URL` is unset, the inline index fallback also stops when the request deadline is reached. If you set an origin secret, configure CloudFront to add that header on origin requests. The Lambda function then rejects requests that did not come through CloudFront.
 
 </details>
 

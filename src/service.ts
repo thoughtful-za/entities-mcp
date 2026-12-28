@@ -19,7 +19,7 @@ export interface IncomingRecord {
   observedAt?: string;
 }
 
-function publicEntity(record: EntityRecord) {
+export function publicEntity(record: EntityRecord) {
   const organized = record.organized ?? null;
   const fedAt = record.fedAt ?? record.createdAt;
   const observedAt = record.observedAt ?? null;
@@ -191,14 +191,22 @@ export class EntityService {
     }
     const from = parseTimestamp(input.from, "from");
     const to = parseTimestamp(input.to, "to");
-    const result = await this.store.search({
-      text: input.query ?? "",
-      type,
-      limit,
-      cursor: input.cursor,
-      from,
-      to,
-    });
+    let result;
+    try {
+      result = await this.store.search({
+        text: input.query ?? "",
+        type,
+        limit,
+        cursor: input.cursor,
+        from,
+        to,
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message === "Invalid cursor") {
+        throw new AppError("invalid_cursor", "The pagination cursor is invalid");
+      }
+      throw error;
+    }
     const visible: EntityRecord[] = [];
     for (const item of result.items) {
       if (item.mergedInto) {
@@ -371,5 +379,139 @@ export class EntityService {
     const alias = this.requireTypeName(input.alias);
     const type = await this.store.addAlias(resolved.name, alias);
     return { status: "alias_added" as const, type, types: await this.typeSummaries() };
+  }
+
+  async listEntities(input: { type: string; limit?: number; cursor?: string; from?: string; to?: string }) {
+    const resolved = await this.store.resolveType(this.requireTypeName(input.type));
+    if (!resolved) {
+      return {
+        status: "unknown_type" as const,
+        type: null,
+        records: [],
+        next_cursor: null,
+        types: await this.typeSummaries(),
+        message: `Type "${input.type}" is not a known type or alias.`,
+      };
+    }
+    const limit = Math.min(input.limit ?? this.config.searchDefaultLimit, this.config.searchMaxLimit);
+    const from = parseTimestamp(input.from, "from");
+    const to = parseTimestamp(input.to, "to");
+    if (!this.store.listTypeRecordPage) {
+      throw new AppError("list_unavailable", "Listing records is not available on this store", 503, true);
+    }
+    let page;
+    try {
+      page = await this.store.listTypeRecordPage(resolved.name, input.cursor, limit, { from, to });
+    } catch (error) {
+      if (error instanceof Error && error.message === "Invalid cursor") {
+        throw new AppError("invalid_cursor", "The pagination cursor is invalid");
+      }
+      throw error;
+    }
+    return {
+      status: "ok" as const,
+      type: resolved.name,
+      records: page.items.map(publicEntity),
+      next_cursor: page.nextCursor ?? null,
+      types: await this.typeSummaries(),
+    };
+  }
+
+  async getEntities(ids: string[]) {
+    if (!Array.isArray(ids) || ids.length === 0) {
+      throw new AppError("empty_batch", "Provide at least one id");
+    }
+    if (ids.length > this.config.maxBatchSize) {
+      throw new AppError("batch_too_large", `A batch can contain at most ${this.config.maxBatchSize} ids`);
+    }
+    const records = [];
+    for (const id of ids) {
+      const record = await this.store.getEntity(id);
+      if (!record) {
+        records.push({ id, status: "not_found" as const, record: null });
+        continue;
+      }
+      const view = record.mergedInto ? ((await this.store.getEntity(record.mergedInto)) ?? record) : record;
+      records.push({
+        id,
+        status: "ok" as const,
+        record: {
+          ...publicEntity(view),
+          requested_id: id,
+          original_content: record.content,
+          fed_at: record.fedAt ?? record.createdAt,
+          observed_at: record.observedAt ?? null,
+        },
+      });
+    }
+    return { status: "ok" as const, records, types: await this.typeSummaries() };
+  }
+
+  async deleteEntities(ids: string[]) {
+    if (!Array.isArray(ids) || ids.length === 0) {
+      throw new AppError("empty_batch", "Provide at least one id");
+    }
+    if (ids.length > this.config.maxBatchSize) {
+      throw new AppError("batch_too_large", `A batch can contain at most ${this.config.maxBatchSize} ids`);
+    }
+    const results = [];
+    for (const id of ids) {
+      const deleted = await this.store.deleteEntity(id);
+      results.push({ id, status: deleted ? ("deleted" as const) : ("not_found" as const) });
+    }
+    return { status: "ok" as const, results, types: await this.typeSummaries() };
+  }
+
+  async getEntityHistory(id: string) {
+    const record = await this.store.getEntity(id);
+    if (!record) {
+      return { status: "not_found" as const, id, versions: [], types: await this.typeSummaries() };
+    }
+    const versions = (await this.store.organizerStore?.listVersions(id)) ?? [];
+    const limit = this.config.searchMaxLimit;
+    return {
+      status: "ok" as const,
+      id,
+      current: publicEntity(record),
+      versions: versions.slice(-limit).map((version) => ({
+        version_at: version.versionAt,
+        type: version.type,
+        content: version.content,
+        content_kind: version.contentKind,
+        fed_at: version.fedAt,
+        observed_at: version.observedAt ?? null,
+        updated_by: version.updatedBy,
+      })),
+      truncated: versions.length > limit,
+      types: await this.typeSummaries(),
+    };
+  }
+
+  async getStats() {
+    const types = await this.typeSummaries();
+    return {
+      status: "ok" as const,
+      type_count: types.length,
+      record_count: types.reduce((sum, type) => sum + type.count, 0),
+      types,
+    };
+  }
+
+  describeClient(input: { name: string; noRateLimit: boolean }) {
+    return {
+      status: "ok" as const,
+      key: {
+        name: input.name,
+        rate_limited: !input.noRateLimit,
+      },
+      limits: {
+        rate_limit_per_minute: input.noRateLimit ? null : this.config.rateLimitPerMinute,
+        max_record_bytes: this.config.maxRecordBytes,
+        max_batch_size: this.config.maxBatchSize,
+        max_request_bytes: this.config.maxRequestBytes,
+        search_default_limit: this.config.searchDefaultLimit,
+        search_max_limit: this.config.searchMaxLimit,
+      },
+    };
   }
 }

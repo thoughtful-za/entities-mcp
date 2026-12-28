@@ -52,13 +52,23 @@ export interface Registry {
   close(): Promise<void>;
 }
 
+export interface ListRecordsFilter {
+  from?: string;
+  to?: string;
+}
+
 export interface RecordStorage {
   ensureUnit(storageId: string): Promise<void>;
   dropUnit(storageId: string): Promise<void>;
   putMany(storageId: string, records: EntityRecord[]): Promise<void>;
   get(storageId: string, id: string): Promise<EntityRecord | null>;
   delete(storageId: string, id: string): Promise<EntityRecord | null>;
-  listAll(storageId: string, cursor?: string, limit?: number): Promise<{ items: EntityRecord[]; nextCursor?: string }>;
+  listAll(
+    storageId: string,
+    cursor?: string,
+    limit?: number,
+    filter?: ListRecordsFilter,
+  ): Promise<{ items: EntityRecord[]; nextCursor?: string }>;
   close(): Promise<void>;
 }
 

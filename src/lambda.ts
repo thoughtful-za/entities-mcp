@@ -1,4 +1,5 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
+import { generateAccessKey, hashKey } from "./auth.js";
 import { createRuntime, type Runtime } from "./runtime.js";
 
 let runtimePromise: Promise<Runtime> | undefined;
@@ -53,4 +54,37 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
     headers,
     body: await response.text(),
   };
+}
+
+export async function smokeApi(): Promise<{ openapi: number; types: number; docs: number }> {
+  const runtime = await createRuntime({
+    store: "memory",
+    logLevel: "error",
+    organizerProvider: "off",
+    initialTypes: [{ name: "people", description: "A person" }],
+  });
+  const token = generateAccessKey();
+  await runtime.store.putKey({
+    name: "smoke",
+    hash: hashKey(token),
+    createdAt: new Date().toISOString(),
+    revokedAt: null,
+  });
+  const openapi = await runtime.app.fetch(new Request("https://lambda.local/v1/openapi.json"));
+  const docs = await runtime.app.fetch(new Request("https://lambda.local/v1/docs"));
+  const types = await runtime.app.fetch(
+    new Request("https://lambda.local/v1/types", {
+      headers: { authorization: `Bearer ${token}` },
+    }),
+  );
+  const typesBody = (await types.json()) as { types?: Array<{ name: string }> };
+  await runtime.app.close();
+  await runtime.store.close();
+  if (openapi.status !== 200 || docs.status !== 200 || types.status !== 200) {
+    throw new Error(`API smoke failed: openapi=${openapi.status} docs=${docs.status} types=${types.status}`);
+  }
+  if (!typesBody.types?.some((type) => type.name === "people")) {
+    throw new Error("API smoke did not return the seeded type");
+  }
+  return { openapi: openapi.status, types: types.status, docs: docs.status };
 }
