@@ -6,6 +6,7 @@ export interface WorkerInvokeEvent {
   runId?: string;
   concurrency?: number;
   fresh?: boolean;
+  sequence?: number;
 }
 
 let allowCurrentLambdaName = false;

@@ -209,14 +209,14 @@ describe("organizer operations", () => {
         queued.push(options ?? {});
       },
     };
-    const lockStore = {
-      organizerStore: {
-        tryLock: async () => true,
-        unlock: async () => undefined,
-        putCache: async () => undefined,
-        getCache: async () => null,
-      },
-    };
+    const chainStore = new MemoryStore();
+    await chainStore.organizerStore?.putActiveChain({
+      id: "backfill",
+      chainId: "chain-backfill",
+      sequence: 0,
+      kind: "backfill",
+    });
+    const lockStore = chainStore;
     const result = await processWorkerBatch(
       event({ id: "backfill", kind: "backfill", concurrency: 2 }),
       lockStore as never,
@@ -243,6 +243,7 @@ describe("organizer operations", () => {
       { remainingTimeMs: () => 45000, minRemainingMs: 20000 },
     );
     assert.equal(stalled.length, 0);
+    await chainStore.close();
     await store.close();
   });
 
@@ -258,17 +259,18 @@ describe("organizer operations", () => {
         nowRecord("slice-3", { name: "Slice Three", mobile: "082 555 0503" }),
       ],
     });
+    const enqueueReprocess = organizer.enqueueReprocess.bind(organizer);
     const preview = await startReprocess(organizer, store, { ids: ["slice-1", "slice-2", "slice-3"] }, { dryRun: true, background: true });
     assert.equal(preview.state, "dry-run");
-    const previewChains: string[] = [];
-    organizer.enqueueReprocess = async (_runId, _ids, _worker, chainId) => {
-      previewChains.push(chainId ?? "");
+    const previewChains: Array<{ chainId: string; sequence: number }> = [];
+    organizer.enqueueReprocess = async (_runId, _ids, _worker, chainId, sequence) => {
+      previewChains.push({ chainId: chainId ?? "", sequence: sequence ?? 0 });
     };
     let previewBudget = 0;
     await runReprocessSlice(organizer, store, preview.id, {
       remainingTimeMs: () => {
         previewBudget += 1;
-        return previewBudget === 1 ? 60000 : 0;
+        return previewBudget <= 2 ? 60000 : 0;
       },
       minRemainingMs: 20000,
     });
@@ -276,29 +278,31 @@ describe("organizer operations", () => {
     assert.equal(midPreview?.state, "dry-run");
     assert.equal(midPreview?.progress.done, 1);
     assert.equal(previewChains.length, 1);
-    await runReprocessSlice(organizer, store, preview.id, { chainId: previewChains[0] });
+    await runReprocessSlice(organizer, store, preview.id, { chainId: previewChains[0]?.chainId, sequence: previewChains[0]?.sequence });
     const donePreview = await store.organizerStore?.getRun(preview.id);
     assert.equal(donePreview?.state, "preview");
     assert.equal(donePreview?.progress.done, 3);
 
+    organizer.enqueueReprocess = enqueueReprocess;
     const applied = await applyRun(organizer, store, preview.id, { background: true });
     assert.equal(applied.state, "applying");
-    const applyChains: string[] = [];
-    organizer.enqueueReprocess = async (_runId, _ids, _worker, chainId) => {
-      applyChains.push(chainId ?? "");
+    const applyChains: Array<{ chainId: string; sequence: number }> = [];
+    organizer.enqueueReprocess = async (_runId, _ids, _worker, chainId, sequence) => {
+      applyChains.push({ chainId: chainId ?? "", sequence: sequence ?? 0 });
     };
+    assert.ok(await store.organizerStore?.getActiveChain(`reprocess#${preview.id}`));
     let applyBudget = 0;
     await runReprocessSlice(organizer, store, preview.id, {
       remainingTimeMs: () => {
         applyBudget += 1;
-        return applyBudget === 1 ? 60000 : 0;
+        return applyBudget <= 2 ? 60000 : 0;
       },
       minRemainingMs: 20000,
     });
     const midApply = await store.organizerStore?.getRun(preview.id);
     assert.equal(midApply?.state, "applying");
     assert.equal(midApply?.progress.done, 1);
-    await runReprocessSlice(organizer, store, preview.id, { chainId: applyChains[0] });
+    await runReprocessSlice(organizer, store, preview.id, { chainId: applyChains[0]?.chainId, sequence: applyChains[0]?.sequence });
     assert.equal((await store.organizerStore?.getRun(preview.id))?.state, "done");
     await store.close();
   });
@@ -316,14 +320,14 @@ describe("organizer operations", () => {
     });
     const run = await startReprocess(organizer, store, { ids: ["race-1", "race-2"] }, { dryRun: true, background: true });
     let nested: Promise<void> | undefined;
-    organizer.enqueueReprocess = async (runId, _ids, _worker, chainId) => {
-      nested = runReprocessSlice(organizer, store, runId, { chainId });
+    organizer.enqueueReprocess = async (runId, _ids, _worker, chainId, sequence) => {
+      nested = runReprocessSlice(organizer, store, runId, { chainId, sequence });
     };
     let budget = 0;
     await runReprocessSlice(organizer, store, run.id, {
       remainingTimeMs: () => {
         budget += 1;
-        return budget === 1 ? 60000 : 0;
+        return budget <= 2 ? 60000 : 0;
       },
       minRemainingMs: 20000,
     });
@@ -348,9 +352,21 @@ describe("organizer operations", () => {
       progress: { total: 3, done: 1, modelCalls: 1 },
       snapshotIds: ["a", "b", "c"],
     });
-    await store.organizerStore?.putCache("reprocess:lease:stalled-run", { chainId: "chain-1", expires: Date.now() - 1000 });
-    await store.organizerStore?.putCache("backfill:progress", { done: 4, complete: false });
-    await store.organizerStore?.putCache("backfill:lease", { chainId: "backfill-1", expires: Date.now() - 1000 });
+    await store.organizerStore?.putActiveChain({
+      id: "reprocess#stalled-run",
+      chainId: "chain-1",
+      sequence: 1,
+      kind: "reprocess",
+      runId: "stalled-run",
+      sliceExpires: Date.now() - 1000,
+    });
+    await store.organizerStore?.putActiveChain({
+      id: "backfill",
+      chainId: "backfill-1",
+      sequence: 2,
+      kind: "backfill",
+      sliceExpires: Date.now() - 1000,
+    });
     const reprocess: string[] = [];
     const backfill: string[] = [];
     organizer.enqueueReprocess = async (runId, _ids, _worker, chainId) => {
@@ -362,8 +378,23 @@ describe("organizer operations", () => {
     assert.equal(await restartStalledChains(organizer, store), 2);
     assert.deepEqual(reprocess, ["stalled-run:chain-1"]);
     assert.deepEqual(backfill, ["backfill-1"]);
-    await store.organizerStore?.putCache("reprocess:lease:stalled-run", { chainId: "chain-1", expires: Date.now() + 60000 });
-    await store.organizerStore?.putCache("backfill:lease", { chainId: "backfill-1", expires: Date.now() + 60000 });
+    await store.organizerStore?.putActiveChain({
+      id: "reprocess#stalled-run",
+      chainId: "chain-1",
+      sequence: 1,
+      kind: "reprocess",
+      runId: "stalled-run",
+      sliceOwner: "live",
+      sliceExpires: Date.now() + 60000,
+    });
+    await store.organizerStore?.putActiveChain({
+      id: "backfill",
+      chainId: "backfill-1",
+      sequence: 2,
+      kind: "backfill",
+      sliceOwner: "live",
+      sliceExpires: Date.now() + 60000,
+    });
     assert.equal(await restartStalledChains(organizer, store), 0);
     await store.close();
   });

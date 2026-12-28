@@ -116,10 +116,19 @@ export class OrganizerEngine {
     return Boolean(this.config.organizerQueueUrl);
   }
 
-  async enqueueReprocess(runId: string, ids: string[], workerName?: string, chainId?: string): Promise<void> {
+  async enqueueReprocess(runId: string, ids: string[], workerName?: string, chainId?: string, sequence?: number): Promise<void> {
+    const chainKey = `reprocess#${runId}`;
+    let active = await this.internals().getActiveChain(chainKey);
+    if (sequence === undefined) {
+      if (active) throw new Error(`Reprocess run ${runId} already has a background chain`);
+      active = { id: chainKey, chainId: chainId ?? randomUUID(), sequence: 0, kind: "reprocess", runId };
+      await this.internals().putActiveChain(active);
+      sequence = 0;
+      chainId = active.chainId;
+    }
     const worker = workerFunctionName(workerName);
     if (worker) {
-      await invokeWorker(worker, { kind: "organizer-reprocess", runId, chainId }, this.config.awsRegion);
+      await invokeWorker(worker, { kind: "organizer-reprocess", runId, chainId: chainId ?? active?.chainId, sequence }, this.config.awsRegion);
       return;
     }
     for (const id of ids) {
@@ -127,16 +136,30 @@ export class OrganizerEngine {
     }
   }
 
-  async enqueueBackfill(options: { concurrency?: number; fresh?: boolean; chainId?: string; worker?: string } = {}): Promise<void> {
+  async enqueueBackfill(options: { concurrency?: number; fresh?: boolean; chainId?: string; worker?: string; sequence?: number } = {}): Promise<void> {
+    let active = await this.internals().getActiveChain("backfill");
+    if (options.sequence === undefined) {
+      if (active) throw new Error("A background backfill chain is already running");
+      active = {
+        id: "backfill",
+        chainId: options.chainId ?? randomUUID(),
+        sequence: 0,
+        kind: "backfill",
+        concurrency: options.concurrency,
+        fresh: options.fresh,
+      };
+      await this.internals().putActiveChain(active);
+    }
     const worker = workerFunctionName(options.worker);
     if (!worker) throw new Error("Set --worker, ORGANIZER_WORKER_FUNCTION, or AWS_LAMBDA_FUNCTION_NAME for remote backfill");
     await invokeWorker(
       worker,
       {
         kind: "organizer-backfill",
-        chainId: options.chainId,
-        concurrency: options.concurrency,
-        fresh: options.fresh,
+        chainId: options.chainId ?? active?.chainId,
+        concurrency: options.concurrency ?? active?.concurrency,
+        fresh: options.sequence === undefined ? options.fresh : false,
+        sequence: options.sequence ?? 0,
       },
       this.config.awsRegion,
     );
@@ -1019,7 +1042,10 @@ export class OrganizerEngine {
         if (job.kind === "backfill") {
           await this.backfillIndex({ resume: !job.fresh, fresh: job.fresh, concurrency: job.concurrency });
           const status = await this.backfillStatus();
-          if (!status.complete && workerFunctionName()) await this.enqueueBackfill({ concurrency: job.concurrency });
+          if (!status.complete && workerFunctionName()) {
+            const chain = await this.internals().getActiveChain("backfill");
+            if (chain) await this.enqueueBackfill({ concurrency: job.concurrency, chainId: chain.chainId, sequence: chain.sequence });
+          }
           done += 1;
           return;
         }

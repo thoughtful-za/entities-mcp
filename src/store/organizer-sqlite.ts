@@ -75,6 +75,10 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
       CREATE TABLE IF NOT EXISTS organizer_failed (
         id TEXT PRIMARY KEY
       );
+      CREATE TABLE IF NOT EXISTS organizer_chains (
+        id TEXT PRIMARY KEY,
+        payload TEXT NOT NULL
+      );
     `);
     try {
       this.db.exec("ALTER TABLE organizer_backlog ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0");
@@ -268,6 +272,44 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
   async listRuns(): Promise<ReprocessRun[]> {
     await this.ensure();
     return (this.db.prepare("SELECT payload FROM organizer_runs").all() as Array<{ payload: string }>).map((row) => JSON.parse(row.payload) as ReprocessRun);
+  }
+
+  async putActiveChain(chain: import("./organizer-types.js").ActiveChain): Promise<void> {
+    await this.ensure();
+    this.db.prepare("INSERT OR REPLACE INTO organizer_chains (id, payload) VALUES (?, ?)").run(chain.id, JSON.stringify(chain));
+  }
+
+  async getActiveChain(id: string): Promise<import("./organizer-types.js").ActiveChain | null> {
+    await this.ensure();
+    const row = this.db.prepare("SELECT payload FROM organizer_chains WHERE id = ?").get(id) as { payload: string } | undefined;
+    return row ? (JSON.parse(row.payload) as import("./organizer-types.js").ActiveChain) : null;
+  }
+
+  async listActiveChains(): Promise<import("./organizer-types.js").ActiveChain[]> {
+    await this.ensure();
+    return (this.db.prepare("SELECT payload FROM organizer_chains").all() as Array<{ payload: string }>).map(
+      (row) => JSON.parse(row.payload) as import("./organizer-types.js").ActiveChain,
+    );
+  }
+
+  async removeActiveChain(id: string): Promise<void> {
+    await this.ensure();
+    this.db.prepare("DELETE FROM organizer_chains WHERE id = ?").run(id);
+  }
+
+  async claimActiveChain(id: string, chainId: string, sequence: number, owner: string, leaseMs: number): Promise<boolean> {
+    const chain = await this.getActiveChain(id);
+    if (!chain || chain.chainId !== chainId || chain.sequence !== sequence) return false;
+    if (chain.sliceOwner && (chain.sliceExpires ?? 0) > Date.now()) return false;
+    await this.putActiveChain({ ...chain, sliceOwner: owner, sliceExpires: Date.now() + leaseMs });
+    return true;
+  }
+
+  async handoffActiveChain(id: string, chainId: string, sequence: number, owner: string): Promise<boolean> {
+    const chain = await this.getActiveChain(id);
+    if (!chain || chain.chainId !== chainId || chain.sequence !== sequence || chain.sliceOwner !== owner) return false;
+    await this.putActiveChain({ ...chain, sequence: sequence + 1, sliceOwner: undefined, sliceExpires: undefined });
+    return true;
   }
 
   async tryLock(key: string, owner: string, ttlMs: number): Promise<boolean> {

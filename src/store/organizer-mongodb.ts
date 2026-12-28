@@ -21,6 +21,7 @@ export class MongoOrganizerStorage implements OrganizerStorage {
     await this.db.collection("organizer_backlog").createIndex({ id: 1 }, { unique: true });
     await this.db.collection("organizer_backlog").createIndex({ enqueuedAt: 1, id: 1 });
     await this.db.collection("organizer_failed").createIndex({ id: 1 }, { unique: true });
+    await this.db.collection("organizer_chains").createIndex({ id: 1 }, { unique: true });
     await this.db.collection("organizer_runs").createIndex({ id: 1 }, { unique: true });
     await this.db.collection("organizer_cache").createIndex({ key: 1 }, { unique: true });
   }
@@ -154,6 +155,45 @@ export class MongoOrganizerStorage implements OrganizerStorage {
 
   async listRuns(): Promise<ReprocessRun[]> {
     return this.db.collection<ReprocessRun>("organizer_runs").find({}, { projection: { _id: 0 } }).toArray();
+  }
+
+  async putActiveChain(chain: import("./organizer-types.js").ActiveChain): Promise<void> {
+    await this.ensure();
+    await this.db.collection("organizer_chains").updateOne({ id: chain.id }, { $set: chain }, { upsert: true });
+  }
+
+  async getActiveChain(id: string): Promise<import("./organizer-types.js").ActiveChain | null> {
+    return this.db.collection<import("./organizer-types.js").ActiveChain>("organizer_chains").findOne({ id }, { projection: { _id: 0 } });
+  }
+
+  async listActiveChains(): Promise<import("./organizer-types.js").ActiveChain[]> {
+    return this.db.collection<import("./organizer-types.js").ActiveChain>("organizer_chains").find({}, { projection: { _id: 0 } }).toArray();
+  }
+
+  async removeActiveChain(id: string): Promise<void> {
+    await this.db.collection("organizer_chains").deleteOne({ id });
+  }
+
+  async claimActiveChain(id: string, chainId: string, sequence: number, owner: string, leaseMs: number): Promise<boolean> {
+    const now = Date.now();
+    const result = await this.db.collection("organizer_chains").updateOne(
+      {
+        id,
+        chainId,
+        sequence,
+        $or: [{ sliceOwner: { $exists: false } }, { sliceExpires: { $lt: now } }],
+      },
+      { $set: { sliceOwner: owner, sliceExpires: now + leaseMs } },
+    );
+    return result.modifiedCount === 1;
+  }
+
+  async handoffActiveChain(id: string, chainId: string, sequence: number, owner: string): Promise<boolean> {
+    const result = await this.db.collection("organizer_chains").updateOne(
+      { id, chainId, sequence, sliceOwner: owner },
+      { $set: { sequence: sequence + 1 }, $unset: { sliceOwner: "", sliceExpires: "" } },
+    );
+    return result.modifiedCount === 1;
   }
 
   async tryLock(key: string, owner: string, ttlMs: number): Promise<boolean> {

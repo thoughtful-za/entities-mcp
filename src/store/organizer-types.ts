@@ -61,6 +61,18 @@ export interface ReprocessRun {
   shadow?: unknown;
 }
 
+export interface ActiveChain {
+  id: string;
+  chainId: string;
+  sequence: number;
+  kind: "backfill" | "reprocess";
+  runId?: string;
+  concurrency?: number;
+  fresh?: boolean;
+  sliceOwner?: string;
+  sliceExpires?: number;
+}
+
 export interface OrganizerStorage {
   ensure(): Promise<void>;
   putIdentifiers(originalId: string, entityId: string, entries: Array<{ kind: string; value: string }>): Promise<void>;
@@ -89,6 +101,12 @@ export interface OrganizerStorage {
   putRun(run: ReprocessRun): Promise<void>;
   getRun(id: string): Promise<ReprocessRun | null>;
   listRuns(): Promise<ReprocessRun[]>;
+  putActiveChain(chain: ActiveChain): Promise<void>;
+  getActiveChain(id: string): Promise<ActiveChain | null>;
+  listActiveChains(): Promise<ActiveChain[]>;
+  removeActiveChain(id: string): Promise<void>;
+  claimActiveChain(id: string, chainId: string, sequence: number, owner: string, leaseMs: number): Promise<boolean>;
+  handoffActiveChain(id: string, chainId: string, sequence: number, owner: string): Promise<boolean>;
   tryLock(key: string, owner: string, ttlMs: number): Promise<boolean>;
   unlock(key: string, owner: string): Promise<void>;
   tryClaimDrainWake(ttlMs: number): Promise<boolean>;

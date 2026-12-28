@@ -218,6 +218,7 @@ async function runCli(
         const run = await store.organizerStore?.getRun(runId);
         if (!run) throw new Error(`Run ${runId} was not found`);
         await store.organizerStore?.putRun({ ...run, state: "paused", updatedAt: new Date().toISOString() });
+        await store.organizerStore?.removeActiveChain(`reprocess#${runId}`);
         console.log(`Paused run ${runId}`);
         return;
       }
@@ -239,6 +240,7 @@ async function runCli(
         const run = await store.organizerStore?.getRun(runId);
         if (!run) throw new Error(`Run ${runId} was not found`);
         await store.organizerStore?.putRun({ ...run, state: "cancelled", updatedAt: new Date().toISOString() });
+        await store.organizerStore?.removeActiveChain(`reprocess#${runId}`);
         console.log(`Cancelled run ${runId}`);
         return;
       }

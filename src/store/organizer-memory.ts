@@ -22,6 +22,7 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
   private skills = new Map<string, string>();
   private shares = new Map<string, number>();
   private unmerged = new Set<string>();
+  private chains = new Map<string, import("./organizer-types.js").ActiveChain>();
 
   async ensure(): Promise<void> {}
 
@@ -164,6 +165,38 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
 
   async listRuns(): Promise<ReprocessRun[]> {
     return [...this.runs.values()].map((run) => structuredClone(run));
+  }
+
+  async putActiveChain(chain: import("./organizer-types.js").ActiveChain): Promise<void> {
+    this.chains.set(chain.id, { ...chain });
+  }
+
+  async getActiveChain(id: string): Promise<import("./organizer-types.js").ActiveChain | null> {
+    const chain = this.chains.get(id);
+    return chain ? { ...chain } : null;
+  }
+
+  async listActiveChains(): Promise<import("./organizer-types.js").ActiveChain[]> {
+    return [...this.chains.values()].map((chain) => ({ ...chain }));
+  }
+
+  async removeActiveChain(id: string): Promise<void> {
+    this.chains.delete(id);
+  }
+
+  async claimActiveChain(id: string, chainId: string, sequence: number, owner: string, leaseMs: number): Promise<boolean> {
+    const chain = this.chains.get(id);
+    if (!chain || chain.chainId !== chainId || chain.sequence !== sequence) return false;
+    if (chain.sliceOwner && (chain.sliceExpires ?? 0) > Date.now()) return false;
+    this.chains.set(id, { ...chain, sliceOwner: owner, sliceExpires: Date.now() + leaseMs });
+    return true;
+  }
+
+  async handoffActiveChain(id: string, chainId: string, sequence: number, owner: string): Promise<boolean> {
+    const chain = this.chains.get(id);
+    if (!chain || chain.chainId !== chainId || chain.sequence !== sequence || chain.sliceOwner !== owner) return false;
+    this.chains.set(id, { ...chain, sequence: sequence + 1, sliceOwner: undefined, sliceExpires: undefined });
+    return true;
   }
 
   async tryLock(key: string, owner: string, ttlMs: number): Promise<boolean> {

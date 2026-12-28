@@ -12,6 +12,7 @@ import { extractRecord, identifierEntries } from "../src/organizer/extract.ts";
 import { hashContent } from "../src/organizer/hash.ts";
 import { createOrganizer } from "../src/organizer/index.ts";
 import { applyRun, rollbackRun, startReprocess } from "../src/organizer/reprocess.ts";
+import { restartStalledChains, runReprocessSlice } from "../src/worker.ts";
 import { identicalContentKey } from "../src/organizer/text.ts";
 import { CompositeStore } from "../src/store/facade.ts";
 import { DynamoRecords, DynamoRegistry } from "../src/store/dynamodb.ts";
@@ -191,10 +192,33 @@ class LimitDynamo {
       const names = (input.ExpressionAttributeNames as Record<string, string> | undefined) ?? {};
       const expression = String(input.UpdateExpression ?? "");
       const resolve = (token: string) => (token.startsWith("#") ? names[token] ?? token.slice(1) : token);
+      const condition = String(input.ConditionExpression ?? "");
+      if (condition.includes("chainId")) {
+        const chainOk = !condition.includes("chainId") || item.chainId === values[":chainId"];
+        const sequenceOk = !condition.includes("sequence") || item.sequence === values[":sequence"];
+        const ownerOk = !condition.includes("sliceOwner = :owner") || item.sliceOwner === values[":owner"];
+        const free = !condition.includes("attribute_not_exists(sliceOwner)") || item.sliceOwner === undefined || Number(item.sliceExpires ?? 0) < Number(values[":now"] ?? 0);
+        if (!table.get(id) || !chainOk || !sequenceOk || !ownerOk || !free) {
+          const error = new Error("The conditional request failed");
+          error.name = "ConditionalCheckFailedException";
+          throw error;
+        }
+      }
       const addMatch = expression.match(/ADD\s+(.+)$/i);
       if (addMatch) {
         const parts = addMatch[1]!.trim().split(/\s+/);
         item[resolve(parts[0] ?? "")] = Number(item[resolve(parts[0] ?? "")] ?? 0) + Number(values[parts[1] ?? ""] ?? 0);
+      }
+      const setMatch = expression.match(/SET\s+(.+?)(?:\s+REMOVE\s+|$)/i);
+      if (setMatch) {
+        for (const assignment of setMatch[1]!.split(",")) {
+          const [left, right] = assignment.trim().split(/\s*=\s*/);
+          if (left && right) item[resolve(left)] = values[right] ?? right;
+        }
+      }
+      const removeMatch = expression.match(/REMOVE\s+(.+)$/i);
+      if (removeMatch) {
+        for (const name of removeMatch[1]!.split(",")) delete item[name.trim()];
       }
       this.assertItem(item);
       table.set(id, item);
@@ -985,6 +1009,97 @@ describe("dynamodb organizer limits", () => {
       const expected = record?.mergedInto || record?.id;
       assert.ok(hits.some((hit) => hit.originalId === record?.id && hit.entityId === expected));
     }
+    await store.close();
+  });
+
+  it("restarts a stalled reprocess chain and ignores a duplicate slice on DynamoDB", async () => {
+    const fake = new LimitDynamo();
+    const store = new CompositeStore(
+      new DynamoRegistry(fake.asDoc(), "entities-registry"),
+      new DynamoRecords(fake.asClient(), fake.asDoc(), "entities"),
+      new MemorySearch(),
+    );
+    store.organizerStore = new DynamoOrganizerStorage(fake.asDoc(), "wise-entities-organizer");
+    await store.createType({ name: "people", description: "A person" });
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 50 }))!;
+    const now = new Date().toISOString();
+    await store.storeBatch({
+      typeName: "people",
+      records: [
+        {
+          id: "dyn-1",
+          type: "people",
+          content: { name: "Dyn One", mobile: "082 555 0701" },
+          contentKind: "json",
+          searchText: "dyn one",
+          createdAt: now,
+          updatedAt: now,
+          fedAt: now,
+          createdBy: "tester",
+          updatedBy: "tester",
+        },
+        {
+          id: "dyn-2",
+          type: "people",
+          content: { name: "Dyn Two", mobile: "082 555 0702" },
+          contentKind: "json",
+          searchText: "dyn two",
+          createdAt: now,
+          updatedAt: now,
+          fedAt: now,
+          createdBy: "tester",
+          updatedBy: "tester",
+        },
+      ],
+    });
+    const run = await startReprocess(organizer, store, { ids: ["dyn-1", "dyn-2"] }, { dryRun: true, background: true });
+    const invoked: number[] = [];
+    organizer.enqueueReprocess = async (_runId, _ids, _worker, _chainId, sequence) => {
+      invoked.push(sequence ?? -1);
+    };
+    let budget = 0;
+    await runReprocessSlice(organizer, store, run.id, {
+      sequence: 0,
+      remainingTimeMs: () => {
+        budget += 1;
+        return budget <= 2 ? 60000 : 0;
+      },
+      minRemainingMs: 20000,
+    });
+    assert.deepEqual(invoked, [1]);
+    await runReprocessSlice(organizer, store, run.id, { sequence: 0 });
+    assert.deepEqual(invoked, [1]);
+    assert.equal((await store.organizerStore.getRun(run.id))?.progress.done, 1);
+
+    const chain = await store.organizerStore.getActiveChain(`reprocess#${run.id}`);
+    assert.ok(chain);
+    await store.organizerStore.putActiveChain({ ...chain!, sliceOwner: "crashed", sliceExpires: Date.now() - 1000 });
+    const restarted: number[] = [];
+    organizer.enqueueReprocess = async (_runId, _ids, _worker, _chainId, sequence) => {
+      restarted.push(sequence ?? -1);
+    };
+    assert.equal(await restartStalledChains(organizer, store), 1);
+    assert.deepEqual(restarted, [1]);
+    await store.close();
+  });
+
+  it("does not start a remote backfill from foreground progress on DynamoDB", async () => {
+    const fake = new LimitDynamo();
+    const store = new CompositeStore(
+      new DynamoRegistry(fake.asDoc(), "entities-registry"),
+      new DynamoRecords(fake.asClient(), fake.asDoc(), "entities"),
+      new MemorySearch(),
+    );
+    store.organizerStore = new DynamoOrganizerStorage(fake.asDoc(), "wise-entities-organizer");
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 20 }))!;
+    await store.organizerStore.putCache("backfill:progress", { done: 12, complete: false, typeName: "people" });
+    let invoked = 0;
+    organizer.enqueueBackfill = async () => {
+      invoked += 1;
+    };
+    assert.equal(await restartStalledChains(organizer, store), 0);
+    assert.equal(invoked, 0);
+    assert.equal((await store.organizerStore.listActiveChains()).length, 0);
     await store.close();
   });
 });

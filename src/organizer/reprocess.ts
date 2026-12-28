@@ -299,7 +299,14 @@ export async function applyRun(
 ): Promise<ReprocessRun> {
   const run = await store.organizerStore?.getRun(runId);
   if (!run) throw new Error(`Run ${runId} was not found`);
-  await store.organizerStore?.putRun({ ...run, state: "applying", mode: "apply", cursor: "0", updatedAt: new Date().toISOString() });
+  await store.organizerStore?.putRun({
+    ...run,
+    state: "applying",
+    mode: "apply",
+    cursor: "0",
+    progress: { total: run.progress.total, done: 0, modelCalls: 0 },
+    updatedAt: new Date().toISOString(),
+  });
   if (options.background) {
     const ids = run.snapshotIds ?? Object.keys(await loadSnapshot(store, run));
     await engine.enqueueReprocess(runId, ids);
