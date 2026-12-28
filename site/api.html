@@ -197,10 +197,10 @@ ent_replace_with_issued_key
       "model": null,
       "merged_into": null,
       "merged_from": [],
-      "fed_at": "2026-12-28T01:09:11.734Z",
+      "fed_at": "2026-12-28T01:19:46.576Z",
       "observed_at": null,
-      "created_at": "2026-12-28T01:09:11.734Z",
-      "updated_at": "2026-12-28T01:09:11.734Z",
+      "created_at": "2026-12-28T01:19:46.576Z",
+      "updated_at": "2026-12-28T01:19:46.576Z",
       "created_by": "docs-agent",
       "updated_by": "docs-agent"
     }
@@ -209,7 +209,9 @@ ent_replace_with_issued_key
     {
       "name": "organization",
       "description": "A company, team, or other group",
-      "aliases": [],
+      "aliases": [
+        "org"
+      ],
       "count": 0
     },
     {
@@ -219,6 +221,12 @@ ent_replace_with_issued_key
         "person"
       ],
       "count": 1
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 0
     }
   ]
 }</code></pre></div>
@@ -319,11 +327,196 @@ ent_replace_with_issued_key
             <div class="code-block"><button type="button" class="copy-button" aria-label="Copy list page cursor">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
   "status": "ok",
   "type": "people",
-  "record_ids": [
-    "jonas-pell",
-    "mira-chen"
+  "records": [
+    {
+      "id": "jonas-pell",
+      "type": "people",
+      "summary": "{\"name\":\"Jonas Pell\",\"role\":\"glassblower\",\"mobile\":\"082 555 0192\",\"workshop\":\"Northwind Atelier\"}",
+      "facts": [
+        {
+          "key": "full_name",
+          "value": "Jonas Pell",
+          "observed_at": "2026-03-18T14:02:00.000Z",
+          "source_id": "jonas-pell"
+        },
+        {
+          "key": "job_title",
+          "value": "glassblower",
+          "observed_at": "2026-03-18T14:02:00.000Z",
+          "source_id": "jonas-pell"
+        },
+        {
+          "key": "mobile",
+          "value": "082 555 0192",
+          "observed_at": "2026-03-18T14:02:00.000Z",
+          "source_id": "jonas-pell"
+        },
+        {
+          "key": "workshop",
+          "value": "Northwind Atelier",
+          "observed_at": "2026-03-18T14:02:00.000Z",
+          "source_id": "jonas-pell"
+        },
+        {
+          "key": "phone",
+          "value": "082 555 0192",
+          "observed_at": "2026-03-18T14:02:00.000Z",
+          "source_id": "jonas-pell"
+        }
+      ],
+      "fact_history": [],
+      "related": [],
+      "type_check": {
+        "ok": true,
+        "reason": "Current type is acceptable"
+      },
+      "content": {
+        "name": "Jonas Pell",
+        "role": "glassblower",
+        "mobile": "082 555 0192",
+        "workshop": "Northwind Atelier"
+      },
+      "original_content": {
+        "name": "Jonas Pell",
+        "role": "glassblower",
+        "mobile": "082 555 0192",
+        "workshop": "Northwind Atelier"
+      },
+      "content_kind": "json",
+      "organization_status": "organized",
+      "organized_at": "2026-12-28T01:08:49.960Z",
+      "model": "fake-organizer",
+      "merged_into": null,
+      "merged_from": [],
+      "fed_at": "2026-12-28T01:08:49.946Z",
+      "observed_at": "2026-03-18T14:02:00.000Z",
+      "created_at": "2026-12-28T01:08:49.946Z",
+      "updated_at": "2026-12-28T01:08:49.946Z",
+      "created_by": "docs-agent",
+      "updated_by": "docs-agent"
+    },
+    {
+      "id": "mira-chen",
+      "type": "people",
+      "summary": "Mira Chen, cartographer, 082 555 0148, Keeps the harbor charts in the west loft.",
+      "facts": [
+        {
+          "key": "full_name",
+          "value": "Mira Chen",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "job_title",
+          "value": "cartographer",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "mobile",
+          "value": "082 555 0148",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "note",
+          "value": "Keeps the harbor charts in the west loft.",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "phone",
+          "value": "082 555 0148",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "workshop",
+          "value": "Northwind Atelier",
+          "observed_at": "2026-03-12T09:15:00.000Z",
+          "source_id": "mira-chen"
+        }
+      ],
+      "fact_history": [
+        {
+          "key": "full_name",
+          "value": "Mira Chen",
+          "observed_at": "2026-03-12T09:15:00.000Z",
+          "source_id": "mira-chen"
+        },
+        {
+          "key": "job_title",
+          "value": "cartographer",
+          "observed_at": "2026-03-12T09:15:00.000Z",
+          "source_id": "mira-chen"
+        }
+      ],
+      "related": [],
+      "type_check": {
+        "ok": true,
+        "reason": "Current type is acceptable"
+      },
+      "content": {
+        "name": "Mira Chen",
+        "role": "cartographer",
+        "mobile": "082 555 0148",
+        "workshop": "Northwind Atelier"
+      },
+      "original_content": {
+        "name": "Mira Chen",
+        "role": "cartographer",
+        "mobile": "082 555 0148",
+        "workshop": "Northwind Atelier"
+      },
+      "content_kind": "json",
+      "organization_status": "merged",
+      "organized_at": "2026-12-28T01:08:49.963Z",
+      "model": "fake-organizer",
+      "merged_into": "mira-chen-note",
+      "merged_from": [],
+      "fed_at": "2026-12-28T01:08:49.943Z",
+      "observed_at": "2026-03-12T09:15:00.000Z",
+      "created_at": "2026-12-28T01:08:49.943Z",
+      "updated_at": "2026-12-28T01:08:49.943Z",
+      "created_by": "docs-agent",
+      "updated_by": "docs-agent"
+    }
   ],
-  "next_cursor": "eyJpZCI6Im1pcmEtY2hlbiJ9"
+  "next_cursor": "eyJpZCI6Im1pcmEtY2hlbiJ9",
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 1
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 1
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
 }</code></pre></div>
             <p>The next page uses that cursor:</p>
             <div class="code-block"><button type="button" class="copy-button" aria-label="Copy list next page">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS "https://mcp.example.com/v1/records?type=people&amp;limit=2&amp;cursor=eyJpZCI6Im1pcmEtY2hlbiJ9" \
@@ -331,16 +524,138 @@ ent_replace_with_issued_key
 </code></pre></div>
             <div class="code-block"><button type="button" class="copy-button" aria-label="Copy list page 2">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
   "status": "ok",
-  "record_ids": [
-    "mira-chen-note"
+  "type": "people",
+  "records": [
+    {
+      "id": "mira-chen-note",
+      "type": "people",
+      "summary": "Mira Chen, cartographer, 082 555 0148, Keeps the harbor charts in the west loft.",
+      "facts": [
+        {
+          "key": "full_name",
+          "value": "Mira Chen",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "job_title",
+          "value": "cartographer",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "mobile",
+          "value": "082 555 0148",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "note",
+          "value": "Keeps the harbor charts in the west loft.",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "phone",
+          "value": "082 555 0148",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "workshop",
+          "value": "Northwind Atelier",
+          "observed_at": "2026-03-12T09:15:00.000Z",
+          "source_id": "mira-chen"
+        }
+      ],
+      "fact_history": [
+        {
+          "key": "full_name",
+          "value": "Mira Chen",
+          "observed_at": "2026-03-12T09:15:00.000Z",
+          "source_id": "mira-chen"
+        },
+        {
+          "key": "job_title",
+          "value": "cartographer",
+          "observed_at": "2026-03-12T09:15:00.000Z",
+          "source_id": "mira-chen"
+        }
+      ],
+      "related": [],
+      "type_check": {
+        "ok": true,
+        "reason": "Current type is acceptable"
+      },
+      "content": {
+        "name": "Mira Chen",
+        "role": "cartographer",
+        "mobile": "082 555 0148",
+        "note": "Keeps the harbor charts in the west loft."
+      },
+      "original_content": {
+        "name": "Mira Chen",
+        "role": "cartographer",
+        "mobile": "082 555 0148",
+        "note": "Keeps the harbor charts in the west loft."
+      },
+      "content_kind": "json",
+      "organization_status": "organized",
+      "organized_at": "2026-12-28T01:08:49.963Z",
+      "model": "fake-organizer",
+      "merged_into": null,
+      "merged_from": [
+        "mira-chen"
+      ],
+      "fed_at": "2026-12-28T01:08:49.946Z",
+      "observed_at": "2026-04-02T11:40:00.000Z",
+      "created_at": "2026-12-28T01:08:49.946Z",
+      "updated_at": "2026-12-28T01:08:49.946Z",
+      "created_by": "docs-agent",
+      "updated_by": "docs-agent"
+    }
   ],
-  "next_cursor": null
+  "next_cursor": null,
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 1
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 1
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
 }</code></pre></div>
           </section>
 
           <section id="negotiation">
             <h2>Type negotiation</h2>
-            <p>The server normalizes type names: Unicode NFKC, trim, lowercase, and spaces or underscores become hyphens. A valid normalized name matches <code>^[a-z0-9][a-z0-9-](0, 62)$</code>. A write may use a type name or an alias. The stored record always uses the canonical type name.</p>
+            <p>The server normalizes type names: Unicode NFKC, trim, lowercase, and spaces or underscores become hyphens. A valid normalized name matches <code>^[a-z0-9][a-z0-9-]{0,62}$</code>. A write may use a type name or an alias. The stored record always uses the canonical type name.</p>
             <p>If a write uses an unknown type and <code>create_type</code> is not true, nothing is stored. The JSON API returns HTTP 409 with code <code>type_negotiation_required</code>. The MCP tool <code>store_entities</code> returns a successful tool result with the same negotiation payload.</p>
             <div class="code-block"><button type="button" class="copy-button" aria-label="Copy type negotiation response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
   "error": {
@@ -958,6 +1273,163 @@ ent_replace_with_issued_key
       "description": "A product, service, or offering",
       "aliases": [],
       "count": 0
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  <p>Later examples use two more records. Store the workshop, then the lantern:</p>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy store northwind-atelier request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/records \
+  -H "Authorization: Bearer ent_replace_with_issued_key" \
+  -H "content-type: application/json" \
+  -d '{"type":"organization","id":"northwind-atelier","content":{"name":"Northwind Atelier","city":"Lumen Harbor","landline":"021 555 0100"}}'
+</code></pre></div>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy store northwind-atelier response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "stored",
+  "stored": true,
+  "type": "organization",
+  "count": 1,
+  "records": [
+    {
+      "id": "northwind-atelier",
+      "type": "organization",
+      "summary": null,
+      "facts": [],
+      "fact_history": [],
+      "related": [],
+      "type_check": null,
+      "content": {
+        "name": "Northwind Atelier",
+        "city": "Lumen Harbor",
+        "landline": "021 555 0100"
+      },
+      "original_content": {
+        "name": "Northwind Atelier",
+        "city": "Lumen Harbor",
+        "landline": "021 555 0100"
+      },
+      "content_kind": "json",
+      "organization_status": "off",
+      "organized_at": null,
+      "model": null,
+      "merged_into": null,
+      "merged_from": [],
+      "fed_at": "2026-12-28T01:08:49.948Z",
+      "observed_at": null,
+      "created_at": "2026-12-28T01:08:49.948Z",
+      "updated_at": "2026-12-28T01:08:49.948Z",
+      "created_by": "docs-agent",
+      "updated_by": "docs-agent"
+    }
+  ],
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 1
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 0
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy store harbor-lantern request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/records \
+  -H "Authorization: Bearer ent_replace_with_issued_key" \
+  -H "content-type: application/json" \
+  -d '{"type":"product","id":"harbor-lantern","content":{"name":"Harbor lantern","maker":"Northwind Atelier","finish":"sea-glass blue"}}'
+</code></pre></div>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy store harbor-lantern response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "stored",
+  "stored": true,
+  "type": "product",
+  "count": 1,
+  "records": [
+    {
+      "id": "harbor-lantern",
+      "type": "product",
+      "summary": null,
+      "facts": [],
+      "fact_history": [],
+      "related": [],
+      "type_check": null,
+      "content": {
+        "name": "Harbor lantern",
+        "maker": "Northwind Atelier",
+        "finish": "sea-glass blue"
+      },
+      "original_content": {
+        "name": "Harbor lantern",
+        "maker": "Northwind Atelier",
+        "finish": "sea-glass blue"
+      },
+      "content_kind": "json",
+      "organization_status": "off",
+      "organized_at": null,
+      "model": null,
+      "merged_into": null,
+      "merged_from": [],
+      "fed_at": "2026-12-28T01:08:49.951Z",
+      "observed_at": null,
+      "created_at": "2026-12-28T01:08:49.951Z",
+      "updated_at": "2026-12-28T01:08:49.951Z",
+      "created_by": "docs-agent",
+      "updated_by": "docs-agent"
+    }
+  ],
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 1
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 1
     },
     {
       "name": "ship",

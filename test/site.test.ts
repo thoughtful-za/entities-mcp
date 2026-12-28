@@ -110,6 +110,12 @@ describe("public site", () => {
     assert.match(apiHtml, /href="\/api.html"/);
     assert.match(readme, /site\/api\.html/);
     assert.match(apiDocs, /site\/api\.html/);
+    assert.match(apiHtml, /\^\[a-z0-9\]\[a-z0-9-\]\{0,62\}\$/);
+    assert.equal(apiHtml.includes("(0, 62)"), false);
+    assert.equal(apiHtml.includes("record_ids"), false);
+    assert.match(apiHtml, /"id": "northwind-atelier"/);
+    assert.match(apiHtml, /"id": "harbor-lantern"/);
+    assert.match(apiDocs, /\^\[a-z0-9\]\[a-z0-9-\]\{0,62\}\$/);
     for (const text of [html, apiHtml, markdown, llms, robots, readme, apiDocs]) {
       assert.equal(/[\u2013\u2014]/.test(text), false);
     }

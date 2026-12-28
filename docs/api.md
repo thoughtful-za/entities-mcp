@@ -100,7 +100,9 @@ MCP tool failures set `isError` to true and return `{ "status": "error", "code":
 
 List and search return `next_cursor`. Pass it back as `cursor`. Stop when it is null. A time-filtered page can be short or empty while `next_cursor` is still present.
 
-If a write uses an unknown type and `create_type` is not true, nothing is stored. The API returns HTTP 409 with `type_negotiation_required` and the current type list.
+The server normalizes type names. A valid normalized name matches `^[a-z0-9][a-z0-9-]{0,62}$`. If a write uses an unknown type and `create_type` is not true, nothing is stored. The API returns HTTP 409 with `type_negotiation_required` and the current type list.
+
+List responses include `type`, `records`, `next_cursor`, and `types`. The records are full record objects, not id lists.
 
 The server always sets `fed_at`. Clients may send `observed_at`. Time filters use observed-at, or fed-in time when observed-at is absent.
 
@@ -131,7 +133,7 @@ The server always sets `fed_at`. Clients may send `observed_at`. Time filters us
 | POST | `/v1/search` | Search records with a JSON body |
 | POST | `/v1/ask` | Ask across matching records |
 
-`POST /v1/records` accepts either a single record (`content`, optional `id` and `observed_at`) or `records` for a batch. Batch writes stay atomic with the type decision.
+`POST /v1/records` accepts either a single record (`content`, optional `id` and `observed_at`) or `records` for a batch. Batch writes stay atomic with the type decision. The public page stores `mira-chen`, `jonas-pell`, `mira-chen-note`, `northwind-atelier`, and `harbor-lantern` before later examples read or delete those ids.
 
 ## MCP tools
 
