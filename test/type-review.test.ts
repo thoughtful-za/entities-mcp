@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { loadConfig } from "../src/config.ts";
+import { deterministicRenameCheck } from "../src/type-checks.ts";
+import { MemoryStore } from "../src/store/memory.ts";
+import { SqliteStore } from "../src/store/sqlite.ts";
 import { TypeReviewService } from "../src/type-review.ts";
+import type { TypeRequest } from "../src/types.ts";
 import { callTool, startTestServer, type TestServer } from "./helpers.ts";
 
 async function api(
@@ -33,7 +43,7 @@ describe("type request review", () => {
   });
 
   it("keeps a proposed type pending and creates no storage until approval", async () => {
-    server = await startTestServer({ config: { typeReviewPeriodMs: 120 } });
+    server = await startTestServer({ organizer: true, config: { typeReviewPeriodMs: 120 } });
     const created = await callTool(server.url, server.token, "create_type", {
       name: "vessel",
       description: "A ship or boat used on water",
@@ -136,7 +146,7 @@ describe("type request review", () => {
   });
 
   it("finalizes a due request only once under concurrency", async () => {
-    server = await startTestServer({ config: { typeReviewPeriodMs: 40 } });
+    server = await startTestServer({ organizer: true, config: { typeReviewPeriodMs: 40 } });
     const created = await callTool(server.url, server.token, "create_type", {
       name: "vessel",
       description: "A ship or boat used on water",
@@ -267,5 +277,170 @@ describe("type request review", () => {
     const got = await api(server, `/v1/type-requests/${id}`, { token: server.token });
     assert.equal(got.status, 200);
     assert.equal((got.body as { request: { name: string } }).request.name, "vessel");
+  });
+
+  it("does not approve a due create request without a model review", async () => {
+    server = await startTestServer({ config: { typeReviewPeriodMs: 40 } });
+    const created = await callTool(server.url, server.token, "create_type", {
+      name: "vessel",
+      description: "A ship or boat used on water",
+    });
+    const id = (created.parsed as { request: { id: string } }).request.id;
+    await sleep(80);
+    const review = new TypeReviewService(server.runtime.store, server.runtime.config);
+    await review.finalizeDue();
+    const got = await callTool(server.url, server.token, "get_type_request", { id });
+    assert.equal((got.parsed as { request: { state: string } }).request.state, "pending");
+    assert.equal(await server.runtime.store.getType("vessel"), null);
+
+    const approved = await review.operatorApprove(id);
+    assert.equal(approved.state, "approved");
+    assert.ok(await server.runtime.store.getType("vessel"));
+  });
+
+  it("lists type requests without finalizing a due request", async () => {
+    server = await startTestServer({ config: { typeReviewPeriodMs: 40 } });
+    const created = await api(server, "/v1/types", {
+      method: "POST",
+      token: server.token,
+      body: { name: "vessel", description: "A ship or boat used on water" },
+    });
+    const id = (created.body as { request: { id: string } }).request.id;
+    await sleep(80);
+    const listed = await api(server, "/v1/type-requests?state=pending", { token: server.token });
+    assert.equal(listed.status, 200);
+    assert.equal(
+      (listed.body as { requests: Array<{ id: string; state: string }> }).requests.find((request) => request.id === id)?.state,
+      "pending",
+    );
+    const mcpListed = await callTool(server.url, server.token, "list_type_requests", { state: "pending" });
+    assert.equal(
+      (mcpListed.parsed as { requests: Array<{ id: string; state: string }> }).requests.find((request) => request.id === id)?.state,
+      "pending",
+    );
+    assert.equal((await server.runtime.store.getTypeRequest(id))?.state, "pending");
+    assert.equal(await server.runtime.store.getType("vessel"), null);
+  });
+
+  it("accepts a rename reason up to TYPE_REVIEW_MAX_DESCRIPTION and rejects a longer one", async () => {
+    server = await startTestServer({ config: { typeReviewPeriodMs: 5000, typeReviewMaxDescription: 80 } });
+    await server.runtime.store.createType({ name: "peple", description: "A misspelled person type" });
+    const tooLong = await callTool(server.url, server.token, "rename_type", {
+      from: "peple",
+      to: "crew",
+      reason: `${"The current name is misspelled and misleading. ".repeat(3)}`,
+    });
+    assert.equal(tooLong.result?.isError, true);
+    assert.equal((tooLong.parsed as { code: string }).code, "invalid_description");
+
+    const allowed = "The current stored name is a misspelling of the crew type";
+    assert.ok(allowed.length <= 80);
+    const pending = await callTool(server.url, server.token, "rename_type", {
+      from: "peple",
+      to: "crew",
+      reason: allowed,
+    });
+    assert.equal((pending.parsed as { status: string }).status, "pending");
+  });
+
+  it("accepts a rename reason longer than 500 when TYPE_REVIEW_MAX_DESCRIPTION is higher", async () => {
+    const store = new MemoryStore();
+    await store.createType({ name: "peple", description: "A misspelled person type" });
+    const config = loadConfig({ store: "memory", typeReviewPeriodMs: 5000, typeReviewMaxDescription: 800 });
+    const review = new TypeReviewService(store, config);
+    const reason = `The current name is misspelled and misleading because ${"detail ".repeat(80)}`.trim();
+    assert.ok(reason.length > 500);
+    assert.ok(reason.length <= 800);
+    const request = await review.submitRename({ from: "peple", to: "crew", reason, client: "tester" });
+    assert.equal(request.state, "pending");
+    assert.equal(request.reason, reason);
+    await store.close();
+  });
+});
+
+describe("rename reason length", () => {
+  it("uses the configured maximum instead of a hardcoded 500", () => {
+    const types = [{ name: "peple", description: "A misspelled person type", aliases: [], count: 0 }];
+    const longReason = `The current name is misspelled and misleading because ${"detail ".repeat(80)}`.trim();
+    assert.ok(longReason.length > 500);
+    assert.equal(
+      deterministicRenameCheck({ from: "peple", to: "crew", reason: longReason, types, maxReason: 800 }),
+      null,
+    );
+    assert.equal(
+      deterministicRenameCheck({ from: "peple", to: "crew", reason: longReason, types, maxReason: 500 })?.code,
+      "invalid_description",
+    );
+  });
+});
+
+function dueCreateRequest(id: string): TypeRequest {
+  const now = new Date().toISOString();
+  return {
+    id,
+    kind: "create",
+    state: "pending",
+    name: "vessel",
+    fromName: null,
+    description: "A ship or boat used on water",
+    aliases: [],
+    reason: null,
+    requestedBy: "tester",
+    createdAt: now,
+    reviewEndsAt: now,
+    finalizedAt: null,
+    rejectCode: null,
+    rejectReason: null,
+    suggestedType: null,
+    reviewAttempts: 0,
+    recordCount: null,
+    finalizeOwner: null,
+    finalizeExpires: null,
+  };
+}
+
+function runCli(args: string[], env: NodeJS.ProcessEnv) {
+  const merged = { ...process.env, ...env };
+  delete merged.ORGANIZER_PROVIDER;
+  delete merged.AWS_LAMBDA_FUNCTION_NAME;
+  delete merged.ORGANIZER_WORKER_FUNCTION;
+  return spawnSync(join(fileURLToPath(new URL("..", import.meta.url)), "node_modules/.bin/tsx"), ["src/cli.ts", ...args], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    env: merged,
+    encoding: "utf8",
+  });
+}
+
+describe("operator CLI type request reads", () => {
+  it("does not finalize a due create request when listing or using other read-only commands", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "entities-mcp-type-cli-"));
+    const sqlitePath = join(dir, "cli.db");
+    const env = {
+      STORE: "sqlite",
+      SQLITE_PATH: sqlitePath,
+      LOG_LEVEL: "error",
+    };
+    const store = new SqliteStore(sqlitePath);
+    await store.putTypeRequest(dueCreateRequest("due-create-1"));
+    await store.close();
+
+    const listed = runCli(["types", "requests", "list"], env);
+    assert.equal(listed.status, 0, listed.stderr);
+    assert.match(listed.stdout, /due-create-1\tcreate\tpending\tvessel/);
+
+    for (const args of [
+      ["types", "list"],
+      ["keys", "list"],
+      ["organizer", "skills", "list"],
+    ]) {
+      const result = runCli(args, env);
+      assert.equal(result.status, 0, `${args.join(" ")} failed: ${result.stderr}`);
+    }
+
+    const checked = new SqliteStore(sqlitePath);
+    const request = await checked.getTypeRequest("due-create-1");
+    assert.equal(request?.state, "pending");
+    assert.equal(await checked.getType("vessel"), null);
+    await checked.close();
   });
 });

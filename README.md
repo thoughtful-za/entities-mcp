@@ -306,7 +306,7 @@ Parameters:
 - `description` (string, required): meaningful description of what records of this type represent
 - `aliases` (array of strings, optional)
 
-Success: `status` is `pending`, with `request` including `id`, `name`, `description`, `aliases`, and `review_ends_at`. After the review period the request becomes `approved` or `rejected`. A rejection includes `reject_code`, `reject_reason`, and `suggested_type` when an existing type is a better fit.
+Success: `status` is `pending`, with `request` including `id`, `name`, `description`, `aliases`, and `review_ends_at`. After the review period the request becomes `approved` or `rejected` when a review model is configured. Without a model, a create request stays pending until an operator approves or rejects it. A rejection includes `reject_code`, `reject_reason`, and `suggested_type` when an existing type is a better fit.
 
 The same name submitted while a request is pending returns the existing request. A rejected name cannot be submitted again until the description changes. Each key can have a limited number of pending requests.
 
@@ -318,7 +318,7 @@ Parameters:
 
 - `id` (string, required)
 
-Response: `status` and `request`. Reading a due request finalizes it if review has not already run.
+Response: `status` and `request`. On a local server, reading a due request finalizes it if review has not already run. On AWS Lambda, reading a due request only wakes the worker. Inline finalization happens only in local runs.
 
 #### list_type_requests
 
@@ -328,7 +328,7 @@ Parameters:
 
 - `state` (string, optional): `pending`, `approved`, or `rejected`
 
-Response: `requests` and `types`.
+Response: `requests` and `types`. Listing does not finalize due requests.
 
 #### rename_type
 
@@ -508,7 +508,7 @@ npx tsx src/cli.ts types seed --name people --description "A person" --alias per
 # List types.
 npx tsx src/cli.ts types list
 
-# List, approve, or reject type requests. Operator seeding stays immediate.
+# List, approve, or reject type requests. Listing is read-only and does not finalize due requests. Operator seeding stays immediate.
 npx tsx src/cli.ts types requests list
 npx tsx src/cli.ts types requests approve --id REQUEST_ID
 npx tsx src/cli.ts types requests reject --id REQUEST_ID --reason "Not a distinct type"
