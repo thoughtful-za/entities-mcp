@@ -50,13 +50,17 @@ export interface Registry {
   consumeOrganizerBudget(day: string, limit: number): Promise<boolean>;
   hasOrganizerBudget(day: string, limit: number): Promise<boolean>;
   putTypeRequest(request: TypeRequest): Promise<void>;
-  getTypeRequest(id: string): Promise<TypeRequest | null>;
+  getTypeRequest(id: string, consistent?: boolean): Promise<TypeRequest | null>;
   listTypeRequests(filter?: TypeRequestFilter): Promise<TypeRequest[]>;
+  listPendingTypeRequests(): Promise<TypeRequest[]>;
   findPendingTypeRequestByName(name: string): Promise<TypeRequest | null>;
   findPendingRenameForType(fromName: string): Promise<TypeRequest | null>;
   countPendingTypeRequests(requestedBy: string): Promise<number>;
   findLatestRejectedTypeRequest(name: string, kind: TypeRequest["kind"]): Promise<TypeRequest | null>;
   claimTypeRequestFinalize(id: string, owner: string, leaseMs: number): Promise<boolean>;
+  completeTypeRequest(request: TypeRequest, owner: string): Promise<boolean>;
+  consumeTypeReviewBudget(day: string, limit: number): Promise<boolean>;
+  hasTypeReviewBudget(day: string, limit: number): Promise<boolean>;
   close(): Promise<void>;
 }
 

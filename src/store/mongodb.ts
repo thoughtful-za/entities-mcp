@@ -32,6 +32,7 @@ class MongoRegistry implements Registry {
     await this.typeRequests().createIndex({ id: 1 }, { unique: true });
     await this.typeRequests().createIndex({ state: 1, name: 1 });
     await this.typeRequests().createIndex({ requestedBy: 1, state: 1 });
+    await this.db.collection("registry_type_review_budget").createIndex({ day: 1 }, { unique: true });
   }
 
   async listTypes(): Promise<TypeStorageInfo[]> {
@@ -203,7 +204,7 @@ class MongoRegistry implements Registry {
     await this.typeRequests().updateOne({ id: request.id }, { $set: request }, { upsert: true });
   }
 
-  async getTypeRequest(id: string): Promise<TypeRequest | null> {
+  async getTypeRequest(id: string, _consistent?: boolean): Promise<TypeRequest | null> {
     const item = await this.typeRequests().findOne({ id }, { projection: { _id: 0 } });
     return item ? normalizeTypeRequest(item) : null;
   }
@@ -213,8 +214,12 @@ class MongoRegistry implements Registry {
     return sortTypeRequests(items.map((item) => normalizeTypeRequest(item)).filter((request) => matchesTypeRequestFilter(request, filter)));
   }
 
+  async listPendingTypeRequests(): Promise<TypeRequest[]> {
+    return this.listTypeRequests({ state: "pending" });
+  }
+
   async findPendingTypeRequestByName(name: string): Promise<TypeRequest | null> {
-    const item = await this.typeRequests().findOne({ state: "pending", name }, { projection: { _id: 0 } });
+    const item = await this.typeRequests().findOne({ state: "pending", kind: "create", name }, { projection: { _id: 0 } });
     return item ? normalizeTypeRequest(item) : null;
   }
 
@@ -247,6 +252,37 @@ class MongoRegistry implements Registry {
       { returnDocument: "after" },
     );
     return Boolean(result);
+  }
+
+  async completeTypeRequest(request: TypeRequest, owner: string): Promise<boolean> {
+    const result = await this.typeRequests().findOneAndUpdate(
+      { id: request.id, state: "pending", finalizeOwner: owner },
+      { $set: { ...request, finalizeOwner: null, finalizeExpires: null } },
+      { returnDocument: "after" },
+    );
+    return Boolean(result);
+  }
+
+  async consumeTypeReviewBudget(day: string, limit: number): Promise<boolean> {
+    const result = await this.db.collection<{ day: string; count: number }>("registry_type_review_budget").findOneAndUpdate(
+      { day, count: { $lt: limit } },
+      { $inc: { count: 1 }, $setOnInsert: { day } },
+      { upsert: true, returnDocument: "after" },
+    ).catch(() => null);
+    if (!result) {
+      const existing = await this.db.collection<{ day: string; count: number }>("registry_type_review_budget").findOne({ day });
+      if (!existing) {
+        await this.db.collection("registry_type_review_budget").insertOne({ day, count: 1 });
+        return limit >= 1;
+      }
+      return false;
+    }
+    return true;
+  }
+
+  async hasTypeReviewBudget(day: string, limit: number): Promise<boolean> {
+    const existing = await this.db.collection<{ day: string; count: number }>("registry_type_review_budget").findOne({ day });
+    return Number(existing?.count ?? 0) < limit;
   }
 
   async close(): Promise<void> {}

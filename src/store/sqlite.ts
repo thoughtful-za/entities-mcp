@@ -89,6 +89,10 @@ class SqliteRegistry implements Registry {
         finalize_owner TEXT,
         finalize_expires INTEGER
       );
+      CREATE TABLE IF NOT EXISTS type_review_budget (
+        day TEXT PRIMARY KEY,
+        count INTEGER NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS keys_hash ON keys (hash);
       CREATE INDEX IF NOT EXISTS type_requests_state ON type_requests (state, name);
     `);
@@ -374,7 +378,7 @@ class SqliteRegistry implements Registry {
       );
   }
 
-  async getTypeRequest(id: string): Promise<TypeRequest | null> {
+  async getTypeRequest(id: string, _consistent?: boolean): Promise<TypeRequest | null> {
     return this.readTypeRequest(this.db.prepare("SELECT * FROM type_requests WHERE id = ?").get(id) as Record<string, unknown> | undefined);
   }
 
@@ -383,9 +387,13 @@ class SqliteRegistry implements Registry {
     return sortTypeRequests(rows.map((row) => this.readTypeRequest(row)!).filter((request) => matchesTypeRequestFilter(request, filter)));
   }
 
+  async listPendingTypeRequests(): Promise<TypeRequest[]> {
+    return this.listTypeRequests({ state: "pending" });
+  }
+
   async findPendingTypeRequestByName(name: string): Promise<TypeRequest | null> {
     return this.readTypeRequest(
-      this.db.prepare("SELECT * FROM type_requests WHERE state = 'pending' AND name = ? ORDER BY created_at DESC").get(name) as
+      this.db.prepare("SELECT * FROM type_requests WHERE state = 'pending' AND kind = 'create' AND name = ? ORDER BY created_at DESC").get(name) as
         | Record<string, unknown>
         | undefined,
     );
@@ -425,6 +433,50 @@ class SqliteRegistry implements Registry {
       )
       .run(owner, expires, id, Date.now());
     return Number(result.changes) > 0;
+  }
+
+  async completeTypeRequest(request: TypeRequest, owner: string): Promise<boolean> {
+    const result = this.db
+      .prepare(
+        `UPDATE type_requests SET
+          kind = ?, state = ?, name = ?, from_name = ?, description = ?, aliases = ?, reason = ?,
+          requested_by = ?, created_at = ?, review_ends_at = ?, finalized_at = ?, reject_code = ?,
+          reject_reason = ?, suggested_type = ?, review_attempts = ?, record_count = ?,
+          finalize_owner = NULL, finalize_expires = NULL
+         WHERE id = ? AND state = 'pending' AND finalize_owner = ?`,
+      )
+      .run(
+        request.kind,
+        request.state,
+        request.name,
+        request.fromName,
+        request.description,
+        JSON.stringify(request.aliases),
+        request.reason,
+        request.requestedBy,
+        request.createdAt,
+        request.reviewEndsAt,
+        request.finalizedAt,
+        request.rejectCode,
+        request.rejectReason,
+        request.suggestedType,
+        request.reviewAttempts,
+        request.recordCount,
+        request.id,
+        owner,
+      );
+    return Number(result.changes) > 0;
+  }
+
+  async consumeTypeReviewBudget(day: string, limit: number): Promise<boolean> {
+    this.db.prepare("INSERT OR IGNORE INTO type_review_budget (day, count) VALUES (?, 0)").run(day);
+    const result = this.db.prepare("UPDATE type_review_budget SET count = count + 1 WHERE day = ? AND count < ?").run(day, limit);
+    return Number(result.changes) > 0;
+  }
+
+  async hasTypeReviewBudget(day: string, limit: number): Promise<boolean> {
+    const row = this.db.prepare("SELECT count FROM type_review_budget WHERE day = ?").get(day) as { count: number } | undefined;
+    return Number(row?.count ?? 0) < limit;
   }
 
   async close(): Promise<void> {}

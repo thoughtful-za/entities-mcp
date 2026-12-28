@@ -97,6 +97,13 @@ export class CompositeStore implements Store {
     if (await this.registry.resolveType(input.name)) {
       throw new AppError("type_exists", `Type or alias "${input.name}" already exists`);
     }
+    const aliases = [...new Set((input.aliases ?? []).map((alias) => alias.trim()).filter(Boolean))];
+    for (const alias of aliases) {
+      if (alias === input.name) continue;
+      if (await this.registry.resolveType(alias)) {
+        throw new AppError("alias_exists", `Alias "${alias}" already exists`);
+      }
+    }
     const storageId = newStorageId();
     await this.records.ensureUnit(storageId);
     try {
@@ -104,7 +111,7 @@ export class CompositeStore implements Store {
     } catch {
       // A cold collection must not block type creation. The next index write recreates the index.
     }
-    const created = await this.registry.createType({ ...input, storageId });
+    const created = await this.registry.createType({ ...input, aliases, storageId });
     return this.toTypeRecord(created);
   }
 
@@ -387,12 +394,16 @@ export class CompositeStore implements Store {
     return this.registry.putTypeRequest(request);
   }
 
-  getTypeRequest(id: string): Promise<TypeRequest | null> {
-    return this.registry.getTypeRequest(id);
+  getTypeRequest(id: string, consistent?: boolean): Promise<TypeRequest | null> {
+    return this.registry.getTypeRequest(id, consistent);
   }
 
   listTypeRequests(filter?: TypeRequestFilter): Promise<TypeRequest[]> {
     return this.registry.listTypeRequests(filter);
+  }
+
+  listPendingTypeRequests(): Promise<TypeRequest[]> {
+    return this.registry.listPendingTypeRequests();
   }
 
   findPendingTypeRequestByName(name: string): Promise<TypeRequest | null> {
@@ -413,6 +424,18 @@ export class CompositeStore implements Store {
 
   claimTypeRequestFinalize(id: string, owner: string, leaseMs: number): Promise<boolean> {
     return this.registry.claimTypeRequestFinalize(id, owner, leaseMs);
+  }
+
+  completeTypeRequest(request: TypeRequest, owner: string): Promise<boolean> {
+    return this.registry.completeTypeRequest(request, owner);
+  }
+
+  consumeTypeReviewBudget(day: string, limit: number): Promise<boolean> {
+    return this.registry.consumeTypeReviewBudget(day, limit);
+  }
+
+  hasTypeReviewBudget(day: string, limit: number): Promise<boolean> {
+    return this.registry.hasTypeReviewBudget(day, limit);
   }
 
   async seedTypes(types: Array<{ name: string; description?: string; aliases?: string[] }>): Promise<void> {

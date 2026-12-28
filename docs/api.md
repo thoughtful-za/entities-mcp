@@ -105,7 +105,7 @@ List and search return `next_cursor`. Pass it back as `cursor`. Stop when it is 
 
 The server normalizes type names. A valid normalized name matches `^[a-z0-9][a-z0-9-]{0,62}$`. If a write uses an unknown type and `create_type` is not true, nothing is stored. The API returns HTTP 409 with `type_negotiation_required` and the current type list.
 
-Type management is AI driven. Callers only propose. `POST /v1/types` and `create_type` on a write do not create a type immediately. They create a pending request and return HTTP 202, or HTTP 409 with `type_pending` on a write. Nothing is stored on that write. After `TYPE_REVIEW_PERIOD_MS` the internal review approves or rejects the request. Storage is created only after approval. `POST /v1/types/{type}/rename` uses the same pending period. A rename needs a `reason` and mostly fails. `POST /v1/types/{type}/aliases` applies lighter nonsense and conflict checks.
+Type management is AI driven. Callers only propose. `POST /v1/types` and `create_type` on a write do not create a type immediately. They create a pending request and return HTTP 202, or HTTP 409 with `type_pending` on a write. Nothing is stored on that write. After `TYPE_REVIEW_PERIOD_MS` the internal review approves or rejects the request. Storage is created only after approval. `POST /v1/types/{type}/rename` uses the same pending period. A rename needs a `reason` and mostly fails. `POST /v1/types/{type}/aliases` uses deterministic checks only. An alias the type already has is a no-op.
 
 List responses include `type`, `records`, `next_cursor`, and `types`. The records are full record objects, not id lists.
 

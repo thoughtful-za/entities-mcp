@@ -38,6 +38,21 @@ export interface WorkerBatchOptions {
   minRemainingMs?: number;
 }
 
+let lastSqsTypeReviewAt = 0;
+
+async function runTypeReview(
+  store: Store,
+  config: AppConfig,
+  options: { remainingTimeMs?: () => number; minRemainingMs?: number } = {},
+): Promise<number> {
+  try {
+    return await new TypeReviewService(store, config).finalizeDue(options);
+  } catch (error) {
+    log.error("type_review_failed", { error: error instanceof Error ? error.message : "failed" });
+    return 0;
+  }
+}
+
 export async function processWorkerBatch(
   event: SQSEvent,
   store: Store,
@@ -322,19 +337,18 @@ export async function handler(event: SQSEvent | DirectWorkerEvent, context?: Con
         });
         return { reprocess: direct.runId };
       }
-      const typeReview = new TypeReviewService(store, config);
       if (kind === "type-review") {
-        const reviewed = await typeReview.finalizeDue();
+        const reviewed = await runTypeReview(store, config, { remainingTimeMs, minRemainingMs });
         return { drained: reviewed };
       }
+      await runTypeReview(store, config, { remainingTimeMs, minRemainingMs });
       if (organizer) await restartStalledChains(organizer, store);
       const drained = organizer ? await organizer.drainBacklog(config.organizerBacklogDrain, { remainingTimeMs, minRemainingMs }) : 0;
-      await typeReview.finalizeDue();
       return { drained };
     }
     if (organizer && event.Records.length === 0) {
+      await runTypeReview(store, config, { remainingTimeMs, minRemainingMs });
       const drained = await organizer.drainBacklog(config.organizerBacklogDrain, { remainingTimeMs, minRemainingMs });
-      await new TypeReviewService(store, config).finalizeDue();
       return { batchItemFailures: [], drained } as SQSBatchResponse;
     }
     const result = await processWorkerBatch(event, store, organizer, config, {
@@ -348,7 +362,11 @@ export async function handler(event: SQSEvent | DirectWorkerEvent, context?: Con
         await organizer.scheduleDrainWake(budgetLeft ? 0 : 900);
       }
     }
-    await new TypeReviewService(store, config).finalizeDue();
+    const now = Date.now();
+    if (now - lastSqsTypeReviewAt >= 60000) {
+      lastSqsTypeReviewAt = now;
+      await runTypeReview(store, config, { remainingTimeMs, minRemainingMs });
+    }
     return result;
   } finally {
     await store.close();

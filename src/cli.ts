@@ -163,6 +163,7 @@ async function runCli(
         const id = arg("--id");
         if (!id) usage();
         const approved = await review.operatorApprove(id);
+        if (approved.state === "pending") throw new Error(`Type request ${id} is still pending`);
         console.log(`Approved ${approved.kind} request ${approved.id} for ${approved.name}`);
         return;
       }
@@ -171,6 +172,7 @@ async function runCli(
         const reason = arg("--reason");
         if (!id || !reason) usage();
         const rejected = await review.operatorReject(id, reason);
+        if (rejected.state === "pending") throw new Error(`Type request ${id} is still pending`);
         console.log(`Rejected ${rejected.kind} request ${rejected.id} for ${rejected.name}`);
         return;
       }

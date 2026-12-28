@@ -224,7 +224,7 @@ Success: `status` is `pending`, with `request`.
 
 ### add_type_alias
 
-Add an alias for an existing type. Nonsense, attribute, duplicate and conflicting aliases are rejected.
+Add an alias for an existing type. Checks are deterministic only. An alias the type already has is a no-op. Nonsense, attribute, duplicate and conflicting aliases are rejected.
 
 Parameters:
 

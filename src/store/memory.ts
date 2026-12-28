@@ -17,6 +17,7 @@ class MemoryRegistry implements Registry {
   keys = new Map<string, KeyRecord>();
   rates = new Map<string, number>();
   budgets = new Map<string, number>();
+  typeReviewBudgets = new Map<string, number>();
   typeRequests = new Map<string, TypeRequest>();
 
   async listTypes(): Promise<TypeStorageInfo[]> {
@@ -181,7 +182,7 @@ class MemoryRegistry implements Registry {
     this.typeRequests.set(request.id, cloneTypeRequest(request));
   }
 
-  async getTypeRequest(id: string): Promise<TypeRequest | null> {
+  async getTypeRequest(id: string, _consistent?: boolean): Promise<TypeRequest | null> {
     const request = this.typeRequests.get(id);
     return request ? cloneTypeRequest(request) : null;
   }
@@ -190,8 +191,12 @@ class MemoryRegistry implements Registry {
     return sortTypeRequests([...this.typeRequests.values()].filter((request) => matchesTypeRequestFilter(request, filter)).map(cloneTypeRequest));
   }
 
+  async listPendingTypeRequests(): Promise<TypeRequest[]> {
+    return this.listTypeRequests({ state: "pending" });
+  }
+
   async findPendingTypeRequestByName(name: string): Promise<TypeRequest | null> {
-    const found = [...this.typeRequests.values()].find((request) => request.state === "pending" && request.name === name);
+    const found = [...this.typeRequests.values()].find((request) => request.state === "pending" && request.kind === "create" && request.name === name);
     return found ? cloneTypeRequest(found) : null;
   }
 
@@ -217,6 +222,24 @@ class MemoryRegistry implements Registry {
     request.finalizeOwner = owner;
     request.finalizeExpires = Date.now() + leaseMs;
     return true;
+  }
+
+  async completeTypeRequest(request: TypeRequest, owner: string): Promise<boolean> {
+    const current = this.typeRequests.get(request.id);
+    if (!current || current.state !== "pending" || current.finalizeOwner !== owner) return false;
+    this.typeRequests.set(request.id, cloneTypeRequest({ ...request, finalizeOwner: null, finalizeExpires: null }));
+    return true;
+  }
+
+  async consumeTypeReviewBudget(day: string, limit: number): Promise<boolean> {
+    const next = (this.typeReviewBudgets.get(day) ?? 0) + 1;
+    if (next > limit) return false;
+    this.typeReviewBudgets.set(day, next);
+    return true;
+  }
+
+  async hasTypeReviewBudget(day: string, limit: number): Promise<boolean> {
+    return (this.typeReviewBudgets.get(day) ?? 0) < limit;
   }
 
   async close(): Promise<void> {}

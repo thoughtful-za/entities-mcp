@@ -76,6 +76,10 @@ class FakeRegistry implements Registry {
   async countPendingTypeRequests() { return 0; }
   async findLatestRejectedTypeRequest() { return null; }
   async claimTypeRequestFinalize() { return false; }
+  async listPendingTypeRequests() { return []; }
+  async completeTypeRequest() { return false; }
+  async consumeTypeReviewBudget() { return true; }
+  async hasTypeReviewBudget() { return true; }
   async close() {}
 }
 

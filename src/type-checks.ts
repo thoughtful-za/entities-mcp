@@ -1,7 +1,35 @@
 import { levenshtein, normalizeTypeName } from "./normalize.js";
 import type { TypeSummary } from "./types.js";
 
-export type TypeCheckCode = "duplicate" | "near_duplicate" | "unnecessary" | "nonsense" | "invalid_description" | "rename_rejected";
+export type TypeCheckCode =
+  | "duplicate"
+  | "near_duplicate"
+  | "unnecessary"
+  | "nonsense"
+  | "invalid_description"
+  | "rename_rejected"
+  | "alias_limit"
+  | "alias_exists";
+
+export const FIXED_REVIEW_CODES = new Set([
+  "duplicate",
+  "near_duplicate",
+  "unnecessary",
+  "nonsense",
+  "invalid_description",
+  "rename_rejected",
+  "approved",
+  "review_failed",
+  "rename_requires_review",
+  "alias_limit",
+  "alias_exists",
+  "operator_rejected",
+]);
+
+export function fixedReviewCode(code: string | undefined, fallback: string): string {
+  if (code && FIXED_REVIEW_CODES.has(code)) return code;
+  return fallback;
+}
 
 export interface TypeCheckFailure {
   code: TypeCheckCode;
@@ -149,9 +177,9 @@ function looksLikeGibberish(name: string): boolean {
   return false;
 }
 
-export function isMeaningfulDescription(description: string | undefined, name: string): boolean {
+export function isMeaningfulDescription(description: string | undefined, name: string, maxLength = 500): boolean {
   const text = (description ?? "").trim();
-  if (text.length < 12) return false;
+  if (text.length < 12 || text.length > maxLength) return false;
   if (!/[a-z]/i.test(text)) return false;
   const normalized = text.toLowerCase();
   if (normalized === name || normalized === `a ${name}` || normalized === `the ${name}`) return false;
@@ -246,8 +274,13 @@ export function deterministicCreateCheck(input: {
   types: TypeSummary[];
   recordCount?: number | null;
   requireDescription?: boolean;
+  maxDescription?: number;
+  maxAliases?: number;
 }): TypeCheckFailure | null {
-  if (input.requireDescription !== false && !isMeaningfulDescription(input.description, input.name)) {
+  if ((input.aliases ?? []).length > (input.maxAliases ?? 8)) {
+    return { code: "alias_limit", reason: `A type can have at most ${input.maxAliases ?? 8} aliases.` };
+  }
+  if (input.requireDescription !== false && !isMeaningfulDescription(input.description, input.name, input.maxDescription ?? 500)) {
     return {
       code: "invalid_description",
       reason: "A meaningful description is required. Say what records of this type represent, in at least three words.",
@@ -288,9 +321,6 @@ export function deterministicAliasCheck(input: {
   }
   for (const type of input.types) {
     if (type.name === input.typeName) {
-      if (type.aliases.includes(alias)) {
-        return { code: "duplicate", reason: `Alias "${alias}" already exists on "${type.name}".`, suggestedType: type.name };
-      }
       continue;
     }
     if (type.name === alias || type.aliases.includes(alias) || namesMatchLoosely(type.name, alias) || type.aliases.some((item) => namesMatchLoosely(item, alias))) {
@@ -311,7 +341,7 @@ export function deterministicRenameCheck(input: {
   types: TypeSummary[];
 }): TypeCheckFailure | null {
   const reason = (input.reason ?? "").trim();
-  if (reason.length < 12 || reason.split(/\s+/).filter(Boolean).length < 3) {
+  if (reason.length < 12 || reason.length > 500 || reason.split(/\s+/).filter(Boolean).length < 3) {
     return { code: "invalid_description", reason: "A rename needs a reason of at least three words explaining why the current name is wrong." };
   }
   if (input.from === input.to) {

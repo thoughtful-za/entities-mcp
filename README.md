@@ -344,7 +344,7 @@ Success: `status` is `pending`, with `request`.
 
 #### add_type_alias
 
-Add an alias for an existing type. Aliases use a lighter form of the same checks. Nonsense names, attribute names, duplicates, and names that conflict with another type are rejected.
+Add an alias for an existing type. Aliases use deterministic checks only: format, length, collisions, nonsense names, and a cap on aliases per type. An alias the type already has is a no-op, including a repeated `remember_alias`. No model call runs on the alias path.
 
 Parameters:
 
@@ -783,6 +783,9 @@ This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`.
 | `TYPE_REVIEW_PERIOD_MS` | `600000` | How long a type create or rename request stays pending before review. Default 10 minutes. |
 | `TYPE_REQUEST_LIMIT_PER_KEY` | `3` | Maximum pending type requests one client key can have. |
 | `TYPE_REVIEW_MAX_ATTEMPTS` | `3` | Model review retries before a request is rejected with `review_failed`. |
+| `TYPE_REVIEW_DAILY_LIMIT` | `200` | Dedicated daily model-call allowance for type reviews. The organizer backlog cannot consume it. |
+| `TYPE_REVIEW_MAX_ALIASES` | `8` | Maximum aliases on a type or create request. |
+| `TYPE_REVIEW_MAX_DESCRIPTION` | `500` | Maximum length of a type description or rename reason. |
 | `INITIAL_TYPES` | empty | Optional JSON array of types to seed when the store has none. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
 | `ORGANIZER_PROVIDER` | `off` | `off`, `fake`, `bedrock`, or `openai`. |

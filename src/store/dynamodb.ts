@@ -46,7 +46,9 @@ function keyPk(name: string) { return `KEY#${name}`; }
 function hashPk(hash: string) { return `HASH#${hash}`; }
 function countPk(storageId: string, shard: number) { return `COUNT#${storageId}#${shard}`; }
 function budgetPk(day: string) { return `BUDGET#${day}`; }
+function typeReviewBudgetPk(day: string) { return `TYPEBUDGET#${day}`; }
 function typeRequestPk(id: string) { return `TYPEREQ#${id}`; }
+const TYPE_REQUEST_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 export class DynamoRegistry implements Registry {
   constructor(
@@ -54,8 +56,8 @@ export class DynamoRegistry implements Registry {
     private table: string,
   ) {}
 
-  private async get<T>(pk: string): Promise<T | null> {
-    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk, sk: "META" } }));
+  private async get<T>(pk: string, consistent = false): Promise<T | null> {
+    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk, sk: "META" }, ConsistentRead: consistent }));
     return (result.Item as T | undefined) ?? null;
   }
 
@@ -454,27 +456,42 @@ export class DynamoRegistry implements Registry {
   }
 
   private typeRequestItem(request: TypeRequest) {
-    return {
+    const item: Record<string, unknown> = {
       ...request,
       pk: typeRequestPk(request.id),
       sk: "META",
       itemKind: "type_request",
     };
+    if (request.finalizeOwner == null) delete item.finalizeOwner;
+    if (request.finalizeExpires == null) delete item.finalizeExpires;
+    if (request.state !== "pending") {
+      item.ttl = Math.floor(Date.now() / 1000) + TYPE_REQUEST_TTL_SECONDS;
+    } else {
+      delete item.ttl;
+    }
+    return item;
+  }
+
+  private typeRequestWrites(request: TypeRequest) {
+    const item = this.typeRequestItem(request);
+    const writes: Array<Record<string, unknown>> = [
+      { Put: { TableName: this.table, Item: item } },
+      { Put: { TableName: this.table, Item: { ...item, pk: "DIR#TYPEREQS", sk: request.id } } },
+    ];
+    if (request.state === "pending") {
+      writes.push({ Put: { TableName: this.table, Item: { ...item, pk: "DIR#TYPEREQS#PENDING", sk: request.id } } });
+    } else {
+      writes.push({ Delete: { TableName: this.table, Key: { pk: "DIR#TYPEREQS#PENDING", sk: request.id } } });
+    }
+    return writes;
   }
 
   async putTypeRequest(request: TypeRequest): Promise<void> {
-    const item = this.typeRequestItem(request);
-    await this.doc.send(new PutCommand({ TableName: this.table, Item: item }));
-    await this.doc.send(
-      new PutCommand({
-        TableName: this.table,
-        Item: { ...item, pk: "DIR#TYPEREQS", sk: request.id },
-      }),
-    );
+    await this.doc.send(new TransactWriteCommand({ TransactItems: this.typeRequestWrites(request) as never }));
   }
 
-  async getTypeRequest(id: string): Promise<TypeRequest | null> {
-    const item = await this.get<TypeRequest & { kind: string }>(typeRequestPk(id));
+  async getTypeRequest(id: string, consistent = false): Promise<TypeRequest | null> {
+    const item = await this.get<TypeRequest & { kind: string }>(typeRequestPk(id), consistent);
     return item ? normalizeTypeRequest(item) : null;
   }
 
@@ -483,18 +500,23 @@ export class DynamoRegistry implements Registry {
     return sortTypeRequests(items.map((item) => normalizeTypeRequest(item)).filter((request) => matchesTypeRequestFilter(request, filter)));
   }
 
+  async listPendingTypeRequests(): Promise<TypeRequest[]> {
+    const items = await this.queryPartition<TypeRequest>("DIR#TYPEREQS#PENDING");
+    return sortTypeRequests(items.map((item) => normalizeTypeRequest(item)).filter((request) => request.state === "pending"));
+  }
+
   async findPendingTypeRequestByName(name: string): Promise<TypeRequest | null> {
-    const pending = await this.listTypeRequests({ state: "pending", name });
-    return pending[0] ?? null;
+    const pending = await this.listPendingTypeRequests();
+    return pending.find((request) => request.kind === "create" && request.name === name) ?? null;
   }
 
   async findPendingRenameForType(fromName: string): Promise<TypeRequest | null> {
-    const pending = await this.listTypeRequests({ state: "pending", kind: "rename", fromName });
-    return pending[0] ?? null;
+    const pending = await this.listPendingTypeRequests();
+    return pending.find((request) => request.kind === "rename" && request.fromName === fromName) ?? null;
   }
 
   async countPendingTypeRequests(requestedBy: string): Promise<number> {
-    return (await this.listTypeRequests({ state: "pending", requestedBy })).length;
+    return (await this.listPendingTypeRequests()).filter((request) => request.requestedBy === requestedBy).length;
   }
 
   async findLatestRejectedTypeRequest(name: string, kind: TypeRequest["kind"]): Promise<TypeRequest | null> {
@@ -503,8 +525,6 @@ export class DynamoRegistry implements Registry {
   }
 
   async claimTypeRequestFinalize(id: string, owner: string, leaseMs: number): Promise<boolean> {
-    const current = await this.getTypeRequest(id);
-    if (!current || !canClaimTypeRequest(current)) return false;
     const now = Date.now();
     try {
       await this.doc.send(
@@ -512,13 +532,15 @@ export class DynamoRegistry implements Registry {
           TableName: this.table,
           Key: { pk: typeRequestPk(id), sk: "META" },
           UpdateExpression: "SET finalizeOwner = :owner, finalizeExpires = :expires",
-          ConditionExpression: "#state = :pending AND (attribute_not_exists(finalizeOwner) OR finalizeExpires <= :now)",
+          ConditionExpression:
+            "#state = :pending AND (attribute_not_exists(finalizeOwner) OR attribute_type(finalizeOwner, :nullType) OR finalizeExpires <= :now OR attribute_type(finalizeExpires, :nullType))",
           ExpressionAttributeNames: { "#state": "state" },
           ExpressionAttributeValues: {
             ":pending": "pending",
             ":owner": owner,
             ":expires": now + leaseMs,
             ":now": now,
+            ":nullType": "NULL",
           },
         }),
       );
@@ -528,16 +550,74 @@ export class DynamoRegistry implements Registry {
       }
       throw error;
     }
-    const claimed = await this.getTypeRequest(id);
-    if (claimed) {
+    const claimed = await this.getTypeRequest(id, true);
+    if (!claimed || claimed.finalizeOwner !== owner) return false;
+    await this.doc.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          { Put: { TableName: this.table, Item: { ...this.typeRequestItem(claimed), pk: "DIR#TYPEREQS", sk: id } } },
+          { Put: { TableName: this.table, Item: { ...this.typeRequestItem(claimed), pk: "DIR#TYPEREQS#PENDING", sk: id } } },
+        ],
+      }),
+    );
+    return true;
+  }
+
+  async completeTypeRequest(request: TypeRequest, owner: string): Promise<boolean> {
+    const item = this.typeRequestItem({ ...request, finalizeOwner: null, finalizeExpires: null });
+    try {
       await this.doc.send(
-        new PutCommand({
-          TableName: this.table,
-          Item: { ...this.typeRequestItem(claimed), pk: "DIR#TYPEREQS", sk: id },
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              Put: {
+                TableName: this.table,
+                Item: item,
+                ConditionExpression: "finalizeOwner = :owner AND #state = :pending",
+                ExpressionAttributeNames: { "#state": "state" },
+                ExpressionAttributeValues: { ":owner": owner, ":pending": "pending" },
+              },
+            },
+            { Put: { TableName: this.table, Item: { ...item, pk: "DIR#TYPEREQS", sk: request.id } } },
+            request.state === "pending"
+              ? { Put: { TableName: this.table, Item: { ...item, pk: "DIR#TYPEREQS#PENDING", sk: request.id } } }
+              : { Delete: { TableName: this.table, Key: { pk: "DIR#TYPEREQS#PENDING", sk: request.id } } },
+          ],
         }),
       );
+      return true;
+    } catch (error) {
+      if (error && typeof error === "object" && "name" in error && (error as { name: string }).name === "TransactionCanceledException") {
+        return false;
+      }
+      throw error;
     }
-    return true;
+  }
+
+  async consumeTypeReviewBudget(day: string, limit: number): Promise<boolean> {
+    try {
+      await this.doc.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: { pk: typeReviewBudgetPk(day), sk: "META" },
+          UpdateExpression: "SET kind = :kind, #day = :day ADD #count :one",
+          ConditionExpression: "attribute_not_exists(#count) OR #count < :limit",
+          ExpressionAttributeNames: { "#count": "count", "#day": "day" },
+          ExpressionAttributeValues: { ":kind": "type_review_budget", ":day": day, ":one": 1, ":limit": limit },
+        }),
+      );
+      return true;
+    } catch (error) {
+      if (error && typeof error === "object" && "name" in error && (error as { name: string }).name === "ConditionalCheckFailedException") {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  async hasTypeReviewBudget(day: string, limit: number): Promise<boolean> {
+    const item = await this.get<{ count?: number }>(typeReviewBudgetPk(day));
+    return Number(item?.count ?? 0) < limit;
   }
 
   async close(): Promise<void> {}

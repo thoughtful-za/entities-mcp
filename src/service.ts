@@ -171,8 +171,8 @@ export class EntityService {
     if (input.rememberAlias) {
       const alias = this.requireTypeName(input.rememberAlias);
       if (alias !== typeName) {
-        await this.typeReview.checkAlias({ typeName, alias });
-        addAlias = alias;
+        const checked = await this.typeReview.checkAlias({ typeName, alias });
+        if (checked === "ok") addAlias = alias;
       }
     }
 
@@ -357,7 +357,7 @@ export class EntityService {
   }
 
   async listTypes() {
-    await this.typeReview.finalizeDue();
+    await this.typeReview.maybeFinalizeDue();
     return { types: await this.typeSummaries(), pending_requests: await this.typeReview.pendingPublic() };
   }
 
@@ -423,8 +423,8 @@ export class EntityService {
     const resolved = await this.store.resolveType(this.requireTypeName(input.type));
     if (!resolved) throw new AppError("type_not_found", `Type "${input.type}" was not found`);
     const alias = this.requireTypeName(input.alias);
-    await this.typeReview.checkAlias({ typeName: resolved.name, alias });
-    const type = await this.store.addAlias(resolved.name, alias);
+    const checked = await this.typeReview.checkAlias({ typeName: resolved.name, alias });
+    const type = checked === "noop" ? resolved : await this.store.addAlias(resolved.name, alias);
     return { status: "alias_added" as const, type, types: await this.typeSummaries() };
   }
 
