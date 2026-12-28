@@ -153,10 +153,6 @@ export class MongoOrganizerStorage implements OrganizerStorage {
     return this.db.collection<ReprocessRun>("organizer_runs").findOne({ id }, { projection: { _id: 0 } });
   }
 
-  async listRuns(): Promise<ReprocessRun[]> {
-    return this.db.collection<ReprocessRun>("organizer_runs").find({}, { projection: { _id: 0 } }).toArray();
-  }
-
   async putActiveChain(chain: import("./organizer-types.js").ActiveChain): Promise<void> {
     await this.ensure();
     await this.db.collection("organizer_chains").updateOne({ id: chain.id }, { $set: chain }, { upsert: true });
@@ -191,9 +187,16 @@ export class MongoOrganizerStorage implements OrganizerStorage {
   async handoffActiveChain(id: string, chainId: string, sequence: number, owner: string): Promise<boolean> {
     const result = await this.db.collection("organizer_chains").updateOne(
       { id, chainId, sequence, sliceOwner: owner },
-      { $set: { sequence: sequence + 1 }, $unset: { sliceOwner: "", sliceExpires: "" } },
+      { $set: { sequence: sequence + 1, drainRestarts: 0, graceUntil: Date.now() + 120000 }, $unset: { sliceOwner: "", sliceExpires: "" } },
     );
     return result.modifiedCount === 1;
+  }
+
+  async releaseActiveChain(id: string, chainId: string, sequence: number, owner: string, error?: string): Promise<void> {
+    await this.db.collection("organizer_chains").updateOne(
+      { id, chainId, sequence, sliceOwner: owner },
+      { $unset: { sliceOwner: "", sliceExpires: "" }, ...(error ? { $set: { lastError: error } } : {}) },
+    );
   }
 
   async tryLock(key: string, owner: string, ttlMs: number): Promise<boolean> {

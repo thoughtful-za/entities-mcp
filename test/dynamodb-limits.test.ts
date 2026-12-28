@@ -1073,13 +1073,53 @@ describe("dynamodb organizer limits", () => {
 
     const chain = await store.organizerStore.getActiveChain(`reprocess#${run.id}`);
     assert.ok(chain);
-    await store.organizerStore.putActiveChain({ ...chain!, sliceOwner: "crashed", sliceExpires: Date.now() - 1000 });
+    await store.organizerStore.putActiveChain({ ...chain!, sliceOwner: "crashed", sliceExpires: Date.now() - 1000, graceUntil: Date.now() - 1000 });
     const restarted: number[] = [];
     organizer.enqueueReprocess = async (_runId, _ids, _worker, _chainId, sequence) => {
       restarted.push(sequence ?? -1);
     };
     assert.equal(await restartStalledChains(organizer, store), 1);
     assert.deepEqual(restarted, [1]);
+    await store.close();
+  });
+
+  it("stops restarting a chain after 3 drain restarts without progress", async () => {
+    const fake = new LimitDynamo();
+    const store = new CompositeStore(
+      new DynamoRegistry(fake.asDoc(), "entities-registry"),
+      new DynamoRecords(fake.asClient(), fake.asDoc(), "entities"),
+      new MemorySearch(),
+    );
+    store.organizerStore = new DynamoOrganizerStorage(fake.asDoc(), "wise-entities-organizer");
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 20 }))!;
+    await store.organizerStore.putRun({
+      id: "fail-run",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      state: "dry-run",
+      selection: {},
+      progress: { total: 2, done: 0, modelCalls: 0 },
+    });
+    await store.organizerStore.putActiveChain({
+      id: "reprocess#fail-run",
+      chainId: "chain-fail",
+      sequence: 4,
+      kind: "reprocess",
+      runId: "fail-run",
+      drainRestarts: 3,
+      lastError: "slice crashed",
+      sliceExpires: Date.now() - 1000,
+    });
+    let invoked = 0;
+    organizer.enqueueReprocess = async () => {
+      invoked += 1;
+    };
+    assert.equal(await restartStalledChains(organizer, store), 0);
+    assert.equal(invoked, 0);
+    assert.equal(await store.organizerStore.getActiveChain("reprocess#fail-run"), null);
+    const failed = await store.organizerStore.getRun("fail-run");
+    assert.equal(failed?.state, "failed");
+    assert.equal(failed?.error, "slice crashed");
     await store.close();
   });
 

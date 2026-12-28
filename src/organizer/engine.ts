@@ -121,7 +121,7 @@ export class OrganizerEngine {
     let active = await this.internals().getActiveChain(chainKey);
     if (sequence === undefined) {
       if (active) throw new Error(`Reprocess run ${runId} already has a background chain`);
-      active = { id: chainKey, chainId: chainId ?? randomUUID(), sequence: 0, kind: "reprocess", runId };
+      active = { id: chainKey, chainId: chainId ?? randomUUID(), sequence: 0, kind: "reprocess", runId, drainRestarts: 0, graceUntil: Date.now() + 120000 };
       await this.internals().putActiveChain(active);
       sequence = 0;
       chainId = active.chainId;
@@ -147,6 +147,8 @@ export class OrganizerEngine {
         kind: "backfill",
         concurrency: options.concurrency,
         fresh: options.fresh,
+        drainRestarts: 0,
+        graceUntil: Date.now() + 120000,
       };
       await this.internals().putActiveChain(active);
     }

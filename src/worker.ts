@@ -149,8 +149,11 @@ function sliceLeaseMs(remainingTimeMs?: () => number): number {
   return Math.max(1000, remaining + 5000);
 }
 
-function chainLeaseExpired(chain: { sliceExpires?: number }): boolean {
-  return !chain.sliceExpires || chain.sliceExpires < Date.now();
+function chainStalled(chain: { sliceExpires?: number; graceUntil?: number }): boolean {
+  const now = Date.now();
+  if (chain.graceUntil && chain.graceUntil > now) return false;
+  if (chain.sliceExpires && chain.sliceExpires > now) return false;
+  return true;
 }
 
 export async function runBackfillSlice(
@@ -173,30 +176,37 @@ export async function runBackfillSlice(
   const owner = randomUUID();
   const claimed = await store.organizerStore?.claimActiveChain("backfill", chain.chainId, sequence, owner, sliceLeaseMs(options.remainingTimeMs));
   if (!claimed) return { done: 0, complete: false, continued: false };
-  const fresh = Boolean((options.fresh || chain.fresh) && sequence === 0);
-  const before = fresh ? 0 : (await organizer.backfillStatus()).done;
-  await organizer.backfillIndex({
-    resume: !fresh,
-    fresh,
-    concurrency: options.concurrency ?? chain.concurrency,
-    remainingTimeMs: options.remainingTimeMs,
-    minRemainingMs: options.minRemainingMs,
-  });
-  const after = await organizer.backfillStatus();
-  const progressed = after.done > before;
-  if (!after.complete && progressed) {
-    const handed = await store.organizerStore?.handoffActiveChain("backfill", chain.chainId, sequence, owner);
-    if (handed) {
-      await organizer.enqueueBackfill({
-        concurrency: options.concurrency ?? chain.concurrency,
-        chainId: chain.chainId,
-        sequence: sequence + 1,
-      });
+  try {
+    const fresh = Boolean((options.fresh || chain.fresh) && sequence === 0);
+    const before = fresh ? 0 : (await organizer.backfillStatus()).done;
+    await organizer.backfillIndex({
+      resume: !fresh,
+      fresh,
+      concurrency: options.concurrency ?? chain.concurrency,
+      remainingTimeMs: options.remainingTimeMs,
+      minRemainingMs: options.minRemainingMs,
+    });
+    const after = await organizer.backfillStatus();
+    const progressed = after.done > before;
+    if (!after.complete && progressed) {
+      const handed = await store.organizerStore?.handoffActiveChain("backfill", chain.chainId, sequence, owner);
+      if (handed) {
+        await organizer.enqueueBackfill({
+          concurrency: options.concurrency ?? chain.concurrency,
+          chainId: chain.chainId,
+          sequence: sequence + 1,
+        });
+      }
+      return { ...after, continued: Boolean(handed) };
     }
-    return { ...after, continued: Boolean(handed) };
+    await store.organizerStore?.removeActiveChain("backfill");
+    return { ...after, continued: false };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "failed";
+    await store.organizerStore?.releaseActiveChain("backfill", chain.chainId, sequence, owner, message);
+    log.error("organizer_chain_failed", { kind: "backfill", sequence, error: message });
+    return { done: 0, complete: false, continued: false };
   }
-  await store.organizerStore?.removeActiveChain("backfill");
-  return { ...after, continued: false };
 }
 
 export async function runReprocessSlice(
@@ -212,30 +222,53 @@ export async function runReprocessSlice(
   const owner = randomUUID();
   const claimed = await store.organizerStore?.claimActiveChain(chainKey, chain.chainId, sequence, owner, sliceLeaseMs(options.remainingTimeMs));
   if (!claimed) return;
-  const current = await store.organizerStore?.getRun(runId);
-  if (!current || current.state === "paused" || current.state === "cancelled" || current.state === "preview" || current.state === "done") {
+  try {
+    const current = await store.organizerStore?.getRun(runId);
+    if (!current || current.state === "paused" || current.state === "cancelled" || current.state === "preview" || current.state === "done" || current.state === "failed") {
+      await store.organizerStore?.removeActiveChain(chainKey);
+      return;
+    }
+    const { executeRun } = await import("./organizer/reprocess.js");
+    const before = current.progress.done ?? 0;
+    const run = await executeRun(organizer, store, runId, {
+      remainingTimeMs: options.remainingTimeMs,
+      minRemainingMs: options.minRemainingMs,
+    });
+    const finished = run.state === "preview" || run.state === "done" || run.state === "paused" || run.state === "cancelled" || run.state === "failed";
+    if (!finished && (run.progress.done ?? 0) > before) {
+      const handed = await store.organizerStore?.handoffActiveChain(chainKey, chain.chainId, sequence, owner);
+      if (handed) await organizer.enqueueReprocess(runId, run.snapshotIds ?? [], undefined, chain.chainId, sequence + 1);
+      return;
+    }
     await store.organizerStore?.removeActiveChain(chainKey);
-    return;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "failed";
+    await store.organizerStore?.releaseActiveChain(chainKey, chain.chainId, sequence, owner, message);
+    log.error("organizer_chain_failed", { kind: "reprocess", runId, sequence, error: message });
   }
-  const { executeRun } = await import("./organizer/reprocess.js");
-  const before = current.progress.done ?? 0;
-  const run = await executeRun(organizer, store, runId, {
-    remainingTimeMs: options.remainingTimeMs,
-    minRemainingMs: options.minRemainingMs,
-  });
-  const finished = run.state === "preview" || run.state === "done" || run.state === "paused" || run.state === "cancelled";
-  if (!finished && (run.progress.done ?? 0) > before) {
-    const handed = await store.organizerStore?.handoffActiveChain(chainKey, chain.chainId, sequence, owner);
-    if (handed) await organizer.enqueueReprocess(runId, run.snapshotIds ?? [], undefined, chain.chainId, sequence + 1);
-    return;
-  }
-  await store.organizerStore?.removeActiveChain(chainKey);
 }
 
 export async function restartStalledChains(organizer: OrganizerEngine, store: Store): Promise<number> {
   let restarted = 0;
   for (const chain of (await store.organizerStore?.listActiveChains()) ?? []) {
-    if (!chainLeaseExpired(chain)) continue;
+    if (!chainStalled(chain)) continue;
+    const restarts = (chain.drainRestarts ?? 0) + 1;
+    if (restarts > 3) {
+      const error = chain.lastError ?? "chain stalled";
+      await store.organizerStore?.removeActiveChain(chain.id);
+      if (chain.kind === "backfill") {
+        const progress = ((await store.organizerStore?.getCache("backfill:progress")) as Record<string, unknown> | null) ?? {};
+        await store.organizerStore?.putCache("backfill:progress", { ...progress, complete: false, failed: true, error });
+      } else if (chain.runId) {
+        const run = await store.organizerStore?.getRun(chain.runId);
+        if (run) {
+          await store.organizerStore?.putRun({ ...run, state: "failed", error, updatedAt: new Date().toISOString() });
+        }
+      }
+      log.error("organizer_chain_abandoned", { kind: chain.kind, runId: chain.runId, sequence: chain.sequence, restarts: chain.drainRestarts ?? 0, error });
+      continue;
+    }
+    await store.organizerStore?.putActiveChain({ ...chain, drainRestarts: restarts, sliceOwner: undefined, sliceExpires: undefined });
     if (chain.kind === "backfill") {
       await organizer.enqueueBackfill({ chainId: chain.chainId, concurrency: chain.concurrency, sequence: chain.sequence });
       restarted += 1;
@@ -243,7 +276,7 @@ export async function restartStalledChains(organizer: OrganizerEngine, store: St
     }
     if (chain.kind === "reprocess" && chain.runId) {
       const run = await store.organizerStore?.getRun(chain.runId);
-      if (!run || run.state === "paused" || run.state === "cancelled" || run.state === "preview" || run.state === "done") {
+      if (!run || run.state === "paused" || run.state === "cancelled" || run.state === "preview" || run.state === "done" || run.state === "failed") {
         await store.organizerStore?.removeActiveChain(chain.id);
         continue;
       }

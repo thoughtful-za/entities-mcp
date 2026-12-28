@@ -269,11 +269,6 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
     return row ? (JSON.parse(row.payload) as ReprocessRun) : null;
   }
 
-  async listRuns(): Promise<ReprocessRun[]> {
-    await this.ensure();
-    return (this.db.prepare("SELECT payload FROM organizer_runs").all() as Array<{ payload: string }>).map((row) => JSON.parse(row.payload) as ReprocessRun);
-  }
-
   async putActiveChain(chain: import("./organizer-types.js").ActiveChain): Promise<void> {
     await this.ensure();
     this.db.prepare("INSERT OR REPLACE INTO organizer_chains (id, payload) VALUES (?, ?)").run(chain.id, JSON.stringify(chain));
@@ -308,8 +303,21 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
   async handoffActiveChain(id: string, chainId: string, sequence: number, owner: string): Promise<boolean> {
     const chain = await this.getActiveChain(id);
     if (!chain || chain.chainId !== chainId || chain.sequence !== sequence || chain.sliceOwner !== owner) return false;
-    await this.putActiveChain({ ...chain, sequence: sequence + 1, sliceOwner: undefined, sliceExpires: undefined });
+    await this.putActiveChain({
+      ...chain,
+      sequence: sequence + 1,
+      sliceOwner: undefined,
+      sliceExpires: undefined,
+      drainRestarts: 0,
+      graceUntil: Date.now() + 120000,
+    });
     return true;
+  }
+
+  async releaseActiveChain(id: string, chainId: string, sequence: number, owner: string, error?: string): Promise<void> {
+    const chain = await this.getActiveChain(id);
+    if (!chain || chain.chainId !== chainId || chain.sequence !== sequence || chain.sliceOwner !== owner) return;
+    await this.putActiveChain({ ...chain, sliceOwner: undefined, sliceExpires: undefined, lastError: error ?? chain.lastError });
   }
 
   async tryLock(key: string, owner: string, ttlMs: number): Promise<boolean> {

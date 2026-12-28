@@ -163,10 +163,6 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
     return run ? structuredClone(run) : null;
   }
 
-  async listRuns(): Promise<ReprocessRun[]> {
-    return [...this.runs.values()].map((run) => structuredClone(run));
-  }
-
   async putActiveChain(chain: import("./organizer-types.js").ActiveChain): Promise<void> {
     this.chains.set(chain.id, { ...chain });
   }
@@ -195,8 +191,21 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
   async handoffActiveChain(id: string, chainId: string, sequence: number, owner: string): Promise<boolean> {
     const chain = this.chains.get(id);
     if (!chain || chain.chainId !== chainId || chain.sequence !== sequence || chain.sliceOwner !== owner) return false;
-    this.chains.set(id, { ...chain, sequence: sequence + 1, sliceOwner: undefined, sliceExpires: undefined });
+    this.chains.set(id, {
+      ...chain,
+      sequence: sequence + 1,
+      sliceOwner: undefined,
+      sliceExpires: undefined,
+      drainRestarts: 0,
+      graceUntil: Date.now() + 120000,
+    });
     return true;
+  }
+
+  async releaseActiveChain(id: string, chainId: string, sequence: number, owner: string, error?: string): Promise<void> {
+    const chain = this.chains.get(id);
+    if (!chain || chain.chainId !== chainId || chain.sequence !== sequence || chain.sliceOwner !== owner) return;
+    this.chains.set(id, { ...chain, sliceOwner: undefined, sliceExpires: undefined, lastError: error ?? chain.lastError });
   }
 
   async tryLock(key: string, owner: string, ttlMs: number): Promise<boolean> {

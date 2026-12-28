@@ -6,7 +6,7 @@ import {
   ResourceNotFoundException,
   waitUntilTableExists,
 } from "@aws-sdk/client-dynamodb";
-import { BatchWriteCommand, DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, ScanCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { BatchWriteCommand, DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import {
   DYNAMO_ITEM_SAFE,
   assertOrganizerItemFits,
@@ -623,27 +623,6 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     return ((await this.readChunkable(organizerPk("RUN", id), "META")) as ReprocessRun | null) ?? null;
   }
 
-  async listRuns(): Promise<ReprocessRun[]> {
-    const runs: ReprocessRun[] = [];
-    let start: Record<string, unknown> | undefined;
-    do {
-      const result = await this.doc.send(
-        new ScanCommand({
-          TableName: this.table,
-          FilterExpression: "begins_with(pk, :pk) AND sk = :sk",
-          ExpressionAttributeValues: { ":pk": "RUN#", ":sk": "META" },
-          ExclusiveStartKey: start,
-        }),
-      );
-      for (const item of result.Items ?? []) {
-        const run = (await this.readChunkable(String(item.pk), "META")) as ReprocessRun | null;
-        if (run?.id) runs.push(run);
-      }
-      start = result.LastEvaluatedKey;
-    } while (start);
-    return runs;
-  }
-
   async putActiveChain(chain: import("./organizer-types.js").ActiveChain): Promise<void> {
     await this.putPlain({ pk: "CHAIN", sk: chain.id, ...chain });
   }
@@ -697,11 +676,13 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
         new UpdateCommand({
           TableName: this.table,
           Key: { pk: "CHAIN", sk: id },
-          UpdateExpression: "SET #sequence = :next REMOVE sliceOwner, sliceExpires",
+          UpdateExpression: "SET #sequence = :next, drainRestarts = :zero, graceUntil = :grace REMOVE sliceOwner, sliceExpires",
           ConditionExpression: "chainId = :chainId AND #sequence = :sequence AND sliceOwner = :owner",
           ExpressionAttributeNames: { "#sequence": "sequence" },
           ExpressionAttributeValues: {
             ":next": sequence + 1,
+            ":zero": 0,
+            ":grace": Date.now() + 120000,
             ":chainId": chainId,
             ":sequence": sequence,
             ":owner": owner,
@@ -714,6 +695,31 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
         return false;
       }
       throw error;
+    }
+  }
+
+  async releaseActiveChain(id: string, chainId: string, sequence: number, owner: string, error?: string): Promise<void> {
+    try {
+      await this.doc.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: { pk: "CHAIN", sk: id },
+          UpdateExpression: error ? "SET lastError = :error REMOVE sliceOwner, sliceExpires" : "REMOVE sliceOwner, sliceExpires",
+          ConditionExpression: "chainId = :chainId AND #sequence = :sequence AND sliceOwner = :owner",
+          ExpressionAttributeNames: { "#sequence": "sequence" },
+          ExpressionAttributeValues: {
+            ":chainId": chainId,
+            ":sequence": sequence,
+            ":owner": owner,
+            ...(error ? { ":error": error } : {}),
+          },
+        }),
+      );
+    } catch (caught) {
+      if (caught && typeof caught === "object" && "name" in caught && (caught as { name: string }).name === "ConditionalCheckFailedException") {
+        return;
+      }
+      throw caught;
     }
   }
 
