@@ -3,6 +3,7 @@ import type { Context, SQSEvent, SQSBatchResponse, SQSRecord } from "aws-lambda"
 import { loadConfig, type AppConfig } from "./config.js";
 import { log, setLogLevel } from "./log.js";
 import { createOrganizer, type OrganizerEngine } from "./organizer/index.js";
+import { allowWorkerSelfInvoke } from "./organizer/invoke.js";
 import { loadShippedSkills } from "./organizer/skills.js";
 
 export { loadShippedSkills };
@@ -142,7 +143,30 @@ export async function handlerDrain(store: Store, organizer: OrganizerEngine | nu
   void store;
 }
 
-async function runBackfillSlice(
+const CHAIN_LEASE_MS = 16 * 60 * 1000;
+
+async function noteLease(store: Store, key: string, chainId: string): Promise<void> {
+  await store.organizerStore?.putCache(key, { chainId, expires: Date.now() + CHAIN_LEASE_MS });
+}
+
+async function clearLease(store: Store, key: string): Promise<void> {
+  await store.organizerStore?.putCache(key, { chainId: "", expires: 0 });
+}
+
+async function leaseExpired(store: Store, key: string): Promise<boolean> {
+  const lease = (await store.organizerStore?.getCache(key)) as { expires?: number } | null;
+  return !lease?.expires || lease.expires < Date.now();
+}
+
+async function acquireSliceLock(store: Store, key: string, owner: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (await store.organizerStore?.tryLock(key, owner, CHAIN_LEASE_MS)) return true;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return false;
+}
+
+export async function runBackfillSlice(
   organizer: OrganizerEngine,
   store: Store,
   options: {
@@ -154,8 +178,15 @@ async function runBackfillSlice(
   },
 ): Promise<{ done: number; complete: boolean; continued: boolean }> {
   const chainId = options.chainId ?? randomUUID();
-  const locked = await store.organizerStore?.tryLock("BACKFILL_CHAIN", chainId, 16 * 60 * 1000);
+  const locked = await store.organizerStore?.tryLock("BACKFILL_CHAIN", chainId, CHAIN_LEASE_MS);
   if (!locked) return { done: 0, complete: false, continued: false };
+  await noteLease(store, "backfill:lease", chainId);
+  const sliceOwner = randomUUID();
+  const sliceLocked = await acquireSliceLock(store, "BACKFILL_SLICE", sliceOwner);
+  if (!sliceLocked) {
+    await organizer.enqueueBackfill({ concurrency: options.concurrency, chainId });
+    return { done: 0, complete: false, continued: true };
+  }
   try {
     const before = options.fresh ? 0 : (await organizer.backfillStatus()).done;
     await organizer.backfillIndex({
@@ -169,44 +200,91 @@ async function runBackfillSlice(
     const progressed = after.done > before;
     if (!after.complete && progressed) {
       await organizer.enqueueBackfill({ concurrency: options.concurrency, chainId });
+      await noteLease(store, "backfill:lease", chainId);
       return { ...after, continued: true };
     }
     await store.organizerStore?.unlock("BACKFILL_CHAIN", chainId);
+    await clearLease(store, "backfill:lease");
     return { ...after, continued: false };
   } catch (error) {
     await store.organizerStore?.unlock("BACKFILL_CHAIN", chainId);
+    await clearLease(store, "backfill:lease");
     throw error;
+  } finally {
+    await store.organizerStore?.unlock("BACKFILL_SLICE", sliceOwner);
   }
 }
 
-async function runReprocessSlice(
+export async function runReprocessSlice(
   organizer: OrganizerEngine,
   store: Store,
   runId: string,
-  options: { remainingTimeMs?: () => number; minRemainingMs?: number },
+  options: { chainId?: string; remainingTimeMs?: () => number; minRemainingMs?: number } = {},
 ): Promise<void> {
-  const owner = randomUUID();
-  const locked = await store.organizerStore?.tryLock(`REPROCESS_CHAIN#${runId}`, owner, 16 * 60 * 1000);
+  const chainId = options.chainId ?? randomUUID();
+  const chainKey = `REPROCESS_CHAIN#${runId}`;
+  const locked = await store.organizerStore?.tryLock(chainKey, chainId, CHAIN_LEASE_MS);
   if (!locked) return;
+  await noteLease(store, `reprocess:lease:${runId}`, chainId);
+  const sliceOwner = randomUUID();
+  const sliceLocked = await acquireSliceLock(store, `REPROCESS_SLICE#${runId}`, sliceOwner);
+  if (!sliceLocked) {
+    await organizer.enqueueReprocess(runId, [], undefined, chainId);
+    return;
+  }
   try {
+    const current = await store.organizerStore?.getRun(runId);
+    if (!current || current.state === "paused" || current.state === "cancelled" || current.state === "preview" || current.state === "done") {
+      await store.organizerStore?.unlock(chainKey, chainId);
+      await clearLease(store, `reprocess:lease:${runId}`);
+      return;
+    }
     const { executeRun } = await import("./organizer/reprocess.js");
-    const before = (await store.organizerStore?.getRun(runId))?.progress.done ?? 0;
+    const before = current.progress.done ?? 0;
     const run = await executeRun(organizer, store, runId, {
       remainingTimeMs: options.remainingTimeMs,
       minRemainingMs: options.minRemainingMs,
     });
     const finished = run.state === "preview" || run.state === "done" || run.state === "paused" || run.state === "cancelled";
     if (!finished && (run.progress.done ?? 0) > before) {
-      await organizer.enqueueReprocess(runId, run.snapshotIds ?? []);
+      await organizer.enqueueReprocess(runId, run.snapshotIds ?? [], undefined, chainId);
+      await noteLease(store, `reprocess:lease:${runId}`, chainId);
+      return;
     }
+    await store.organizerStore?.unlock(chainKey, chainId);
+    await clearLease(store, `reprocess:lease:${runId}`);
+  } catch (error) {
+    await store.organizerStore?.unlock(chainKey, chainId);
+    await clearLease(store, `reprocess:lease:${runId}`);
+    throw error;
   } finally {
-    await store.organizerStore?.unlock(`REPROCESS_CHAIN#${runId}`, owner);
+    await store.organizerStore?.unlock(`REPROCESS_SLICE#${runId}`, sliceOwner);
   }
+}
+
+export async function restartStalledChains(organizer: OrganizerEngine, store: Store): Promise<number> {
+  let restarted = 0;
+  const backfill = await organizer.backfillStatus();
+  const backfillProgress = (await store.organizerStore?.getCache("backfill:progress")) as { complete?: boolean; done?: number } | null;
+  if (backfillProgress && !backfill.complete && (await leaseExpired(store, "backfill:lease"))) {
+    const lease = (await store.organizerStore?.getCache("backfill:lease")) as { chainId?: string } | null;
+    await organizer.enqueueBackfill({ chainId: lease?.chainId || undefined });
+    restarted += 1;
+  }
+  for (const run of (await store.organizerStore?.listRuns()) ?? []) {
+    if (run.state !== "dry-run" && run.state !== "applying") continue;
+    if (!(await leaseExpired(store, `reprocess:lease:${run.id}`))) continue;
+    const lease = (await store.organizerStore?.getCache(`reprocess:lease:${run.id}`)) as { chainId?: string } | null;
+    await organizer.enqueueReprocess(run.id, run.snapshotIds ?? [], undefined, lease?.chainId || undefined);
+    restarted += 1;
+  }
+  return restarted;
 }
 
 export async function handler(event: SQSEvent | DirectWorkerEvent, context?: Context): Promise<SQSBatchResponse | { drained: number } | { backfill: number; complete: boolean } | { reprocess: string }> {
   const config = loadConfig({ store: "dynamodb" });
   setLogLevel(config.logLevel);
+  allowWorkerSelfInvoke();
   const store = await createStore(config);
   const organizer = createOrganizer(store, config);
   try {
@@ -228,9 +306,14 @@ export async function handler(event: SQSEvent | DirectWorkerEvent, context?: Con
       }
       if ((kind === "organizer-reprocess" || kind === "reprocess") && direct.runId) {
         if (!organizer) throw new Error("Organizer is off");
-        await runReprocessSlice(organizer, store, direct.runId, { remainingTimeMs, minRemainingMs });
+        await runReprocessSlice(organizer, store, direct.runId, {
+          chainId: direct.chainId,
+          remainingTimeMs,
+          minRemainingMs,
+        });
         return { reprocess: direct.runId };
       }
+      if (organizer) await restartStalledChains(organizer, store);
       const drained = organizer ? await organizer.drainBacklog(config.organizerBacklogDrain, { remainingTimeMs, minRemainingMs }) : 0;
       return { drained };
     }

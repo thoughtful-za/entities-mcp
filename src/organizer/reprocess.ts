@@ -211,6 +211,7 @@ export async function executeRun(
       const pausedForTime = {
         ...((await store.organizerStore?.getRun(runId)) ?? run),
         cursor: String(i),
+        state: apply ? ("applying" as const) : ("dry-run" as const),
         updatedAt: new Date().toISOString(),
       };
       await store.organizerStore?.putRun(pausedForTime);
@@ -240,7 +241,7 @@ export async function executeRun(
       cursor: String(i + 1),
       progress: { total: records.length, done: i + 1, modelCalls: (latest?.progress.modelCalls ?? 0) + 1 },
       updatedAt: new Date().toISOString(),
-      state: apply ? "applying" : "preview",
+      state: apply ? "applying" : "dry-run",
     });
   }
 

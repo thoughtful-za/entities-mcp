@@ -8,8 +8,15 @@ export interface WorkerInvokeEvent {
   fresh?: boolean;
 }
 
+let allowCurrentLambdaName = false;
+
+export function allowWorkerSelfInvoke(): void {
+  allowCurrentLambdaName = true;
+}
+
 export function workerFunctionName(explicit?: string): string | undefined {
-  const name = explicit?.trim() || process.env.ORGANIZER_WORKER_FUNCTION?.trim() || process.env.AWS_LAMBDA_FUNCTION_NAME?.trim();
+  const current = allowCurrentLambdaName ? process.env.AWS_LAMBDA_FUNCTION_NAME?.trim() : undefined;
+  const name = explicit?.trim() || process.env.ORGANIZER_WORKER_FUNCTION?.trim() || current;
   return name || undefined;
 }
 

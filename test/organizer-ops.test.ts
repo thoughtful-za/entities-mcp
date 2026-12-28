@@ -3,9 +3,10 @@ import { describe, it } from "node:test";
 import type { SQSEvent } from "aws-lambda";
 import { loadConfig } from "../src/config.ts";
 import { createOrganizer } from "../src/organizer/index.ts";
-import { planSelection, startReprocess } from "../src/organizer/reprocess.ts";
+import { workerFunctionName } from "../src/organizer/invoke.ts";
+import { applyRun, executeRun, planSelection, startReprocess } from "../src/organizer/reprocess.ts";
 import { MemoryStore } from "../src/store/memory.ts";
-import { processWorkerBatch } from "../src/worker.ts";
+import { processWorkerBatch, restartStalledChains, runReprocessSlice } from "../src/worker.ts";
 import type { EntityRecord } from "../src/types.ts";
 
 function nowRecord(id: string, content: unknown, extra: Partial<EntityRecord> = {}): EntityRecord {
@@ -212,6 +213,8 @@ describe("organizer operations", () => {
       organizerStore: {
         tryLock: async () => true,
         unlock: async () => undefined,
+        putCache: async () => undefined,
+        getCache: async () => null,
       },
     };
     const result = await processWorkerBatch(
@@ -241,6 +244,143 @@ describe("organizer operations", () => {
     );
     assert.equal(stalled.length, 0);
     await store.close();
+  });
+
+  it("runs preview and apply reprocess across several worker slices", async () => {
+    const store = new MemoryStore();
+    await store.createType({ name: "people", description: "A person" });
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 50 }))!;
+    await store.storeBatch({
+      typeName: "people",
+      records: [
+        nowRecord("slice-1", { name: "Slice One", mobile: "082 555 0501" }),
+        nowRecord("slice-2", { name: "Slice Two", mobile: "082 555 0502" }),
+        nowRecord("slice-3", { name: "Slice Three", mobile: "082 555 0503" }),
+      ],
+    });
+    const preview = await startReprocess(organizer, store, { ids: ["slice-1", "slice-2", "slice-3"] }, { dryRun: true, background: true });
+    assert.equal(preview.state, "dry-run");
+    const previewChains: string[] = [];
+    organizer.enqueueReprocess = async (_runId, _ids, _worker, chainId) => {
+      previewChains.push(chainId ?? "");
+    };
+    let previewBudget = 0;
+    await runReprocessSlice(organizer, store, preview.id, {
+      remainingTimeMs: () => {
+        previewBudget += 1;
+        return previewBudget === 1 ? 60000 : 0;
+      },
+      minRemainingMs: 20000,
+    });
+    const midPreview = await store.organizerStore?.getRun(preview.id);
+    assert.equal(midPreview?.state, "dry-run");
+    assert.equal(midPreview?.progress.done, 1);
+    assert.equal(previewChains.length, 1);
+    await runReprocessSlice(organizer, store, preview.id, { chainId: previewChains[0] });
+    const donePreview = await store.organizerStore?.getRun(preview.id);
+    assert.equal(donePreview?.state, "preview");
+    assert.equal(donePreview?.progress.done, 3);
+
+    const applied = await applyRun(organizer, store, preview.id, { background: true });
+    assert.equal(applied.state, "applying");
+    const applyChains: string[] = [];
+    organizer.enqueueReprocess = async (_runId, _ids, _worker, chainId) => {
+      applyChains.push(chainId ?? "");
+    };
+    let applyBudget = 0;
+    await runReprocessSlice(organizer, store, preview.id, {
+      remainingTimeMs: () => {
+        applyBudget += 1;
+        return applyBudget === 1 ? 60000 : 0;
+      },
+      minRemainingMs: 20000,
+    });
+    const midApply = await store.organizerStore?.getRun(preview.id);
+    assert.equal(midApply?.state, "applying");
+    assert.equal(midApply?.progress.done, 1);
+    await runReprocessSlice(organizer, store, preview.id, { chainId: applyChains[0] });
+    assert.equal((await store.organizerStore?.getRun(preview.id))?.state, "done");
+    await store.close();
+  });
+
+  it("does not drop a reprocess continuation that starts before the previous slice returns", async () => {
+    const store = new MemoryStore();
+    await store.createType({ name: "people", description: "A person" });
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 50 }))!;
+    await store.storeBatch({
+      typeName: "people",
+      records: [
+        nowRecord("race-1", { name: "Race One", mobile: "082 555 0601" }),
+        nowRecord("race-2", { name: "Race Two", mobile: "082 555 0602" }),
+      ],
+    });
+    const run = await startReprocess(organizer, store, { ids: ["race-1", "race-2"] }, { dryRun: true, background: true });
+    let nested: Promise<void> | undefined;
+    organizer.enqueueReprocess = async (runId, _ids, _worker, chainId) => {
+      nested = runReprocessSlice(organizer, store, runId, { chainId });
+    };
+    let budget = 0;
+    await runReprocessSlice(organizer, store, run.id, {
+      remainingTimeMs: () => {
+        budget += 1;
+        return budget === 1 ? 60000 : 0;
+      },
+      minRemainingMs: 20000,
+    });
+    await nested;
+    const finished = await store.organizerStore?.getRun(run.id);
+    assert.equal(finished?.state, "preview");
+    assert.equal(finished?.progress.done, 2);
+    await store.close();
+  });
+
+  it("lets drain restart a stalled reprocess or backfill chain", async () => {
+    const store = new MemoryStore();
+    await store.createType({ name: "people", description: "A person" });
+    const organizer = createOrganizer(store, loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 50 }))!;
+    await store.organizerStore?.putRun({
+      id: "stalled-run",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      state: "dry-run",
+      selection: {},
+      cursor: "1",
+      progress: { total: 3, done: 1, modelCalls: 1 },
+      snapshotIds: ["a", "b", "c"],
+    });
+    await store.organizerStore?.putCache("reprocess:lease:stalled-run", { chainId: "chain-1", expires: Date.now() - 1000 });
+    await store.organizerStore?.putCache("backfill:progress", { done: 4, complete: false });
+    await store.organizerStore?.putCache("backfill:lease", { chainId: "backfill-1", expires: Date.now() - 1000 });
+    const reprocess: string[] = [];
+    const backfill: string[] = [];
+    organizer.enqueueReprocess = async (runId, _ids, _worker, chainId) => {
+      reprocess.push(`${runId}:${chainId ?? ""}`);
+    };
+    organizer.enqueueBackfill = async (options) => {
+      backfill.push(options?.chainId ?? "");
+    };
+    assert.equal(await restartStalledChains(organizer, store), 2);
+    assert.deepEqual(reprocess, ["stalled-run:chain-1"]);
+    assert.deepEqual(backfill, ["backfill-1"]);
+    await store.organizerStore?.putCache("reprocess:lease:stalled-run", { chainId: "chain-1", expires: Date.now() + 60000 });
+    await store.organizerStore?.putCache("backfill:lease", { chainId: "backfill-1", expires: Date.now() + 60000 });
+    assert.equal(await restartStalledChains(organizer, store), 0);
+    await store.close();
+  });
+
+  it("does not treat the current Lambda name as the worker outside the worker handler", async () => {
+    const previous = process.env.AWS_LAMBDA_FUNCTION_NAME;
+    const previousWorker = process.env.ORGANIZER_WORKER_FUNCTION;
+    process.env.AWS_LAMBDA_FUNCTION_NAME = "wise-entities-api";
+    delete process.env.ORGANIZER_WORKER_FUNCTION;
+    try {
+      assert.equal(workerFunctionName(), undefined);
+    } finally {
+      if (previous === undefined) delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+      else process.env.AWS_LAMBDA_FUNCTION_NAME = previous;
+      if (previousWorker === undefined) delete process.env.ORGANIZER_WORKER_FUNCTION;
+      else process.env.ORGANIZER_WORKER_FUNCTION = previousWorker;
+    }
   });
 
   it("includes the record id in organizer_job_failed logs", async () => {

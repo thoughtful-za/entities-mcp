@@ -168,7 +168,7 @@ async function runCli(
         throw new Error("--concurrency must be a positive number");
       }
       if (hasFlag("--remote")) {
-        const worker = arg("--worker") ?? process.env.ORGANIZER_WORKER_FUNCTION ?? process.env.AWS_LAMBDA_FUNCTION_NAME;
+        const worker = arg("--worker") ?? process.env.ORGANIZER_WORKER_FUNCTION;
         if (!worker) throw new Error("Set --worker or ORGANIZER_WORKER_FUNCTION for --remote backfill");
         await organizer.enqueueBackfill({ concurrency, fresh: hasFlag("--fresh"), worker });
         console.log(`Invoked worker ${worker} for identifier index backfill`);
@@ -226,7 +226,7 @@ async function runCli(
         if (!existing) throw new Error(`Run ${runId} was not found`);
         const resumeState = existing.mode === "apply" || existing.state === "applying" ? "applying" : "dry-run";
         await store.organizerStore?.putRun({ ...existing, state: resumeState, updatedAt: new Date().toISOString() });
-        if (arg("--worker") || process.env.ORGANIZER_WORKER_FUNCTION || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+        if (arg("--worker") || process.env.ORGANIZER_WORKER_FUNCTION) {
           await organizer.enqueueReprocess(runId, existing.snapshotIds ?? [], arg("--worker"));
           console.log(JSON.stringify({ runId, state: "invoked" }, null, 2));
           return;
@@ -247,7 +247,7 @@ async function runCli(
         return;
       }
       if (runId && hasFlag("--apply")) {
-        console.log(JSON.stringify(await applyRun(organizer, store, runId, { background: Boolean(arg("--worker") || process.env.ORGANIZER_WORKER_FUNCTION || process.env.AWS_LAMBDA_FUNCTION_NAME) }), null, 2));
+        console.log(JSON.stringify(await applyRun(organizer, store, runId, { background: Boolean(arg("--worker") || process.env.ORGANIZER_WORKER_FUNCTION) }), null, 2));
         return;
       }
       const ids = arg("--ids")?.split(",").map((item) => item.trim()).filter(Boolean);
@@ -264,7 +264,7 @@ async function runCli(
         },
         {
           dryRun: true,
-          background: Boolean(arg("--worker") || process.env.ORGANIZER_WORKER_FUNCTION || process.env.AWS_LAMBDA_FUNCTION_NAME),
+          background: Boolean(arg("--worker") || process.env.ORGANIZER_WORKER_FUNCTION),
           onProgress: (scanned, selected) => {
             console.log(`Selected ${selected} of ${scanned} scanned record(s)`);
           },

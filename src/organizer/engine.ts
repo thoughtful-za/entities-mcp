@@ -116,10 +116,10 @@ export class OrganizerEngine {
     return Boolean(this.config.organizerQueueUrl);
   }
 
-  async enqueueReprocess(runId: string, ids: string[], workerName?: string): Promise<void> {
+  async enqueueReprocess(runId: string, ids: string[], workerName?: string, chainId?: string): Promise<void> {
     const worker = workerFunctionName(workerName);
     if (worker) {
-      await invokeWorker(worker, { kind: "organizer-reprocess", runId }, this.config.awsRegion);
+      await invokeWorker(worker, { kind: "organizer-reprocess", runId, chainId }, this.config.awsRegion);
       return;
     }
     for (const id of ids) {
