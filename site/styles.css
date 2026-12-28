@@ -30,7 +30,7 @@
     --radius: 1.05rem;
     --measure: 72rem;
     --shadow: 0 0 0 1px var(--line), 0 24px 70px rgb(0 0 0 / 0.42);
-    --header-h: 4.1rem;
+    --header-h: 4.7rem;
   }
 }
 
@@ -168,19 +168,26 @@
 
   .brand {
     display: flex;
+    flex: 0 1 auto;
     align-items: center;
-    gap: 0.7rem;
+    min-width: 0;
     color: var(--ink);
     text-decoration: none;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    font-size: 0.8rem;
   }
 
   .brand img {
-    width: 32px;
-    height: 32px;
+    display: block;
+    width: auto;
+    height: 52px;
+    max-width: min(100%, 15.5rem);
     filter: drop-shadow(0 0 10px rgb(62 224 255 / 0.45));
+  }
+
+  @media (max-width: 720px) {
+    .brand img {
+      height: 40px;
+      max-width: min(46vw, 12rem);
+    }
   }
 
   .nav {
@@ -1129,14 +1136,23 @@
     gap: 40px 48px;
   }
 
+  .footer-brand-logo {
+    display: inline-block;
+    line-height: 0;
+  }
+
+  .footer-brand-logo img {
+    display: block;
+    width: auto;
+    height: 52px;
+    max-width: 100%;
+    filter: drop-shadow(0 0 10px rgb(62 224 255 / 0.45));
+  }
+
   .footer-brand p {
     margin: 14px 0 0;
     max-width: 36em;
     color: var(--muted);
-  }
-
-  .footer-brand p:first-child {
-    margin-top: 0;
   }
 
   .footer-brand a.footer-repo {
@@ -1203,7 +1219,7 @@
     opacity: 0.88;
   }
 
-  .footer-mark svg {
+  .footer-mark img {
     width: 220px;
     max-width: 100%;
     height: auto;
@@ -1284,7 +1300,7 @@
       gap: 36px 32px;
     }
 
-    .footer-mark svg {
+    .footer-mark img {
       width: 180px;
     }
   }
@@ -1304,26 +1320,24 @@
       justify-content: flex-start;
     }
 
-    .footer-mark svg {
+    .footer-mark img {
       width: 200px;
     }
   }
 
   @media (max-width: 560px) {
+    :root {
+      --header-h: 3.35rem;
+    }
+
     .header-bar {
       gap: 0.35rem;
       padding-block: 0.5rem;
     }
 
-    .brand {
-      gap: 0.4rem;
-      font-size: 0.68rem;
-      letter-spacing: 0.06em;
-    }
-
     .brand img {
-      width: 26px;
-      height: 26px;
+      height: 30px;
+      max-width: min(42vw, 9.2rem);
     }
 
     .nav {
@@ -1428,7 +1442,7 @@
       gap: 28px;
     }
 
-    .footer-mark svg {
+    .footer-mark img {
       width: 184px;
     }
 
@@ -1442,6 +1456,29 @@
 
     .console-body {
       padding: 1.05rem 0.85rem 1.3rem;
+    }
+  }
+
+  @media (max-width: 389px) {
+    .brand img {
+      height: 24px;
+      max-width: min(34vw, 7.1rem);
+    }
+
+    .nav {
+      gap: 0.32rem;
+      font-size: 0.68rem;
+    }
+
+    .header-bar {
+      gap: 0.28rem;
+    }
+  }
+
+  @media (max-width: 340px) {
+    .brand img {
+      height: 20px;
+      max-width: 5.9rem;
     }
   }
 }
