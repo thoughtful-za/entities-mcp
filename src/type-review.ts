@@ -257,7 +257,13 @@ export class TypeReviewService {
       throw new AppError("rename_pending", `Type "${source.name}" already has a pending rename request.`, 409, true);
     }
     const types = await this.typeSummaries();
-    const failure = deterministicRenameCheck({ from: source.name, to, reason, types });
+    const failure = deterministicRenameCheck({
+      from: source.name,
+      to,
+      reason,
+      types,
+      maxReason: this.config.typeReviewMaxDescription,
+    });
     if (failure) failCheck(failure);
 
     const rejected = await this.store.findLatestRejectedTypeRequest(to, "rename");
@@ -332,7 +338,6 @@ export class TypeReviewService {
   }
 
   async listRequests(filter?: TypeRequestFilter): Promise<TypeRequest[]> {
-    await this.maybeFinalizeDue();
     return this.store.listTypeRequests(filter);
   }
 
@@ -449,7 +454,10 @@ export class TypeReviewService {
         maxAliases: this.config.typeReviewMaxAliases,
       });
       if (failure) return this.applyRejection(request, owner, failure.code, failure.reason, failure.suggestedType);
-      if (!this.hasModel()) return this.applyApproval(request, owner);
+      if (!this.hasModel()) {
+        await this.releasePending(request, owner, request.reviewAttempts, Date.parse(request.reviewEndsAt) || Date.now());
+        return (await this.store.getTypeRequest(request.id, true))!;
+      }
       const vote = await this.runPanel(CREATE_SYSTEM, {
         task: "type_review",
         request: {
@@ -469,6 +477,7 @@ export class TypeReviewService {
       to: request.name,
       reason: request.reason ?? "",
       types,
+      maxReason: this.config.typeReviewMaxDescription,
     });
     if (failure) return this.applyRejection(request, owner, failure.code, failure.reason, failure.suggestedType);
     if (!this.hasModel()) {

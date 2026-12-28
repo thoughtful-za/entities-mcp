@@ -146,9 +146,8 @@ async function runCli(
 
     if (group === "types" && action === "requests") {
       const sub = process.argv[4];
-      const review = new TypeReviewService(store, config);
       if (sub === "list") {
-        const requests = await review.listRequests();
+        const requests = await store.listTypeRequests();
         if (requests.length === 0) {
           console.log("No type requests");
           return;
@@ -159,6 +158,7 @@ async function runCli(
         }
         return;
       }
+      const review = new TypeReviewService(store, config);
       if (sub === "approve") {
         const id = arg("--id");
         if (!id) usage();

@@ -105,7 +105,7 @@ List and search return `next_cursor`. Pass it back as `cursor`. Stop when it is 
 
 The server normalizes type names. A valid normalized name matches `^[a-z0-9][a-z0-9-]{0,62}$`. If a write uses an unknown type and `create_type` is not true, nothing is stored. The API returns HTTP 409 with `type_negotiation_required` and the current type list.
 
-Type management is AI driven. Callers only propose. `POST /v1/types` and `create_type` on a write do not create a type immediately. They create a pending request and return HTTP 202, or HTTP 409 with `type_pending` on a write. Nothing is stored on that write. After `TYPE_REVIEW_PERIOD_MS` the internal review approves or rejects the request. Storage is created only after approval. `POST /v1/types/{type}/rename` uses the same pending period. A rename needs a `reason` and mostly fails. `POST /v1/types/{type}/aliases` uses deterministic checks only. An alias the type already has is a no-op.
+Type management is AI driven. Callers only propose. `POST /v1/types` and `create_type` on a write do not create a type immediately. They create a pending request and return HTTP 202, or HTTP 409 with `type_pending` on a write. Nothing is stored on that write. After `TYPE_REVIEW_PERIOD_MS` the internal review approves or rejects the request when a review model is configured. Without a model, a create request stays pending until an operator approves or rejects it. A request is never approved without a model review unless an operator explicitly approves it. Storage is created only after approval. `POST /v1/types/{type}/rename` uses the same pending period. A rename needs a `reason` and mostly fails. Without a model, client renames are rejected unless an operator approves them. `POST /v1/types/{type}/aliases` uses deterministic checks only. An alias the type already has is a no-op.
 
 List responses include `type`, `records`, `next_cursor`, and `types`. The records are full record objects, not id lists.
 
@@ -122,8 +122,8 @@ The server always sets `fed_at`. Clients may send `observed_at`. Time filters us
 | GET | `/v1/stats` | Type counts and total records |
 | GET | `/v1/types` | List approved types and pending type requests |
 | POST | `/v1/types` | Propose a type for review. HTTP 202 |
-| GET | `/v1/type-requests` | List type requests |
-| GET | `/v1/type-requests/{id}` | Get one type request |
+| GET | `/v1/type-requests` | List type requests. Listing does not finalize due requests |
+| GET | `/v1/type-requests/{id}` | Get one type request. On a local server, reading a due request finalizes it if review has not already run. On AWS Lambda, reading a due request only wakes the worker. Inline finalization happens only in local runs |
 | POST | `/v1/types/{type}/rename` | Propose a type rename for review. HTTP 202 |
 | POST | `/v1/types/{type}/aliases` | Add an alias after lighter checks |
 | POST | `/v1/records` | Store one record or a batch |
@@ -167,8 +167,8 @@ Connect a Streamable HTTP client to `https://mcp.example.com/mcp` with the same 
 | `list_types` | List approved types and pending type requests. |
 | `create_type` | Propose a type. Created only after review. |
 | `rename_type` | Propose a rename. Requires a reason. |
-| `get_type_request` | Get one type request. |
-| `list_type_requests` | List type requests. |
+| `get_type_request` | Get one type request. On a local server, reading a due request finalizes it if review has not already run. On AWS Lambda, reading a due request only wakes the worker. Inline finalization happens only in local runs. |
+| `list_type_requests` | List type requests. Listing does not finalize due requests. |
 | `add_type_alias` | Add an alias after lighter checks. |
 | `get_related_entities` | Follow organized links from one record. |
 | `ask_entities` | Ask for an organized answer. Needs the organizer. |

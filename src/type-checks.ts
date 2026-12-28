@@ -339,9 +339,11 @@ export function deterministicRenameCheck(input: {
   to: string;
   reason?: string;
   types: TypeSummary[];
+  maxReason?: number;
 }): TypeCheckFailure | null {
   const reason = (input.reason ?? "").trim();
-  if (reason.length < 12 || reason.length > 500 || reason.split(/\s+/).filter(Boolean).length < 3) {
+  const maxReason = input.maxReason ?? 500;
+  if (reason.length < 12 || reason.length > maxReason || reason.split(/\s+/).filter(Boolean).length < 3) {
     return { code: "invalid_description", reason: "A rename needs a reason of at least three words explaining why the current name is wrong." };
   }
   if (input.from === input.to) {
