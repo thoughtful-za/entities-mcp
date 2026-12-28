@@ -2,6 +2,10 @@ import type { Context, SQSEvent, SQSBatchResponse, SQSRecord } from "aws-lambda"
 import { loadConfig, type AppConfig } from "./config.js";
 import { log, setLogLevel } from "./log.js";
 import { createOrganizer, type OrganizerEngine } from "./organizer/index.js";
+import { loadShippedSkills } from "./organizer/skills.js";
+
+export { loadShippedSkills };
+import { MemoryStore } from "./store/memory.js";
 import { createStore } from "./store/index.js";
 import { runWithSearchDeadline } from "./store/opensearch-deadline.js";
 import type { Store } from "./store/types.js";
@@ -11,6 +15,7 @@ interface WorkerJob {
   attempt?: number;
   kind?: string;
   storageId?: string;
+  runId?: string;
 }
 
 export interface WorkerBatchOptions {
@@ -41,7 +46,9 @@ export async function processWorkerBatch(
 
     const receiveCount = Number(record.attributes?.ApproximateReceiveCount ?? "1");
     try {
-      await runWithSearchDeadline(config.opensearchWorkerDeadlineMs, () => processWorkerRecord(record, store, organizer));
+      await runWithSearchDeadline(config.opensearchWorkerDeadlineMs, () =>
+        processWorkerRecord(record, store, organizer, config, options),
+      );
     } catch (error) {
       const name = error instanceof Error ? error.name : "Error";
       const message = error instanceof Error ? error.message : "failed";
@@ -49,7 +56,7 @@ export async function processWorkerBatch(
       if (receiveCount >= config.organizerMaxAttempts) {
         try {
           const job = JSON.parse(record.body) as WorkerJob;
-          if (job.id && job.kind !== "index") {
+          if (job.id && job.kind !== "index" && job.kind !== "drain") {
             const entity = await store.getEntity(job.id);
             if (entity) await store.saveRecord?.({ ...entity, organizationStatus: "failed" });
           }
@@ -71,6 +78,8 @@ async function processWorkerRecord(
   record: SQSRecord,
   store: Store,
   organizer: OrganizerEngine | null,
+  config: AppConfig,
+  options: WorkerBatchOptions = {},
 ): Promise<void> {
   const job = JSON.parse(record.body) as WorkerJob;
   if (!job.id) throw new Error("Job is missing an id");
@@ -84,19 +93,91 @@ async function processWorkerRecord(
     return;
   }
   if (!organizer) throw new Error("Organizer is off");
-  await organizer.organizeOne(job.id);
+  if (job.kind === "drain") {
+    await organizer.drainBacklog(config.organizerBacklogDrain, {
+      remainingTimeMs: options.remainingTimeMs,
+      minRemainingMs: options.minRemainingMs ?? Math.max(20000, config.organizerTimeoutMs),
+    });
+    return;
+  }
+  if (job.kind === "reprocess" && job.runId) {
+    const { processReprocessJob } = await import("./organizer/reprocess.js");
+    await processReprocessJob(organizer, store, job.runId, job.id);
+    return;
+  }
+  const result = await organizer.organizeOne(job.id);
+  if (result === "backlogged") return;
 }
 
-export async function handler(event: SQSEvent, context?: Context): Promise<SQSBatchResponse> {
+export async function handlerDrain(store: Store, organizer: OrganizerEngine | null): Promise<void> {
+  if (organizer) await organizer.drainBacklog();
+  void store;
+}
+
+export async function handler(event: SQSEvent | { kind?: string }, context?: Context): Promise<SQSBatchResponse | { drained: number }> {
   const config = loadConfig({ store: "dynamodb" });
   setLogLevel(config.logLevel);
   const store = await createStore(config);
   const organizer = createOrganizer(store, config);
   try {
-    return await processWorkerBatch(event, store, organizer, config, {
-      remainingTimeMs: context ? () => context.getRemainingTimeInMillis() : undefined,
+    const remainingTimeMs = context ? () => context.getRemainingTimeInMillis() : undefined;
+    const minRemainingMs = Math.max(20000, config.organizerTimeoutMs);
+    if (!("Records" in event) || !Array.isArray(event.Records)) {
+      const drained = organizer ? await organizer.drainBacklog(config.organizerBacklogDrain, { remainingTimeMs, minRemainingMs }) : 0;
+      return { drained };
+    }
+    if (organizer && event.Records.length === 0) {
+      const drained = await organizer.drainBacklog(config.organizerBacklogDrain, { remainingTimeMs, minRemainingMs });
+      return { batchItemFailures: [], drained } as SQSBatchResponse;
+    }
+    const result = await processWorkerBatch(event, store, organizer, config, {
+      remainingTimeMs,
+      minRemainingMs,
     });
+    if (organizer) {
+      const backlog = (await store.organizerStore?.hasBacklog()) ?? false;
+      if (backlog) {
+        const budgetLeft = await organizer.hasDailyBudget();
+        await organizer.scheduleDrainWake(budgetLeft ? 0 : 900);
+      }
+    }
+    return result;
   } finally {
     await store.close();
   }
+}
+
+export async function smokeOrganize(): Promise<{ skills: string[]; status: string | undefined; organized: boolean }> {
+  const skills = loadShippedSkills().map((skill) => skill.id);
+  const store = new MemoryStore();
+  await store.createType({ name: "people", description: "A person" });
+  const config = loadConfig({ store: "memory", organizerProvider: "fake", organizerDailyLimit: 20, logLevel: "error" });
+  const organizer = createOrganizer(store, config);
+  if (!organizer) throw new Error("Organizer is off");
+  const now = new Date().toISOString();
+  await store.storeBatch({
+    typeName: "people",
+    records: [
+      {
+        id: "smoke-1",
+        type: "people",
+        content: { name: "Smoke Person", mobile: "082 555 0199" },
+        contentKind: "json",
+        searchText: "smoke person",
+        createdAt: now,
+        updatedAt: now,
+        fedAt: now,
+        createdBy: "smoke",
+        updatedBy: "smoke",
+      },
+    ],
+  });
+  await organizer.organizeOne("smoke-1");
+  const record = await store.getEntity("smoke-1");
+  await store.close();
+  return {
+    skills,
+    status: record?.organizationStatus,
+    organized: Boolean(record?.organized?.skillId),
+  };
 }

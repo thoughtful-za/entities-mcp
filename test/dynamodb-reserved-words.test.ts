@@ -357,15 +357,17 @@ async function exerciseDynamoStore(fake: FakeDynamo): Promise<void> {
 }
 
 function sourceExpressions(): CapturedExpression[] {
-  const source = readFileSync(new URL("../src/store/dynamodb.ts", import.meta.url), "utf8");
   const found: CapturedExpression[] = [];
   const pattern = /\b(UpdateExpression|ConditionExpression|KeyConditionExpression|FilterExpression|ProjectionExpression)\s*:\s*(["'`])([\s\S]*?)\2/g;
-  for (const match of source.matchAll(pattern)) {
-    found.push({
-      kind: match[1] as ExpressionKind,
-      expression: match[3],
-      source: "src/store/dynamodb.ts",
-    });
+  for (const file of ["../src/store/dynamodb.ts", "../src/store/organizer-dynamodb.ts"]) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    for (const match of source.matchAll(pattern)) {
+      found.push({
+        kind: match[1] as ExpressionKind,
+        expression: match[3],
+        source: file.replace("../", ""),
+      });
+    }
   }
   return found;
 }

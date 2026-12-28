@@ -103,16 +103,16 @@ describe("review fixes", () => {
     try {
       await callTool(server.url, server.token, "store_entities", {
         type: "people",
-        records: [{ id: "keep", content: "Morgan Lee role: clerk", observed_at: "2020-01-01T00:00:00.000Z" }],
+        records: [{ id: "keep", content: "Morgan Lee role: clerk mobile 082 555 0111", observed_at: "2020-01-01T00:00:00.000Z" }],
       });
       await callTool(server.url, server.token, "store_entities", {
         type: "people",
-        records: [{ id: "dup", content: "Morgan Lee role: analyst", observed_at: "2026-01-01T00:00:00.000Z" }],
+        records: [{ id: "dup", content: "Morgan Lee role: analyst mobile 082 555 0111", observed_at: "2026-01-01T00:00:00.000Z" }],
       });
-      for (let i = 0; i < 40; i += 1) {
-        const got = await callTool(server.url, server.token, "get_entity", { id: "dup" });
-        const status = (got.parsed as { record?: { organization_status?: string } }).record?.organization_status;
-        if (status === "organized" || status === "merged") break;
+      for (let i = 0; i < 80; i += 1) {
+        const keepNow = await server.runtime.store.getEntity("keep");
+        const dupNow = await server.runtime.store.getEntity("dup");
+        if (keepNow?.mergedFrom?.includes("dup") || dupNow?.mergedInto === "keep" || keepNow?.mergedInto === "dup") break;
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       const before = await server.runtime.store.getEntity("keep");
@@ -121,8 +121,8 @@ describe("review fixes", () => {
       const dup = await server.runtime.store.getEntity("dup");
       assert.equal(dup?.mergedInto ?? null, null);
       assert.equal(keep?.mergedFrom?.length ?? 0, 0);
-      const keepRole = keep?.organized?.facts.find((fact) => fact.key === "role")?.value;
-      assert.equal(keepRole, before?.preMerge?.organized?.facts.find((fact) => fact.key === "role")?.value ?? "clerk");
+      const keepRole = keep?.organized?.facts.find((fact) => fact.key === "job_title" || fact.key === "role")?.value;
+      assert.equal(keepRole, "clerk");
     } finally {
       await server.close();
     }

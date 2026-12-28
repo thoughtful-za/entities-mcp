@@ -1,6 +1,7 @@
 import type { AppConfig } from "../config.js";
 import { CompositeStore } from "./facade.js";
 import { createDynamoClients, DynamoRecords, DynamoRegistry, ensureRegistryTable } from "./dynamodb.js";
+import { DynamoOrganizerStorage, ensureOrganizerTable, organizerTableName } from "./organizer-dynamodb.js";
 import { MemoryStore } from "./memory.js";
 import { OpenSearchIndex } from "./opensearch.js";
 import { SqliteStore } from "./sqlite.js";
@@ -25,7 +26,9 @@ export async function createStore(config: AppConfig): Promise<Store> {
     if (!region) throw new Error("AWS_REGION is required when STORE=dynamodb");
     const { client, doc } = createDynamoClients(region);
     await ensureRegistryTable(client, config.registryTable, config.resourcePrefix);
-    return new CompositeStore(
+    const organizerTable = organizerTableName(config.resourcePrefix);
+    await ensureOrganizerTable(client, organizerTable, config.resourcePrefix);
+    const store = new CompositeStore(
       new DynamoRegistry(doc, config.registryTable),
       new DynamoRecords(client, doc, config.resourcePrefix),
       new OpenSearchIndex({
@@ -38,6 +41,8 @@ export async function createStore(config: AppConfig): Promise<Store> {
         coldStartMs: config.opensearchColdStartMs,
       }),
     );
+    store.organizerStore = new DynamoOrganizerStorage(doc, organizerTable);
+    return store;
   }
   throw new Error("STORE must be memory, sqlite, dynamodb, or mongodb");
 }

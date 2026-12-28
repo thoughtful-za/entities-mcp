@@ -7,5 +7,5 @@ export function hashContent(content: unknown): string {
 export function organizedSearchText(rawSearchText: string, organized?: { summary: string; facts: Array<{ key: string; value: string }> } | null): string {
   if (!organized) return rawSearchText;
   const facts = organized.facts.map((fact) => `${fact.key} ${fact.value}`).join(" ");
-  return `${rawSearchText} ${organized.summary} ${facts}`.toLowerCase();
+  return `${rawSearchText} ${organized.summary} ${facts}`.toLowerCase().slice(0, 65536);
 }

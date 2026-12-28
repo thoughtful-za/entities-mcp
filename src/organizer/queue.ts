@@ -4,8 +4,10 @@ import type { AppConfig } from "../config.js";
 export interface OrganizeJob {
   id: string;
   attempt: number;
-  kind?: "organize" | "index";
+  kind?: "organize" | "index" | "drain" | "reprocess";
   storageId?: string;
+  runId?: string;
+  delaySeconds?: number;
 }
 
 export interface OrganizerQueue {
@@ -21,7 +23,13 @@ export class MemoryOrganizerQueue implements OrganizerQueue {
   private dead: Array<OrganizeJob & { reason: string }> = [];
 
   async enqueue(job: OrganizeJob): Promise<void> {
-    if (!this.queued.some((item) => item.id === job.id)) this.queued.push(job);
+    if (job.kind === "drain") {
+      if (!this.queued.some((item) => item.kind === "drain")) this.queued.push(job);
+      return;
+    }
+    if (!this.queued.some((item) => item.id === job.id && item.kind === job.kind && item.runId === job.runId)) {
+      this.queued.push(job);
+    }
   }
 
   async drain(): Promise<OrganizeJob[]> {
@@ -56,6 +64,7 @@ export class SqsOrganizerQueue implements OrganizerQueue {
       new SendMessageCommand({
         QueueUrl: this.queueUrl,
         MessageBody: JSON.stringify(job),
+        DelaySeconds: job.delaySeconds && job.delaySeconds > 0 ? Math.min(900, job.delaySeconds) : undefined,
       }),
     );
   }

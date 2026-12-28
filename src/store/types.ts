@@ -27,12 +27,15 @@ export interface Store {
   setKeyNoRateLimit(name: string, noRateLimit: boolean): Promise<boolean>;
   consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean>;
   consumeOrganizerBudget(day: string, limit: number): Promise<boolean>;
+  hasOrganizerBudget(day: string, limit: number): Promise<boolean>;
   setIndexRetry?(handler: (jobs: Array<{ id: string; storageId: string }>) => Promise<void>): void;
   seedTypes(types: Array<{ name: string; description?: string; aliases?: string[] }>): Promise<void>;
   rebuildIndex?(typeName?: string): Promise<{ rebuilt: string[] }>;
   listTypeRecords?(typeName: string): Promise<EntityRecord[]>;
+  listTypeRecordPage?(typeName: string, cursor?: string, limit?: number): Promise<{ items: EntityRecord[]; nextCursor?: string }>;
   countOrganizationStatuses?(): Promise<{ pending: number; failed: number; organized: number; merged: number }>;
   saveRecord?(record: EntityRecord): Promise<void>;
   syncIndex?(id: string, storageId?: string): Promise<void>;
+  organizerStore?: import("./organizer-types.js").OrganizerStorage;
   close(): Promise<void>;
 }

@@ -90,6 +90,47 @@ describe("worker", () => {
     assert.deepEqual(calls, [{ id: "ada-1", storageId: "abc12345" }]);
   });
 
+  it("does not drain the backlog after a batch when remaining time is low", async () => {
+    let drained = 0;
+    const store = {
+      getEntity: async () => record("ada-1", "organized"),
+    } as unknown as Store;
+    const organizer = {
+      organizeOne: async () => "organized",
+      drainBacklog: async () => {
+        drained += 1;
+        return 0;
+      },
+    };
+    const config = loadConfig({ organizerMaxAttempts: 3, logLevel: "error", organizerTimeoutMs: 60000 });
+    const result = await processWorkerBatch(event({ id: "ada-1", kind: "organize" }, "1"), store, organizer as never, config, {
+      remainingTimeMs: () => 1000,
+      minRemainingMs: 20000,
+    });
+    assert.equal(result.batchItemFailures.length, 1);
+    assert.equal(drained, 0);
+  });
+
+  it("passes remaining Lambda time into drain jobs", async () => {
+    const seen: Array<{ remaining?: number; min?: number }> = [];
+    const store = {
+      getEntity: async () => record("ada-1", "organized"),
+    } as unknown as Store;
+    const organizer = {
+      drainBacklog: async (_limit?: number, options?: { remainingTimeMs?: () => number; minRemainingMs?: number }) => {
+        seen.push({ remaining: options?.remainingTimeMs?.(), min: options?.minRemainingMs });
+        return 0;
+      },
+    };
+    const config = loadConfig({ organizerMaxAttempts: 3, logLevel: "error", organizerTimeoutMs: 60000, organizerBacklogDrain: 20 });
+    const result = await processWorkerBatch(event({ id: "drain", kind: "drain" }, "1"), store, organizer as never, config, {
+      remainingTimeMs: () => 45000,
+      minRemainingMs: 20000,
+    });
+    assert.equal(result.batchItemFailures.length, 0);
+    assert.deepEqual(seen, [{ remaining: 45000, min: 20000 }]);
+  });
+
   it("marks organization failed only for organize jobs after max attempts", async () => {
     const stored = record("ada-1", "pending");
     const saved: EntityRecord[] = [];

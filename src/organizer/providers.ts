@@ -56,23 +56,46 @@ class FakeProvider implements OrganizerProvider {
       const bits = (payload.records ?? []).map((record) => record.summary).join(" ");
       return JSON.stringify({ answer: bits || "No organized records matched." });
     }
-    const content = typeof payload.record?.content === "string" ? payload.record.content : JSON.stringify(payload.record?.content ?? "");
-    const head = content.toLowerCase().split(/\s+/).slice(0, 2).join(" ");
-    const duplicate = (payload.candidates ?? []).find((candidate) => candidate.summary.toLowerCase().startsWith(head) && head.length > 3);
-    const related = (payload.candidates ?? [])
-      .filter((candidate) => candidate.id !== payload.record?.id && content.toLowerCase().includes(candidate.summary.toLowerCase().split(" ")[0] ?? "___"))
-      .slice(0, 3)
-      .map((candidate) => ({ id: candidate.id, type: candidate.type, reason: "Mentioned in the record content" }));
-    const role = /role:\s*([a-z0-9-]+)/i.exec(content)?.[1];
+    if (payload.task === "panel_vote") {
+      const votePayload = payload as {
+        records?: Array<{ id: string; content: unknown; facts?: Array<{ canonical?: string; normalized?: string; value?: string }> }>;
+        evidence?: Array<{ class?: string; fact?: string }>;
+        score?: number;
+      };
+      const records = votePayload.records ?? [];
+      const left = records[0];
+      const right = records[1];
+      const leftText = JSON.stringify(left?.content ?? "").toLowerCase();
+      const rightText = JSON.stringify(right?.content ?? "").toLowerCase();
+      const leftName = leftText.split(/[^a-z]+/).filter((part) => part.length > 2).slice(0, 2).join(" ");
+      const rightName = rightText.split(/[^a-z]+/).filter((part) => part.length > 2).slice(0, 2).join(" ");
+      const strong = (votePayload.evidence ?? []).some((item) => item.class === "strong");
+      const connection = (votePayload.evidence ?? []).some((item) => item.class === "connection");
+      if (strong || (leftName && leftName === rightName) || (votePayload.score ?? 0) >= 7) {
+        return JSON.stringify({ decision: "same", reason: "Shared identity or matching name", evidence: ["name"] });
+      }
+      if (connection) return JSON.stringify({ decision: "related", reason: "Connection only", evidence: ["connection"] });
+      return JSON.stringify({ decision: "separate", reason: "Not enough agreement", evidence: [] });
+    }
+    const record = (payload as { record?: { id: string; type: string; content: unknown } }).record;
+    const content = typeof record?.content === "string" ? record.content : JSON.stringify(record?.content ?? "");
+    const facts: Array<{ key: string; value: string }> = [];
+    if (record?.content && typeof record.content === "object" && !Array.isArray(record.content)) {
+      for (const [key, value] of Object.entries(record.content as Record<string, unknown>)) {
+        if (value !== null && value !== undefined) facts.push({ key, value: String(value) });
+      }
+    } else {
+      const role = /role:\s*([a-z0-9-]+)/i.exec(content)?.[1];
+      if (role) facts.push({ key: "role", value: role });
+      const name = content.split(/ role:|,| tel | mobile /i)[0]?.trim();
+      if (name) facts.push({ key: "name", value: name });
+    }
     return JSON.stringify({
       summary: content.slice(0, 160) || "Empty record",
-      facts: [
-        { key: "type", value: payload.record?.type ?? "unknown" },
-        ...(role ? [{ key: "role", value: role }] : []),
-      ],
-      related,
-      type_check: { ok: true, reason: "Current type is acceptable" },
-      duplicate_of: duplicate?.id ?? null,
+      facts,
+      related: [],
+      type_check: { ok: true, confidence: 0.2, reason: "Current type is acceptable" },
+      duplicate_of: null,
     });
   }
 }
@@ -174,6 +197,41 @@ class BedrockProvider implements OrganizerProvider {
     if (!text) throw new AppError("organizer_provider", "Bedrock returned no content", 502, true);
     return text;
   }
+}
+
+export function parseProviderSpec(spec: string, fallback: AppConfig["organizerProvider"]): { provider: AppConfig["organizerProvider"]; model: string } {
+  const trimmed = spec.trim();
+  for (const provider of ["bedrock", "openai", "fake"] as const) {
+    const prefix = `${provider}:`;
+    if (trimmed.startsWith(prefix)) {
+      return { provider, model: trimmed.slice(prefix.length) };
+    }
+  }
+  return { provider: fallback, model: trimmed };
+}
+
+export function createNamedProvider(config: AppConfig, spec: string): OrganizerProvider {
+  const { provider, model } = parseProviderSpec(spec, config.organizerProvider);
+  if (provider === "fake") {
+    const fake = new FakeProvider();
+    fake.name = model || "fake-organizer";
+    return fake;
+  }
+  if (provider === "openai") {
+    if (!config.openaiBaseUrl || !config.openaiApiKey) {
+      throw new Error("OPENAI_BASE_URL and OPENAI_API_KEY are required for an openai panel model");
+    }
+    return new OpenAICompatibleProvider(config.openaiBaseUrl, config.openaiApiKey, model);
+  }
+  if (!config.awsRegion) throw new Error("AWS_REGION is required for a bedrock panel model");
+  return new BedrockProvider(config.awsRegion, model, config.organizerMaxTokens, config.organizerTemperature);
+}
+
+export function createPanelProviders(config: AppConfig, primary: OrganizerProvider): { panel: OrganizerProvider[]; tieBreak?: OrganizerProvider } {
+  const specs = config.organizerPanelModels;
+  const panel = specs.length > 0 ? specs.map((spec) => createNamedProvider(config, spec)) : [primary];
+  const tieBreak = config.organizerPanelTiebreak ? createNamedProvider(config, config.organizerPanelTiebreak) : undefined;
+  return { panel, tieBreak };
 }
 
 export function createOrganizerProvider(config: AppConfig): OrganizerProvider | null {

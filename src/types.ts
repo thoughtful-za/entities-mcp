@@ -34,6 +34,12 @@ export interface OrganizedView {
   model: string;
   organizedAt: string;
   sourceHash: string;
+  skillId?: string;
+  skillVersion?: string;
+  specVersion?: string;
+  skillSha256?: string;
+  organizedType?: string;
+  panelModels?: string[];
 }
 
 export interface EntityRecord {

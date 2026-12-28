@@ -259,26 +259,48 @@ export class EntityService {
     if (serialized.bytes > this.config.maxRecordBytes) {
       throw new AppError("record_too_large", `Each record must be at most ${this.config.maxRecordBytes} bytes`);
     }
+    const now = new Date().toISOString();
+    const contentChanged =
+      input.content !== undefined &&
+      (serialized.kind !== existing.contentKind || JSON.stringify(serialized.stored) !== JSON.stringify(existing.content));
+    await this.store.organizerStore?.putVersion({
+      id: existing.id,
+      versionAt: existing.updatedAt || existing.fedAt || existing.createdAt,
+      type: existing.type,
+      content: existing.content,
+      contentKind: existing.contentKind,
+      fedAt: existing.fedAt ?? existing.createdAt,
+      observedAt: existing.observedAt ?? null,
+      updatedBy: existing.updatedBy,
+    });
+    const suppliedObserved = input.observedAt === undefined ? undefined : parseTimestamp(input.observedAt, "observed_at");
     const updated: EntityRecord = {
       ...existing,
       type: nextType,
       content: serialized.stored,
       contentKind: serialized.kind,
       searchText: contentToSearchText(serialized.stored, serialized.kind),
-      updatedAt: new Date().toISOString(),
+      updatedAt: now,
+      fedAt: contentChanged ? now : existing.fedAt ?? existing.createdAt,
       updatedBy: input.client,
-      observedAt: input.observedAt === undefined ? existing.observedAt : parseTimestamp(input.observedAt, "observed_at") ?? null,
+      observedAt:
+        suppliedObserved !== undefined
+          ? suppliedObserved
+          : contentChanged
+            ? null
+            : existing.observedAt ?? null,
     };
     await this.store.updateEntity(
       {
         ...updated,
-        organizationStatus: this.organizer ? "pending" : existing.organizationStatus ?? "off",
+        organizationStatus: existing.mergedInto ? "merged" : this.organizer ? "pending" : existing.organizationStatus ?? "off",
         organized: existing.organized,
         mergedInto: existing.mergedInto,
         mergedFrom: existing.mergedFrom,
       },
       existing.type,
     );
+    if (existing.mergedInto) await this.organizer?.rebuildEntity(existing.mergedInto);
     await this.organizer?.enqueue([updated.id]);
     return {
       status: "updated" as const,

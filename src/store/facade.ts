@@ -16,6 +16,8 @@ function withType(record: EntityRecord, typeName: string): EntityRecord {
 }
 
 export class CompositeStore implements Store {
+  organizerStore?: import("./organizer-types.js").OrganizerStorage;
+
   constructor(
     private registry: Registry,
     private records: RecordStorage,
@@ -251,14 +253,19 @@ export class CompositeStore implements Store {
     return counts;
   }
 
-  async listTypeRecords(typeName: string): Promise<EntityRecord[]> {
+  async listTypeRecordPage(typeName: string, cursor?: string, limit = 50): Promise<{ items: EntityRecord[]; nextCursor?: string }> {
     const type = await this.registry.resolveType(typeName);
-    if (!type) return [];
+    if (!type) return { items: [] };
+    const page = await this.records.listAll(type.storageId, cursor, limit);
+    return { items: page.items.map((item) => withType(item, type.name)), nextCursor: page.nextCursor };
+  }
+
+  async listTypeRecords(typeName: string): Promise<EntityRecord[]> {
     const items: EntityRecord[] = [];
     let cursor: string | undefined;
     do {
-      const page = await this.records.listAll(type.storageId, cursor, 50);
-      items.push(...page.items.map((item) => withType(item, type.name)));
+      const page = await this.listTypeRecordPage(typeName, cursor, 50);
+      items.push(...page.items);
       cursor = page.nextCursor;
     } while (cursor);
     return items;
@@ -332,6 +339,10 @@ export class CompositeStore implements Store {
     return this.registry.consumeOrganizerBudget(day, limit);
   }
 
+  hasOrganizerBudget(day: string, limit: number): Promise<boolean> {
+    return this.registry.hasOrganizerBudget(day, limit);
+  }
+
   setIndexRetry(handler: (jobs: Array<{ id: string; storageId: string }>) => Promise<void>): void {
     this.indexRetry = handler;
   }
@@ -361,6 +372,7 @@ export class CompositeStore implements Store {
   }
 
   async close(): Promise<void> {
+    await this.organizerStore?.close();
     await this.searchIndex.close();
     await this.records.close();
     await this.registry.close();
