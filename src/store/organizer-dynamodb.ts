@@ -517,6 +517,13 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: this.backlogIdPk(id), sk: "META" } }));
   }
 
+  async getBacklog(id: string): Promise<BacklogItem | null> {
+    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: this.backlogIdPk(id), sk: "META" } }));
+    const item = result.Item as BacklogItem | undefined;
+    if (!item?.id) return null;
+    return { id: item.id, enqueuedAt: item.enqueuedAt, reason: item.reason, attempts: item.attempts ?? 0 };
+  }
+
   async listBacklog(limit = 50): Promise<BacklogItem[]> {
     const items: BacklogItem[] = [];
     for (let shard = 0; shard < 16; shard += 1) {

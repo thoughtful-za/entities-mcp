@@ -254,8 +254,9 @@ describe("organizer integration", () => {
     assert.equal(status.backlog, 1);
     await store.saveRecord?.({ ...(await store.getEntity("b2"))!, organizationStatus: "failed" });
     const recovered = await organizer!.recoverFailed();
-    assert.ok(recovered >= 1);
-    assert.equal((await store.getEntity("b2"))?.organizationStatus, "pending");
+    assert.equal(recovered, 0);
+    assert.equal(await store.organizerStore?.backlogCount(), 1);
+    assert.equal((await store.getEntity("b2"))?.organizationStatus, "failed");
     await store.close();
   });
 

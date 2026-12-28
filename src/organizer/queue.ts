@@ -4,10 +4,12 @@ import type { AppConfig } from "../config.js";
 export interface OrganizeJob {
   id: string;
   attempt: number;
-  kind?: "organize" | "index" | "drain" | "reprocess";
+  kind?: "organize" | "index" | "drain" | "reprocess" | "backfill";
   storageId?: string;
   runId?: string;
   delaySeconds?: number;
+  concurrency?: number;
+  fresh?: boolean;
 }
 
 export interface OrganizerQueue {

@@ -23,7 +23,7 @@ function usage(): never {
   entities-mcp organizer skills list
   entities-mcp organizer backlog drain
   entities-mcp organizer backlog recover-failed
-  entities-mcp organizer index backfill [--resume] [--fresh]
+  entities-mcp organizer index backfill [--resume] [--fresh] [--concurrency <n>] [--remote]
   entities-mcp organizer reprocess [--type <type>] [--ids a,b] [--from <time>] [--to <time>] [--skill-version-below skill@version] [--all] [--dry-run]
   entities-mcp organizer reprocess --run <id> --apply|--status|--pause|--resume|--cancel|--rollback
 `);
@@ -162,9 +162,20 @@ async function runCli(
     if (group === "organizer" && action === "index") {
       const organizer = createOrganizer(store, config);
       if (!organizer) throw new Error("Organizer is off");
+      const concurrency = arg("--concurrency") ? Number(arg("--concurrency")) : undefined;
+      if (concurrency !== undefined && (!Number.isFinite(concurrency) || concurrency < 1)) {
+        throw new Error("--concurrency must be a positive number");
+      }
+      if (hasFlag("--remote")) {
+        if (!config.organizerQueueUrl) throw new Error("ORGANIZER_QUEUE_URL is required for --remote backfill");
+        await organizer.enqueueBackfill({ concurrency, fresh: hasFlag("--fresh") });
+        console.log("Queued identifier index backfill for the worker");
+        return;
+      }
       const count = await organizer.backfillIndex({
         resume: !hasFlag("--fresh"),
         fresh: hasFlag("--fresh"),
+        concurrency,
         onProgress: (done, id) => {
           if (done === 1 || done % 100 === 0) console.log(`Backfilled ${done} record(s), last ${id}`);
         },
@@ -184,7 +195,6 @@ async function runCli(
       const backlogAction = process.argv[4];
       if (backlogAction === "recover-failed") {
         const count = await organizer.recoverFailed();
-        if (!config.organizerQueueUrl) await organizer.processQueue();
         console.log(`Recovered ${count} record(s) into the organizer backlog`);
         return;
       }
@@ -250,7 +260,13 @@ async function runCli(
           skillVersionBelow: arg("--skill-version-below"),
           all: hasFlag("--all"),
         },
-        { dryRun: true, background: Boolean(config.organizerQueueUrl) },
+        {
+          dryRun: true,
+          background: Boolean(config.organizerQueueUrl),
+          onProgress: (scanned, selected) => {
+            console.log(`Selected ${selected} of ${scanned} scanned record(s)`);
+          },
+        },
       );
       console.log(JSON.stringify({ runId: run.id, state: run.state, preview: run.preview, progress: run.progress }, null, 2));
       return;

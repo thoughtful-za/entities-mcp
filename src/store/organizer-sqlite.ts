@@ -184,6 +184,14 @@ export class SqliteOrganizerStorage implements OrganizerStorage {
     this.db.prepare("DELETE FROM organizer_backlog WHERE id = ?").run(id);
   }
 
+  async getBacklog(id: string): Promise<BacklogItem | null> {
+    await this.ensure();
+    const row = this.db.prepare("SELECT id, enqueued_at, reason, attempts FROM organizer_backlog WHERE id = ?").get(id) as
+      | { id: string; enqueued_at: string; reason: string; attempts: number }
+      | undefined;
+    return row ? { id: row.id, enqueuedAt: row.enqueued_at, reason: row.reason, attempts: Number(row.attempts ?? 0) } : null;
+  }
+
   async listBacklog(limit = 50): Promise<BacklogItem[]> {
     await this.ensure();
     return (

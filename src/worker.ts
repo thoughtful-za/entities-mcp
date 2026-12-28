@@ -16,6 +16,8 @@ interface WorkerJob {
   kind?: string;
   storageId?: string;
   runId?: string;
+  concurrency?: number;
+  fresh?: boolean;
 }
 
 export interface WorkerBatchOptions {
@@ -45,6 +47,12 @@ export async function processWorkerBatch(
     }
 
     const receiveCount = Number(record.attributes?.ApproximateReceiveCount ?? "1");
+    let jobId: string | undefined;
+    try {
+      jobId = (JSON.parse(record.body) as WorkerJob).id;
+    } catch {
+      jobId = undefined;
+    }
     try {
       await runWithSearchDeadline(config.opensearchWorkerDeadlineMs, () =>
         processWorkerRecord(record, store, organizer, config, options),
@@ -52,11 +60,11 @@ export async function processWorkerBatch(
     } catch (error) {
       const name = error instanceof Error ? error.name : "Error";
       const message = error instanceof Error ? error.message : "failed";
-      log.error("organizer_job_failed", { error: name, message, attempt: receiveCount });
+      log.error("organizer_job_failed", { id: jobId, error: name, message, attempt: receiveCount });
       if (receiveCount >= config.organizerMaxAttempts) {
         try {
           const job = JSON.parse(record.body) as WorkerJob;
-          if (job.id && job.kind !== "index" && job.kind !== "drain") {
+          if (job.id && job.kind !== "index" && job.kind !== "drain" && job.kind !== "backfill") {
             const entity = await store.getEntity(job.id);
             if (entity) await store.saveRecord?.({ ...entity, organizationStatus: "failed" });
           }
@@ -98,6 +106,20 @@ async function processWorkerRecord(
       remainingTimeMs: options.remainingTimeMs,
       minRemainingMs: options.minRemainingMs ?? Math.max(20000, config.organizerTimeoutMs),
     });
+    return;
+  }
+  if (job.kind === "backfill") {
+    await organizer.backfillIndex({
+      resume: !job.fresh,
+      fresh: job.fresh,
+      concurrency: job.concurrency,
+      remainingTimeMs: options.remainingTimeMs,
+      minRemainingMs: options.minRemainingMs ?? Math.max(20000, config.organizerTimeoutMs),
+    });
+    const status = await organizer.backfillStatus();
+    if (!status.complete) {
+      await organizer.enqueueBackfill({ concurrency: job.concurrency });
+    }
     return;
   }
   if (job.kind === "reprocess" && job.runId) {

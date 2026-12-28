@@ -94,6 +94,10 @@ export class MongoOrganizerStorage implements OrganizerStorage {
     await this.db.collection("organizer_backlog").deleteOne({ id });
   }
 
+  async getBacklog(id: string): Promise<BacklogItem | null> {
+    return this.db.collection<BacklogItem>("organizer_backlog").findOne({ id }, { projection: { _id: 0 } });
+  }
+
   async listBacklog(limit = 50): Promise<BacklogItem[]> {
     return this.db.collection<BacklogItem>("organizer_backlog").find({}, { projection: { _id: 0 } }).sort({ enqueuedAt: 1, id: 1 }).limit(limit).toArray();
   }

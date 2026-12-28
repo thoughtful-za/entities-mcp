@@ -43,7 +43,7 @@ entities-mcp organizer backlog drain
 entities-mcp organizer backlog recover-failed
 ```
 
-`recover-failed` puts previously failed or leftover pending records back into the backlog.
+`recover-failed` puts previously failed records back into the backlog. It skips records that are already queued, leaves pending records alone, and does not drain the backlog. If search is warming up, it retries the status write and still queues the record.
 
 ## Reprocessing
 
@@ -83,7 +83,7 @@ On DynamoDB the runtime creates `{RESOURCE_PREFIX}-organizer` if it does not exi
 
 1. Build with `npm run build:lambda`. The zip includes `skills/`.
 2. Deploy the API and worker as today.
-3. Existing records keep working. Run `entities-mcp organizer index backfill` so records organized by the old code enter the identifier index.
+3. Existing records keep working. Run `entities-mcp organizer index backfill` so records organized by the old code enter the identifier index. Use `--concurrency` to set parallel writes, or `--remote` to queue a resumable worker job that continues within the Lambda time budget and does not spend model calls.
 4. Leave the existing SQS jobs in place. Old messages with only `id` and `attempt` are still valid. Already organized records are indexed and skipped.
 5. Run `entities-mcp organizer reprocess --all --dry-run` and then `--apply` when you want the new skills to rebuild organized views.
 6. If older records were marked failed because the daily limit was hit, run `entities-mcp organizer backlog recover-failed`.

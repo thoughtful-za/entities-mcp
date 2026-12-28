@@ -77,6 +77,7 @@ export interface OrganizerStorage {
   enqueueBacklog(item: BacklogItem): Promise<void>;
   removeBacklog(id: string): Promise<void>;
   listBacklog(limit?: number): Promise<BacklogItem[]>;
+  getBacklog(id: string): Promise<BacklogItem | null>;
   claimBacklog(limit: number, owner: string, ttlMs: number): Promise<BacklogItem[]>;
   backlogCount(): Promise<number>;
   hasBacklog(): Promise<boolean>;

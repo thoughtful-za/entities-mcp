@@ -110,6 +110,11 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
     return [...this.backlog.values()].sort((a, b) => a.enqueuedAt.localeCompare(b.enqueuedAt) || a.id.localeCompare(b.id)).slice(0, limit);
   }
 
+  async getBacklog(id: string): Promise<BacklogItem | null> {
+    const item = this.backlog.get(id);
+    return item ? { ...item } : null;
+  }
+
   async claimBacklog(limit: number, owner: string, ttlMs: number): Promise<BacklogItem[]> {
     const claimed: BacklogItem[] = [];
     for (const item of await this.listBacklog(limit * 2)) {
