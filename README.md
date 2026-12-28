@@ -328,7 +328,7 @@ Parameters:
 
 - `state` (string, optional): `pending`, `approved`, or `rejected`
 
-Response: `requests` and `types`. Listing does not finalize due requests.
+Response: `requests` and `types`. Listing does not finalize due requests. On AWS Lambda, listing a due request wakes the worker.
 
 #### rename_type
 

@@ -9,7 +9,7 @@ import { loadConfig } from "../src/config.ts";
 import { deterministicRenameCheck } from "../src/type-checks.ts";
 import { MemoryStore } from "../src/store/memory.ts";
 import { SqliteStore } from "../src/store/sqlite.ts";
-import { TypeReviewService } from "../src/type-review.ts";
+import { resetTypeReviewInvokeThrottle, setTypeReviewWorkerInvoker, TypeReviewService } from "../src/type-review.ts";
 import type { TypeRequest } from "../src/types.ts";
 import { callTool, startTestServer, type TestServer } from "./helpers.ts";
 
@@ -279,6 +279,64 @@ describe("type request review", () => {
     assert.equal((got.body as { request: { name: string } }).request.name, "vessel");
   });
 
+  it("does not write to the store when review passes run without a model", async () => {
+    const store = new MemoryStore();
+    const config = loadConfig({ store: "memory", typeReviewPeriodMs: 20 });
+    const review = new TypeReviewService(store, config);
+    const request = await review.submitCreate({
+      name: "vessel",
+      description: "A ship or boat used on water",
+      client: "tester",
+    });
+    await sleep(40);
+
+    let writes = 0;
+    const claim = store.claimTypeRequestFinalize.bind(store);
+    const complete = store.completeTypeRequest.bind(store);
+    const put = store.putTypeRequest.bind(store);
+    store.claimTypeRequestFinalize = async (...args) => {
+      writes += 1;
+      return claim(...args);
+    };
+    store.completeTypeRequest = async (...args) => {
+      writes += 1;
+      return complete(...args);
+    };
+    store.putTypeRequest = async (...args) => {
+      writes += 1;
+      return put(...args);
+    };
+
+    await review.finalizeDue();
+    await review.finalizeDue();
+    await review.finalizeDue();
+    await review.maybeFinalizeDue();
+    assert.equal(writes, 0);
+    const pending = await store.getTypeRequest(request.id);
+    assert.equal(pending?.state, "pending");
+    assert.equal(pending?.finalizeOwner, null);
+    assert.equal(await store.getType("vessel"), null);
+
+    const approved = await review.operatorApprove(request.id);
+    assert.equal(approved.state, "approved");
+    assert.ok(await store.getType("vessel"));
+    await store.close();
+
+    const rejectStore = new MemoryStore();
+    const rejectReview = new TypeReviewService(rejectStore, config);
+    const rejectRequest = await rejectReview.submitCreate({
+      name: "harbor",
+      description: "A sheltered port where vessels dock",
+      client: "tester",
+    });
+    await sleep(40);
+    await rejectReview.finalizeDue();
+    const rejected = await rejectReview.operatorReject(rejectRequest.id, "Not a distinct type");
+    assert.equal(rejected.state, "rejected");
+    assert.equal(await rejectStore.getType("harbor"), null);
+    await rejectStore.close();
+  });
+
   it("does not approve a due create request without a model review", async () => {
     server = await startTestServer({ config: { typeReviewPeriodMs: 40 } });
     const created = await callTool(server.url, server.token, "create_type", {
@@ -296,6 +354,56 @@ describe("type request review", () => {
     const approved = await review.operatorApprove(id);
     assert.equal(approved.state, "approved");
     assert.ok(await server.runtime.store.getType("vessel"));
+  });
+
+  it("wakes the worker for due requests when listing type requests", async () => {
+    const previousLambda = process.env.AWS_LAMBDA_FUNCTION_NAME;
+    const previousWorker = process.env.ORGANIZER_WORKER_FUNCTION;
+    process.env.AWS_LAMBDA_FUNCTION_NAME = "entities-api";
+    process.env.ORGANIZER_WORKER_FUNCTION = "entities-worker";
+    const invokes: Array<{ name: string; kind: string }> = [];
+    setTypeReviewWorkerInvoker(async (name, event) => {
+      invokes.push({ name, kind: event.kind });
+    });
+    resetTypeReviewInvokeThrottle();
+    try {
+      server = await startTestServer({ config: { typeReviewPeriodMs: 40 } });
+      const created = await api(server, "/v1/types", {
+        method: "POST",
+        token: server.token,
+        body: { name: "vessel", description: "A ship or boat used on water" },
+      });
+      const id = (created.body as { request: { id: string } }).request.id;
+      await sleep(80);
+
+      const listed = await api(server, "/v1/type-requests?state=pending", { token: server.token });
+      assert.equal(listed.status, 200);
+      assert.equal(
+        (listed.body as { requests: Array<{ id: string; state: string }> }).requests.find((request) => request.id === id)?.state,
+        "pending",
+      );
+      assert.deepEqual(invokes, [{ name: "entities-worker", kind: "type-review" }]);
+
+      const mcpListed = await callTool(server.url, server.token, "list_type_requests", { state: "pending" });
+      assert.equal(
+        (mcpListed.parsed as { requests: Array<{ id: string; state: string }> }).requests.find((request) => request.id === id)?.state,
+        "pending",
+      );
+      assert.equal(invokes.length, 1);
+
+      resetTypeReviewInvokeThrottle();
+      await callTool(server.url, server.token, "list_type_requests", { state: "pending" });
+      assert.equal(invokes.length, 2);
+      assert.equal((await server.runtime.store.getTypeRequest(id))?.state, "pending");
+      assert.equal(await server.runtime.store.getType("vessel"), null);
+    } finally {
+      setTypeReviewWorkerInvoker(null);
+      resetTypeReviewInvokeThrottle();
+      if (previousLambda === undefined) delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+      else process.env.AWS_LAMBDA_FUNCTION_NAME = previousLambda;
+      if (previousWorker === undefined) delete process.env.ORGANIZER_WORKER_FUNCTION;
+      else process.env.ORGANIZER_WORKER_FUNCTION = previousWorker;
+    }
   });
 
   it("lists type requests without finalizing a due request", async () => {
