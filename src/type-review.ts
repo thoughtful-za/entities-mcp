@@ -127,6 +127,7 @@ function parseVote(raw: string, fallback: string): ModelVote | null {
 }
 
 let lastWorkerInvokeAt = 0;
+let invokeTypeReviewWorker = invokeWorker;
 
 export class TypeReviewService {
   constructor(
@@ -338,6 +339,7 @@ export class TypeReviewService {
   }
 
   async listRequests(filter?: TypeRequestFilter): Promise<TypeRequest[]> {
+    await this.maybeFinalizeDue();
     return this.store.listTypeRequests(filter);
   }
 
@@ -410,6 +412,7 @@ export class TypeReviewService {
     if (!current) return null;
     if (current.state !== "pending") return current;
     if (!options.force && Date.parse(current.reviewEndsAt) > Date.now()) return current;
+    if (!options.operator && current.kind === "create" && !this.hasModel()) return current;
 
     const owner = randomUUID();
     const claimed = await this.store.claimTypeRequestFinalize(id, owner, this.leaseMs());
@@ -628,7 +631,7 @@ export class TypeReviewService {
     if (now - lastWorkerInvokeAt < 60000) return;
     lastWorkerInvokeAt = now;
     try {
-      await invokeWorker(worker, { kind: "type-review" }, this.config.awsRegion);
+      await invokeTypeReviewWorker(worker, { kind: "type-review" }, this.config.awsRegion);
     } catch (error) {
       log.error("type_review_invoke_failed", { error: error instanceof Error ? error.message : "failed" });
     }
@@ -662,4 +665,8 @@ export function startLocalTypeReview(service: TypeReviewService, intervalMs: num
 
 export function resetTypeReviewInvokeThrottle(): void {
   lastWorkerInvokeAt = 0;
+}
+
+export function setTypeReviewWorkerInvoker(invoker: typeof invokeWorker | null): void {
+  invokeTypeReviewWorker = invoker ?? invokeWorker;
 }

@@ -122,7 +122,7 @@ The server always sets `fed_at`. Clients may send `observed_at`. Time filters us
 | GET | `/v1/stats` | Type counts and total records |
 | GET | `/v1/types` | List approved types and pending type requests |
 | POST | `/v1/types` | Propose a type for review. HTTP 202 |
-| GET | `/v1/type-requests` | List type requests. Listing does not finalize due requests |
+| GET | `/v1/type-requests` | List type requests. Listing does not finalize due requests. On AWS Lambda, listing a due request wakes the worker |
 | GET | `/v1/type-requests/{id}` | Get one type request. On a local server, reading a due request finalizes it if review has not already run. On AWS Lambda, reading a due request only wakes the worker. Inline finalization happens only in local runs |
 | POST | `/v1/types/{type}/rename` | Propose a type rename for review. HTTP 202 |
 | POST | `/v1/types/{type}/aliases` | Add an alias after lighter checks |
@@ -168,7 +168,7 @@ Connect a Streamable HTTP client to `https://mcp.example.com/mcp` with the same 
 | `create_type` | Propose a type. Created only after review. |
 | `rename_type` | Propose a rename. Requires a reason. |
 | `get_type_request` | Get one type request. On a local server, reading a due request finalizes it if review has not already run. On AWS Lambda, reading a due request only wakes the worker. Inline finalization happens only in local runs. |
-| `list_type_requests` | List type requests. Listing does not finalize due requests. |
+| `list_type_requests` | List type requests. Listing does not finalize due requests. On AWS Lambda, listing a due request wakes the worker. |
 | `add_type_alias` | Add an alias after lighter checks. |
 | `get_related_entities` | Follow organized links from one record. |
 | `ask_entities` | Ask for an organized answer. Needs the organizer. |
