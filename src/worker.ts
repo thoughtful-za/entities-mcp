@@ -3,6 +3,7 @@ import type { Context, SQSEvent, SQSBatchResponse, SQSRecord } from "aws-lambda"
 import { loadConfig, type AppConfig } from "./config.js";
 import { log, setLogLevel } from "./log.js";
 import { createOrganizer, type OrganizerEngine } from "./organizer/index.js";
+import { TypeReviewService } from "./type-review.js";
 import { allowWorkerSelfInvoke } from "./organizer/invoke.js";
 import { loadShippedSkills } from "./organizer/skills.js";
 
@@ -321,12 +322,19 @@ export async function handler(event: SQSEvent | DirectWorkerEvent, context?: Con
         });
         return { reprocess: direct.runId };
       }
+      const typeReview = new TypeReviewService(store, config);
+      if (kind === "type-review") {
+        const reviewed = await typeReview.finalizeDue();
+        return { drained: reviewed };
+      }
       if (organizer) await restartStalledChains(organizer, store);
       const drained = organizer ? await organizer.drainBacklog(config.organizerBacklogDrain, { remainingTimeMs, minRemainingMs }) : 0;
+      await typeReview.finalizeDue();
       return { drained };
     }
     if (organizer && event.Records.length === 0) {
       const drained = await organizer.drainBacklog(config.organizerBacklogDrain, { remainingTimeMs, minRemainingMs });
+      await new TypeReviewService(store, config).finalizeDue();
       return { batchItemFailures: [], drained } as SQSBatchResponse;
     }
     const result = await processWorkerBatch(event, store, organizer, config, {
@@ -340,6 +348,7 @@ export async function handler(event: SQSEvent | DirectWorkerEvent, context?: Con
         await organizer.scheduleDrainWake(budgetLeft ? 0 : 900);
       }
     }
+    await new TypeReviewService(store, config).finalizeDue();
     return result;
   } finally {
     await store.close();

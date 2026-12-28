@@ -4,7 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import { AppError } from "../errors.js";
 import { encodeCursor, parseIdCursor, parseSearchCursor, tokenizeQuery } from "../normalize.js";
 import { recordTime } from "../time.js";
-import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery } from "../types.js";
+import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery, type TypeRequest, type TypeRequestFilter } from "../types.js";
+import { canClaimTypeRequest, matchesTypeRequestFilter, normalizeTypeRequest, sortTypeRequests } from "./type-request-store.js";
 
 import { CompositeStore } from "./facade.js";
 import { SqliteOrganizerStorage } from "./organizer-sqlite.js";
@@ -67,7 +68,29 @@ class SqliteRegistry implements Registry {
         day TEXT PRIMARY KEY,
         count INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS type_requests (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        state TEXT NOT NULL,
+        name TEXT NOT NULL,
+        from_name TEXT,
+        description TEXT NOT NULL DEFAULT '',
+        aliases TEXT NOT NULL DEFAULT '[]',
+        reason TEXT,
+        requested_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        review_ends_at TEXT NOT NULL,
+        finalized_at TEXT,
+        reject_code TEXT,
+        reject_reason TEXT,
+        suggested_type TEXT,
+        review_attempts INTEGER NOT NULL DEFAULT 0,
+        record_count INTEGER,
+        finalize_owner TEXT,
+        finalize_expires INTEGER
+      );
       CREATE INDEX IF NOT EXISTS keys_hash ON keys (hash);
+      CREATE INDEX IF NOT EXISTS type_requests_state ON type_requests (state, name);
     `);
     const keyColumns = this.db.prepare("PRAGMA table_info(keys)").all() as Array<{ name: string }>;
     if (!keyColumns.some((column) => column.name === "no_rate_limit")) {
@@ -286,6 +309,122 @@ class SqliteRegistry implements Registry {
       .run(client, windowId);
     const row = this.db.prepare("SELECT count FROM rate_limits WHERE client = ? AND window_id = ?").get(client, windowId) as { count: number };
     return Number(row.count) <= limit;
+  }
+
+  private readTypeRequest(row: Record<string, unknown> | undefined): TypeRequest | null {
+    if (!row) return null;
+    return normalizeTypeRequest({
+      id: String(row.id),
+      kind: String(row.kind) as TypeRequest["kind"],
+      state: String(row.state) as TypeRequest["state"],
+      name: String(row.name),
+      fromName: row.from_name ? String(row.from_name) : null,
+      description: String(row.description ?? ""),
+      aliases: parseJson<string[]>(String(row.aliases ?? "[]")),
+      reason: row.reason ? String(row.reason) : null,
+      requestedBy: String(row.requested_by),
+      createdAt: String(row.created_at),
+      reviewEndsAt: String(row.review_ends_at),
+      finalizedAt: row.finalized_at ? String(row.finalized_at) : null,
+      rejectCode: row.reject_code ? String(row.reject_code) : null,
+      rejectReason: row.reject_reason ? String(row.reject_reason) : null,
+      suggestedType: row.suggested_type ? String(row.suggested_type) : null,
+      reviewAttempts: Number(row.review_attempts ?? 0),
+      recordCount: row.record_count === null || row.record_count === undefined ? null : Number(row.record_count),
+      finalizeOwner: row.finalize_owner ? String(row.finalize_owner) : null,
+      finalizeExpires: row.finalize_expires === null || row.finalize_expires === undefined ? null : Number(row.finalize_expires),
+    });
+  }
+
+  async putTypeRequest(request: TypeRequest): Promise<void> {
+    this.db
+      .prepare(
+        `INSERT INTO type_requests (
+          id, kind, state, name, from_name, description, aliases, reason, requested_by, created_at, review_ends_at,
+          finalized_at, reject_code, reject_reason, suggested_type, review_attempts, record_count, finalize_owner, finalize_expires
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          kind = excluded.kind, state = excluded.state, name = excluded.name, from_name = excluded.from_name,
+          description = excluded.description, aliases = excluded.aliases, reason = excluded.reason,
+          requested_by = excluded.requested_by, created_at = excluded.created_at, review_ends_at = excluded.review_ends_at,
+          finalized_at = excluded.finalized_at, reject_code = excluded.reject_code, reject_reason = excluded.reject_reason,
+          suggested_type = excluded.suggested_type, review_attempts = excluded.review_attempts, record_count = excluded.record_count,
+          finalize_owner = excluded.finalize_owner, finalize_expires = excluded.finalize_expires`,
+      )
+      .run(
+        request.id,
+        request.kind,
+        request.state,
+        request.name,
+        request.fromName,
+        request.description,
+        JSON.stringify(request.aliases),
+        request.reason,
+        request.requestedBy,
+        request.createdAt,
+        request.reviewEndsAt,
+        request.finalizedAt,
+        request.rejectCode,
+        request.rejectReason,
+        request.suggestedType,
+        request.reviewAttempts,
+        request.recordCount,
+        request.finalizeOwner,
+        request.finalizeExpires,
+      );
+  }
+
+  async getTypeRequest(id: string): Promise<TypeRequest | null> {
+    return this.readTypeRequest(this.db.prepare("SELECT * FROM type_requests WHERE id = ?").get(id) as Record<string, unknown> | undefined);
+  }
+
+  async listTypeRequests(filter?: TypeRequestFilter): Promise<TypeRequest[]> {
+    const rows = this.db.prepare("SELECT * FROM type_requests").all() as Record<string, unknown>[];
+    return sortTypeRequests(rows.map((row) => this.readTypeRequest(row)!).filter((request) => matchesTypeRequestFilter(request, filter)));
+  }
+
+  async findPendingTypeRequestByName(name: string): Promise<TypeRequest | null> {
+    return this.readTypeRequest(
+      this.db.prepare("SELECT * FROM type_requests WHERE state = 'pending' AND name = ? ORDER BY created_at DESC").get(name) as
+        | Record<string, unknown>
+        | undefined,
+    );
+  }
+
+  async findPendingRenameForType(fromName: string): Promise<TypeRequest | null> {
+    return this.readTypeRequest(
+      this.db.prepare("SELECT * FROM type_requests WHERE state = 'pending' AND kind = 'rename' AND from_name = ?").get(fromName) as
+        | Record<string, unknown>
+        | undefined,
+    );
+  }
+
+  async countPendingTypeRequests(requestedBy: string): Promise<number> {
+    const row = this.db.prepare("SELECT COUNT(*) AS count FROM type_requests WHERE state = 'pending' AND requested_by = ?").get(requestedBy) as {
+      count: number;
+    };
+    return Number(row.count);
+  }
+
+  async findLatestRejectedTypeRequest(name: string, kind: TypeRequest["kind"]): Promise<TypeRequest | null> {
+    return this.readTypeRequest(
+      this.db
+        .prepare("SELECT * FROM type_requests WHERE state = 'rejected' AND name = ? AND kind = ? ORDER BY finalized_at DESC, created_at DESC")
+        .get(name, kind) as Record<string, unknown> | undefined,
+    );
+  }
+
+  async claimTypeRequestFinalize(id: string, owner: string, leaseMs: number): Promise<boolean> {
+    const current = await this.getTypeRequest(id);
+    if (!current || !canClaimTypeRequest(current)) return false;
+    const expires = Date.now() + leaseMs;
+    const result = this.db
+      .prepare(
+        `UPDATE type_requests SET finalize_owner = ?, finalize_expires = ?
+         WHERE id = ? AND state = 'pending' AND (finalize_owner IS NULL OR finalize_expires IS NULL OR finalize_expires <= ?)`,
+      )
+      .run(owner, expires, id, Date.now());
+    return Number(result.changes) > 0;
   }
 
   async close(): Promise<void> {}

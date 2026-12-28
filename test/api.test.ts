@@ -68,6 +68,8 @@ describe("entities api", () => {
     const store = (spec.paths["/v1/records"] as Record<string, { responses?: Record<string, unknown>; requestBody?: unknown }>).post;
     assert.ok(store?.requestBody);
     assert.ok(store?.responses?.["201"]);
+    const propose = (spec.paths["/v1/types"] as Record<string, { responses?: Record<string, unknown> }>).post;
+    assert.ok(propose?.responses?.["202"]);
     const list = (spec.paths["/v1/records"] as Record<string, { parameters?: Array<{ name: string }> }>).get;
     const names = (list?.parameters ?? []).map((item) => item.name);
     for (const name of ["type", "limit", "cursor", "from", "to"]) {
@@ -229,16 +231,17 @@ describe("entities api", () => {
     const created = await api(server, "/v1/types", {
       method: "POST",
       token: server.token,
-      body: { name: "vessel", description: "A ship" },
+      body: { name: "vessel", description: "A ship or boat used on water" },
     });
-    assert.equal(created.status, 201);
+    assert.equal(created.status, 202);
+    assert.equal((created.body as { status: string }).status, "pending");
 
-    const renamed = await api(server, "/v1/types/vessel/rename", {
+    const renamed = await api(server, "/v1/types/people/rename", {
       method: "POST",
       token: server.token,
-      body: { to: "ship" },
+      body: { to: "persons", reason: "Prefer a different plural spelling" },
     });
-    assert.equal(renamed.status, 200);
+    assert.equal(renamed.status, 400);
 
     const aliased = await api(server, "/v1/types/people/aliases", {
       method: "POST",

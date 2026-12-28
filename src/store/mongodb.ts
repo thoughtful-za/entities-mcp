@@ -2,7 +2,8 @@ import { MongoClient, type Db } from "mongodb";
 import { AppError } from "../errors.js";
 import { encodeCursor, parseIdCursor, parseSearchCursor, tokenizeQuery } from "../normalize.js";
 import { inTimeRange, recordTime } from "../time.js";
-import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery } from "../types.js";
+import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type SearchQuery, type TypeRequest, type TypeRequestFilter } from "../types.js";
+import { canClaimTypeRequest, matchesTypeRequestFilter, normalizeTypeRequest, sortTypeRequests } from "./type-request-store.js";
 import { CompositeStore } from "./facade.js";
 import { MongoOrganizerStorage } from "./organizer-mongodb.js";
 import type { IdLocation, RecordStorage, Registry, SearchHitResult, SearchIndex, TypeStorageInfo } from "./interfaces.js";
@@ -18,6 +19,7 @@ class MongoRegistry implements Registry {
   private counts() { return this.db.collection<{ storageId: string; shard: number; count: number }>("registry_counts"); }
   private keys() { return this.db.collection<KeyRecord>("registry_keys"); }
   private rates() { return this.db.collection<{ client: string; windowId: string; count: number }>("registry_rates"); }
+  private typeRequests() { return this.db.collection<TypeRequest>("registry_type_requests"); }
 
   async ensure(): Promise<void> {
     await this.types().createIndex({ name: 1 }, { unique: true });
@@ -27,6 +29,9 @@ class MongoRegistry implements Registry {
     await this.keys().createIndex({ name: 1 }, { unique: true });
     await this.keys().createIndex({ hash: 1 });
     await this.db.collection("registry_budget").createIndex({ day: 1 }, { unique: true });
+    await this.typeRequests().createIndex({ id: 1 }, { unique: true });
+    await this.typeRequests().createIndex({ state: 1, name: 1 });
+    await this.typeRequests().createIndex({ requestedBy: 1, state: 1 });
   }
 
   async listTypes(): Promise<TypeStorageInfo[]> {
@@ -192,6 +197,56 @@ class MongoRegistry implements Registry {
       { upsert: true, returnDocument: "after" },
     );
     return Number(result?.count ?? 1) <= limit;
+  }
+
+  async putTypeRequest(request: TypeRequest): Promise<void> {
+    await this.typeRequests().updateOne({ id: request.id }, { $set: request }, { upsert: true });
+  }
+
+  async getTypeRequest(id: string): Promise<TypeRequest | null> {
+    const item = await this.typeRequests().findOne({ id }, { projection: { _id: 0 } });
+    return item ? normalizeTypeRequest(item) : null;
+  }
+
+  async listTypeRequests(filter?: TypeRequestFilter): Promise<TypeRequest[]> {
+    const items = await this.typeRequests().find({}, { projection: { _id: 0 } }).toArray();
+    return sortTypeRequests(items.map((item) => normalizeTypeRequest(item)).filter((request) => matchesTypeRequestFilter(request, filter)));
+  }
+
+  async findPendingTypeRequestByName(name: string): Promise<TypeRequest | null> {
+    const item = await this.typeRequests().findOne({ state: "pending", name }, { projection: { _id: 0 } });
+    return item ? normalizeTypeRequest(item) : null;
+  }
+
+  async findPendingRenameForType(fromName: string): Promise<TypeRequest | null> {
+    const item = await this.typeRequests().findOne({ state: "pending", kind: "rename", fromName }, { projection: { _id: 0 } });
+    return item ? normalizeTypeRequest(item) : null;
+  }
+
+  async countPendingTypeRequests(requestedBy: string): Promise<number> {
+    return this.typeRequests().countDocuments({ state: "pending", requestedBy });
+  }
+
+  async findLatestRejectedTypeRequest(name: string, kind: TypeRequest["kind"]): Promise<TypeRequest | null> {
+    const items = await this.typeRequests().find({ state: "rejected", name, kind }, { projection: { _id: 0 } }).toArray();
+    const sorted = sortTypeRequests(items.map((item) => normalizeTypeRequest(item)));
+    return sorted[0] ?? null;
+  }
+
+  async claimTypeRequestFinalize(id: string, owner: string, leaseMs: number): Promise<boolean> {
+    const current = await this.getTypeRequest(id);
+    if (!current || !canClaimTypeRequest(current)) return false;
+    const now = Date.now();
+    const result = await this.typeRequests().findOneAndUpdate(
+      {
+        id,
+        state: "pending",
+        $or: [{ finalizeOwner: null }, { finalizeOwner: { $exists: false } }, { finalizeExpires: { $lte: now } }],
+      },
+      { $set: { finalizeOwner: owner, finalizeExpires: now + leaseMs } },
+      { returnDocument: "after" },
+    );
+    return Boolean(result);
   }
 
   async close(): Promise<void> {}

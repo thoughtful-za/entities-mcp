@@ -79,7 +79,7 @@ The server also keeps created and updated timestamps, and the name of the client
 
 Records are grouped by type, such as `people`, `organization`, and `product`. A type can have a short description and other names, called aliases. The server starts empty unless the operator chooses the first types.
 
-When an AI wants to save records, it and the server agree on a type first. If a client arrives with records it wants to call `human`, and `human` is not an existing type or alias, the server stores nothing. It returns a negotiation response that lists the current types, with descriptions and counts, plus any close matches. The client then resubmits with an existing type such as `people`, or deliberately asks to create a new type. The original word can be remembered as an alias, so later writes of `human` land on `people`. Creating a type is a deliberate choice. Batch writes are atomic with that type decision: either every record in the call is stored, or none are. Type names are normalized for case and whitespace, so `People` and `people` are the same type.
+When an AI wants to save records, it and the server agree on a type first. If a client arrives with records it wants to call `human`, and `human` is not an existing type or alias, the server stores nothing. It returns a negotiation response that lists the current types, with descriptions and counts, plus any close matches. The client then resubmits with an existing type such as `people`, or proposes a new type. The original word can be remembered as an alias, so later writes of `human` land on `people`. Type management is AI driven. Callers only propose a new type, a rename, or an alias. They cannot create or rename a type themselves. A proposed type stays pending for a review period, then the internal review approves or rejects it. Storage for a new type is created only after approval. Batch writes stay atomic with that type decision: either every record in the call is stored, or none are. Type names are normalized for case and whitespace, so `People` and `people` are the same type.
 
 ![Type negotiation: an AI client offers records labeled human, the server lists known types and a close match, and the client can resubmit as people or create a new type](docs/images/type-negotiation.jpg)
 
@@ -155,9 +155,9 @@ Then do one of the following:
 
 1. Resubmit with an existing type, for example `people` instead of `human`.
 2. If you want the server to remember the original word, resubmit with `type` set to the chosen existing type and `remember_alias` set to the original word, for example `human`.
-3. Only if you deliberately want a new type, resubmit with the new name and `create_type` set to `true`. You may also send `type_description`.
+3. Only if you deliberately want a new type, resubmit with the new name and `create_type` set to `true`. Send a meaningful `type_description`. Nothing is stored. The response status is `type_pending`. Poll `get_type_request` and retry the write after the type is approved.
 
-Do not set `create_type` unless a new type is actually needed. Batch writes are atomic with the type decision. Either every record in the call is stored, or none are.
+Do not set `create_type` unless a new type is actually needed. A proposal does not create the type. The internal review decides after the pending period. Obvious duplicates, near duplicates, unnecessary names, and nonsense names are rejected immediately.
 
 ### Tools
 
@@ -170,10 +170,12 @@ Successful tool results are JSON in the text content and in `structuredContent`.
 | `get_entity` | Fetch one record by id. |
 | `update_entity` | Change content and optionally type. |
 | `delete_entity` | Delete a record by id. |
-| `list_types` | List types, descriptions, aliases, and counts. |
-| `create_type` | Create a type on purpose. |
-| `rename_type` | Rename a type, or merge it into an existing type. |
-| `add_type_alias` | Add an alias for an existing type. |
+| `list_types` | List approved types and pending type requests separately. |
+| `create_type` | Propose a type. The type is created only after review. |
+| `rename_type` | Propose a rename. Renames mostly fail unless the current name is clearly wrong. |
+| `get_type_request` | Get one type create or rename request. |
+| `list_type_requests` | List type create and rename requests. |
+| `add_type_alias` | Add an alias after lighter nonsense and conflict checks. |
 | `get_related_entities` | Follow organized links from one record to related records. |
 | `ask_entities` | Ask for an organized answer across matching records. |
 | `unmerge_entity` | Reverse a duplicate merge. |
@@ -194,8 +196,8 @@ Parameters:
 
 - `type` (string, required): type name or alias
 - `records` (array, required, at least one): each item has `content` (string, object, or array), optional `id`, and optional `observed_at`
-- `create_type` (boolean, optional): set true only to create a new type on purpose
-- `type_description` (string, optional): used when creating a new type
+- `create_type` (boolean, optional): set true only to propose a new type for review
+- `type_description` (string, optional): meaningful description used when proposing a new type
 - `remember_alias` (string, optional): original word to store as an alias of the chosen type
 
 Success response when stored:
@@ -208,6 +210,8 @@ Success response when stored:
 - `types`: current type list with counts
 
 Negotiation response: see the type negotiation section. Nothing is stored.
+
+If `create_type` is true and the type is unknown, nothing is stored. The response status is `type_pending`, with `code` set to `type_pending`, `stored` set to `false`, and the pending `request`. Retry after the request is approved.
 
 #### search_entities
 
@@ -290,34 +294,57 @@ List managed types.
 
 Parameters: none.
 
-Response: `types`, each with `name`, `description`, `aliases`, and `count`.
+Response: `types`, each with `name`, `description`, `aliases`, and `count`. Pending create and rename requests are listed separately in `pending_requests`.
 
 #### create_type
 
-Create a new type. Use this only as a deliberate choice.
+Propose a new type. Callers only propose. The type is not created immediately, and no storage is created for it yet.
 
 Parameters:
 
 - `name` (string, required)
-- `description` (string, optional)
+- `description` (string, required): meaningful description of what records of this type represent
 - `aliases` (array of strings, optional)
 
-Success: `status` is `created`, with `type` and `types`.
+Success: `status` is `pending`, with `request` including `id`, `name`, `description`, `aliases`, and `review_ends_at`. After the review period the request becomes `approved` or `rejected`. A rejection includes `reject_code`, `reject_reason`, and `suggested_type` when an existing type is a better fit.
+
+The same name submitted while a request is pending returns the existing request. A rejected name cannot be submitted again until the description changes. Each key can have a limited number of pending requests.
+
+#### get_type_request
+
+Get one type request by id.
+
+Parameters:
+
+- `id` (string, required)
+
+Response: `status` and `request`. Reading a due request finalizes it if review has not already run.
+
+#### list_type_requests
+
+List type requests.
+
+Parameters:
+
+- `state` (string, optional): `pending`, `approved`, or `rejected`
+
+Response: `requests` and `types`.
 
 #### rename_type
 
-Rename a type. If the target name already exists, records are merged into that type and the old name is kept as an alias.
+Propose a type rename. Callers only propose. The rename uses the same pending period and review as `create_type`. Renames should mostly fail. A rename is approved only when the current name is clearly wrong, misleading, or misspelled and the new name is clearly better. Cosmetic changes, synonyms, style preferences, and anything that would churn existing clients are rejected. Without a model configured, client renames are rejected unless an operator approves them through the CLI. Only one rename can be pending for a type.
 
 Parameters:
 
 - `from` (string, required)
 - `to` (string, required)
+- `reason` (string, required): why the current name is wrong, misleading, or misspelled
 
-Success: `status` is `renamed`, with `type` and `types`.
+Success: `status` is `pending`, with `request`.
 
 #### add_type_alias
 
-Add an alias for an existing type.
+Add an alias for an existing type. Aliases use a lighter form of the same checks. Nonsense names, attribute names, duplicates, and names that conflict with another type are rejected.
 
 Parameters:
 
@@ -414,9 +441,10 @@ If you omit `id` on store, the server creates a UUID. If you supply an id that a
 
 - An alias resolves to one type.
 - Writing with an alias stores records under the canonical type.
-- `remember_alias` on `store_entities` adds the original word as an alias after the type is chosen.
+- `remember_alias` on `store_entities` adds the original word as an alias after the type is chosen, using the same alias checks.
 - `add_type_alias` adds an alias later.
 - An alias cannot collide with another type or alias.
+- An alias cannot be nonsense, a placeholder, or an attribute name.
 
 ### Errors and limits
 
@@ -479,6 +507,11 @@ npx tsx src/cli.ts types seed --name people --description "A person" --alias per
 
 # List types.
 npx tsx src/cli.ts types list
+
+# List, approve, or reject type requests. Operator seeding stays immediate.
+npx tsx src/cli.ts types requests list
+npx tsx src/cli.ts types requests approve --id REQUEST_ID
+npx tsx src/cli.ts types requests reject --id REQUEST_ID --reason "Not a distinct type"
 
 # Rebuild search indexes from stored records.
 npx tsx src/cli.ts index rebuild
@@ -747,6 +780,9 @@ This writes `dist/entities-mcp-lambda.zip`. The API handler is `lambda.handler`.
 | `RATE_LIMIT_PER_MINUTE` | `120` | Per client key, per minute. |
 | `SEARCH_DEFAULT_LIMIT` | `20` | Default search page size. |
 | `SEARCH_MAX_LIMIT` | `100` | Maximum search page size. |
+| `TYPE_REVIEW_PERIOD_MS` | `600000` | How long a type create or rename request stays pending before review. Default 10 minutes. |
+| `TYPE_REQUEST_LIMIT_PER_KEY` | `3` | Maximum pending type requests one client key can have. |
+| `TYPE_REVIEW_MAX_ATTEMPTS` | `3` | Model review retries before a request is rejected with `review_failed`. |
 | `INITIAL_TYPES` | empty | Optional JSON array of types to seed when the store has none. |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
 | `ORGANIZER_PROVIDER` | `off` | `off`, `fake`, `bedrock`, or `openai`. |

@@ -40,7 +40,7 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
         "store_entities",
         {
           description:
-            "Store one or more free-form records of a given type. If the type is unknown, nothing is stored and the response lists existing types so you can resubmit with an existing type or set create_type to true.",
+            "Store one or more free-form records of a given type. If the type is unknown, nothing is stored and the response lists existing types so you can resubmit with an existing type or propose a new type with create_type true. A proposed type is not created immediately. The internal review decides after a pending period. If the type is pending, nothing is stored and the response status is type_pending.",
           inputSchema: z.object({
             type: z.string().describe("Type name or alias, for example people or human"),
             records: z
@@ -56,8 +56,8 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
             create_type: z
               .boolean()
               .optional()
-              .describe("Set true only when you deliberately want to create a new type."),
-            type_description: z.string().optional().describe("Short description used when creating a new type."),
+              .describe("Set true only when you deliberately want to propose a new type for review."),
+            type_description: z.string().optional().describe("Meaningful description used when proposing a new type."),
             remember_alias: z
               .string()
               .optional()
@@ -175,7 +175,7 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
       server.registerTool(
         "list_types",
         {
-          description: "List managed types with descriptions, aliases, and record counts.",
+          description: "List managed types with descriptions, aliases, and record counts. Pending type requests are listed separately.",
           inputSchema: z.object({}),
         },
         async () => {
@@ -190,16 +190,17 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
       server.registerTool(
         "create_type",
         {
-          description: "Create a new type. Use this only as a deliberate choice.",
+          description:
+            "Propose a new type. Callers only propose. The type is not created immediately. The request stays pending for a review period, then the internal review approves or rejects it. A meaningful description is required.",
           inputSchema: z.object({
             name: z.string(),
-            description: z.string().optional(),
+            description: z.string().describe("Meaningful description of what records of this type represent."),
             aliases: z.array(z.string()).optional(),
           }),
         },
         async (args) => {
           try {
-            return toolResult(await service.createType(args));
+            return toolResult(await service.createType({ ...args, client }));
           } catch (error) {
             return toolError(error);
           }
@@ -210,15 +211,50 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
         "rename_type",
         {
           description:
-            "Rename a type. If the target name already exists, records are merged into that type and the old name is kept as an alias.",
+            "Propose a type rename. Callers only propose. Renames mostly fail. A rename is approved only when the current name is clearly wrong, misleading, or misspelled and the new name is clearly better. A reason is required.",
           inputSchema: z.object({
             from: z.string(),
             to: z.string(),
+            reason: z.string().describe("Why the current name is wrong, misleading, or misspelled."),
           }),
         },
         async (args) => {
           try {
-            return toolResult(await service.renameType(args));
+            return toolResult(await service.renameType({ ...args, client }));
+          } catch (error) {
+            return toolError(error);
+          }
+        },
+      );
+
+      server.registerTool(
+        "get_type_request",
+        {
+          description: "Get one type create or rename request by id, including pending, approved, and rejected states.",
+          inputSchema: z.object({
+            id: z.string(),
+          }),
+        },
+        async ({ id }) => {
+          try {
+            return toolResult(await service.getTypeRequest(id));
+          } catch (error) {
+            return toolError(error);
+          }
+        },
+      );
+
+      server.registerTool(
+        "list_type_requests",
+        {
+          description: "List type create and rename requests. Optionally filter by state: pending, approved, or rejected.",
+          inputSchema: z.object({
+            state: z.enum(["pending", "approved", "rejected"]).optional(),
+          }),
+        },
+        async (args) => {
+          try {
+            return toolResult(await service.listTypeRequests({ state: args.state }));
           } catch (error) {
             return toolError(error);
           }
@@ -228,7 +264,7 @@ export function createEntitiesMcpHandler(store: Store, config: AppConfig, organi
       server.registerTool(
         "add_type_alias",
         {
-          description: "Add an alias for an existing type.",
+          description: "Add an alias for an existing type. Nonsense, attribute, duplicate, and conflicting aliases are rejected.",
           inputSchema: z.object({
             type: z.string(),
             alias: z.string(),

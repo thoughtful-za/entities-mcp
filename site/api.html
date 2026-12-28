@@ -67,6 +67,8 @@
 <li><a href="#types">Types</a></li>
 <li><a href="#get-v1-types">GET /v1/types</a></li>
 <li><a href="#post-v1-types">POST /v1/types</a></li>
+<li><a href="#get-v1-type-requests">GET /v1/type-requests</a></li>
+<li><a href="#get-v1-type-requests-id">GET /v1/type-requests/{id}</a></li>
 <li><a href="#post-v1-types-type-rename">POST /v1/types/{type}/rename</a></li>
 <li><a href="#post-v1-types-type-aliases">POST /v1/types/{type}/aliases</a></li>
 <li><a href="#records">Records</a></li>
@@ -96,6 +98,8 @@
 <li><a href="#tool-list_types">list_types</a></li>
 <li><a href="#tool-create_type">create_type</a></li>
 <li><a href="#tool-rename_type">rename_type</a></li>
+<li><a href="#tool-get_type_request">get_type_request</a></li>
+<li><a href="#tool-list_type_requests">list_type_requests</a></li>
 <li><a href="#tool-add_type_alias">add_type_alias</a></li>
 <li><a href="#tool-get_related_entities">get_related_entities</a></li>
 <li><a href="#tool-ask_entities">ask_entities</a></li>
@@ -657,17 +661,18 @@ ent_replace_with_issued_key
             <h2>Type negotiation</h2>
             <p>The server normalizes type names: Unicode NFKC, trim, lowercase, and spaces or underscores become hyphens. A valid normalized name matches <code>^[a-z0-9][a-z0-9-]{0,62}$</code>. A write may use a type name or an alias. The stored record always uses the canonical type name.</p>
             <p>If a write uses an unknown type and <code>create_type</code> is not true, nothing is stored. The JSON API returns HTTP 409 with code <code>type_negotiation_required</code>. The MCP tool <code>store_entities</code> returns a successful tool result with the same negotiation payload.</p>
+            <p>Type management is AI driven. Callers only propose. Setting <code>create_type</code> to true does not create the type or store the records. The write returns HTTP 409 with code <code>type_pending</code> and a pending request. Poll <code>GET /v1/type-requests/{id}</code> and retry after approval.</p>
             <div class="code-block"><button type="button" class="copy-button" aria-label="Copy type negotiation response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
   "error": {
     "code": "type_negotiation_required",
-    "message": "Type \"crew\" is not a known type or alias. Nothing was stored. Resubmit with an existing type, or set create_type to true to create a new type. To remember the original word, resubmit with remember_alias set to that word.",
+    "message": "Type \"crew\" is not a known type or alias. Nothing was stored. Resubmit with an existing type, or set create_type to true to propose a new type for review. To remember the original word, resubmit with remember_alias set to that word.",
     "retryable": false,
     "details": {
       "status": "type_negotiation_required",
       "stored": false,
       "requested_type": "crew",
       "normalized_type": "crew",
-      "message": "Type \"crew\" is not a known type or alias. Nothing was stored. Resubmit with an existing type, or set create_type to true to create a new type. To remember the original word, resubmit with remember_alias set to that word.",
+      "message": "Type \"crew\" is not a known type or alias. Nothing was stored. Resubmit with an existing type, or set create_type to true to propose a new type for review. To remember the original word, resubmit with remember_alias set to that word.",
       "types": [
         {
           "name": "organization",
@@ -710,9 +715,9 @@ ent_replace_with_issued_key
             <ol>
               <li>Resubmit with an existing type, for example <code>people</code> instead of <code>crew</code>.</li>
               <li>To remember the original word, resubmit with <code>type</code> set to the chosen existing type and <code>remember_alias</code> set to the original word.</li>
-              <li>Only to create a new type on purpose, resubmit with the new name and <code>create_type</code> set to true. You may also send <code>type_description</code>.</li>
+              <li>Only to propose a new type, resubmit with the new name, <code>create_type</code> set to true, and a meaningful <code>type_description</code>. Nothing is stored until the type is approved.</li>
             </ol>
-            <p>Batch writes are atomic with the type decision. Either every record in the call is stored, or none are.</p>
+            <p>Batch writes stay atomic with the type decision. A pending type proposal stores nothing.</p>
           </section>
 
           <section id="timestamps">
@@ -929,7 +934,7 @@ ent_replace_with_issued_key
 <article class="route" id="get-v1-types">
   <p class="route-kicker"><span class="method method-get">GET</span> <code>/v1/types</code></p>
   <h3>List types</h3>
-  <p>Lists every type with description, aliases, and record count.</p>
+  <p>Lists every approved type with description, aliases, and record count. Pending create and rename requests are listed separately in <code>pending_requests</code>.</p>
   <h4>Parameters</h4>
   <p>None.</p>
   <h4>Request body</h4>
@@ -963,135 +968,138 @@ ent_replace_with_issued_key
       "aliases": [],
       "count": 0
     }
-  ]
+  ],
+  "pending_requests": []
 }</code></pre></div>
   
 </article>
 
 <article class="route" id="post-v1-types">
   <p class="route-kicker"><span class="method method-post">POST</span> <code>/v1/types</code></p>
-  <h3>Create a type</h3>
-  <p>Creates a type on purpose. Creating a type is a deliberate choice. The response status is 201.</p>
+  <h3>Propose a type</h3>
+  <p>Callers only propose. The type is not created immediately. The response status is 202. A meaningful description is required. Storage is created only after approval.</p>
   <h4>Parameters</h4>
   <p>None.</p>
   <h4>Request body</h4>
-  <div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>name</code></td><td>string</td><td>Yes</td><td>Type name. Normalized before storage.</td></tr><tr><td><code>description</code></td><td>string</td><td>No</td><td>Short description.</td></tr><tr><td><code>aliases</code></td><td>array of strings</td><td>No</td><td>Other names that resolve to this type.</td></tr></tbody></table></div>
+  <div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>name</code></td><td>string</td><td>Yes</td><td>Type name. Normalized before review.</td></tr><tr><td><code>description</code></td><td>string</td><td>Yes</td><td>Meaningful description of what records of this type represent.</td></tr><tr><td><code>aliases</code></td><td>array of strings</td><td>No</td><td>Other names that would resolve to this type after approval.</td></tr></tbody></table></div>
   <h4>Example request</h4>
   <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/types request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/types \
   -H "Authorization: Bearer ent_replace_with_issued_key" \
   -H "content-type: application/json" \
-  -d '{"name":"vessel","description":"A working boat","aliases":["boat"]}'
+  -d '{"name":"vessel","description":"A ship or boat used on water","aliases":["boat"]}'
 </code></pre></div>
   <h4>Example response</h4>
   <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/types response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
-  "status": "created",
-  "type": {
+  "status": "pending",
+  "request": {
+    "id": "6f1c2a90-4d3e-4b71-9c2a-1f0e8d7c6b5a",
+    "kind": "create",
+    "state": "pending",
     "name": "vessel",
-    "description": "A working boat",
+    "description": "A ship or boat used on water",
     "aliases": [
       "boat"
     ],
-    "count": 0,
-    "createdAt": "2026-12-28T01:08:49.932Z",
-    "updatedAt": "2026-12-28T01:08:49.932Z"
-  },
-  "types": [
-    {
-      "name": "organization",
-      "description": "A company, team, or other group",
-      "aliases": [
-        "org"
-      ],
-      "count": 0
-    },
-    {
-      "name": "people",
-      "description": "A person",
-      "aliases": [
-        "person"
-      ],
-      "count": 0
-    },
-    {
-      "name": "product",
-      "description": "A product, service, or offering",
-      "aliases": [],
-      "count": 0
-    },
-    {
-      "name": "vessel",
-      "description": "A working boat",
-      "aliases": [
-        "boat"
-      ],
-      "count": 0
-    }
-  ]
+    "review_ends_at": "2026-12-28T01:18:49.932Z",
+    "created_at": "2026-12-28T01:08:49.932Z",
+    "from": null,
+    "reason": null,
+    "reject_code": null,
+    "reject_reason": null,
+    "suggested_type": null,
+    "finalized_at": null
+  }
 }</code></pre></div>
   
 </article>
 
+<article class="route" id="get-v1-type-requests">
+  <p class="route-kicker"><span class="method method-get">GET</span> <code>/v1/type-requests</code></p>
+  <h3>List type requests</h3>
+  <p>Lists type create and rename requests. Optional query <code>state</code> can be <code>pending</code>, <code>approved</code>, or <code>rejected</code>.</p>
+  <h4>Parameters</h4>
+  <div class="table-wrap"><table><thead><tr><th>Name</th><th>In</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>state</code></td><td>query</td><td>string</td><td>No</td><td>Filter by pending, approved, or rejected.</td></tr></tbody></table></div>
+  <h4>Request body</h4>
+  <p>None.</p>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/type-requests request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS "https://mcp.example.com/v1/type-requests?state=pending" \
+  -H "Authorization: Bearer ent_replace_with_issued_key"
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/type-requests response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "requests": [
+    {
+      "id": "6f1c2a90-4d3e-4b71-9c2a-1f0e8d7c6b5a",
+      "kind": "create",
+      "state": "pending",
+      "name": "vessel",
+      "description": "A ship or boat used on water",
+      "aliases": [
+        "boat"
+      ],
+      "review_ends_at": "2026-12-28T01:18:49.932Z"
+    }
+  ]
+}</code></pre></div>
+</article>
+
+<article class="route" id="get-v1-type-requests-id">
+  <p class="route-kicker"><span class="method method-get">GET</span> <code>/v1/type-requests/{id}</code></p>
+  <h3>Get one type request</h3>
+  <p>Returns one type request. If the review period has ended, reading the request finalizes it once.</p>
+  <h4>Parameters</h4>
+  <div class="table-wrap"><table><thead><tr><th>Name</th><th>In</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>id</code></td><td>path</td><td>string</td><td>Yes</td><td>Type request id.</td></tr></tbody></table></div>
+  <h4>Request body</h4>
+  <p>None.</p>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/type-requests/{id} request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/type-requests/6f1c2a90-4d3e-4b71-9c2a-1f0e8d7c6b5a \
+  -H "Authorization: Bearer ent_replace_with_issued_key"
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/type-requests/{id} response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "pending",
+  "request": {
+    "id": "6f1c2a90-4d3e-4b71-9c2a-1f0e8d7c6b5a",
+    "kind": "create",
+    "state": "pending",
+    "name": "vessel",
+    "description": "A ship or boat used on water",
+    "aliases": [
+      "boat"
+    ],
+    "review_ends_at": "2026-12-28T01:18:49.932Z"
+  }
+}</code></pre></div>
+</article>
+
 <article class="route" id="post-v1-types-type-rename">
   <p class="route-kicker"><span class="method method-post">POST</span> <code>/v1/types/{type}/rename</code></p>
-  <h3>Rename or merge a type</h3>
-  <p>Renames a type. If the target name already exists, records move into that type and the old name is kept as an alias.</p>
+  <h3>Propose a type rename</h3>
+  <p>Callers only propose. The rename uses the same pending period as create. Renames mostly fail. A reason is required. The response status is 202.</p>
   <h4>Parameters</h4>
   <div class="table-wrap"><table><thead><tr><th>Name</th><th>In</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>type</code></td><td>path</td><td>string</td><td>Yes</td><td>Current type name or alias.</td></tr></tbody></table></div>
   <h4>Request body</h4>
-  <div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>to</code></td><td>string</td><td>Yes</td><td>New type name.</td></tr></tbody></table></div>
+  <div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>to</code></td><td>string</td><td>Yes</td><td>Proposed new type name.</td></tr><tr><td><code>reason</code></td><td>string</td><td>Yes</td><td>Why the current name is wrong, misleading, or misspelled.</td></tr></tbody></table></div>
   <h4>Example request</h4>
-  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/types/{type}/rename request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/types/vessel/rename \
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/types/{type}/rename request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/types/vesel/rename \
   -H "Authorization: Bearer ent_replace_with_issued_key" \
   -H "content-type: application/json" \
-  -d '{"to":"ship"}'
+  -d '{"to":"vessel","reason":"The current name is misspelled and misleading"}'
 </code></pre></div>
   <h4>Example response</h4>
   <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/types/{type}/rename response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
-  "status": "renamed",
-  "type": {
-    "name": "ship",
+  "status": "pending",
+  "request": {
+    "id": "0c8e1b22-7a45-4d19-8f30-2b6c9d1e4a77",
+    "kind": "rename",
+    "state": "pending",
+    "name": "vessel",
     "description": "A working boat",
-    "aliases": [
-      "boat",
-      "vessel"
-    ],
-    "count": 0,
-    "createdAt": "2026-12-28T01:08:49.932Z",
-    "updatedAt": "2026-12-28T01:08:49.935Z"
-  },
-  "types": [
-    {
-      "name": "organization",
-      "description": "A company, team, or other group",
-      "aliases": [
-        "org"
-      ],
-      "count": 0
-    },
-    {
-      "name": "people",
-      "description": "A person",
-      "aliases": [
-        "person"
-      ],
-      "count": 0
-    },
-    {
-      "name": "product",
-      "description": "A product, service, or offering",
-      "aliases": [],
-      "count": 0
-    },
-    {
-      "name": "ship",
-      "description": "A working boat",
-      "aliases": [
-        "boat",
-        "vessel"
-      ],
-      "count": 0
-    }
-  ]
+    "aliases": [],
+    "review_ends_at": "2026-12-28T01:18:49.932Z",
+    "from": "vesel",
+    "reason": "The current name is misspelled and misleading"
+  }
 }</code></pre></div>
   
 </article>
@@ -1099,7 +1107,7 @@ ent_replace_with_issued_key
 <article class="route" id="post-v1-types-type-aliases">
   <p class="route-kicker"><span class="method method-post">POST</span> <code>/v1/types/{type}/aliases</code></p>
   <h3>Add a type alias</h3>
-  <p>Adds an alias for an existing type. An alias cannot collide with another type or alias.</p>
+  <p>Adds an alias for an existing type after lighter nonsense and conflict checks. An alias cannot collide with another type or alias, and cannot be nonsense or an attribute name.</p>
   <h4>Parameters</h4>
   <div class="table-wrap"><table><thead><tr><th>Name</th><th>In</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>type</code></td><td>path</td><td>string</td><td>Yes</td><td>Type name or existing alias.</td></tr></tbody></table></div>
   <h4>Request body</h4>
@@ -1165,11 +1173,11 @@ ent_replace_with_issued_key
 <article class="route" id="post-v1-records">
   <p class="route-kicker"><span class="method method-post">POST</span> <code>/v1/records</code></p>
   <h3>Store one record or a batch</h3>
-  <p>Stores one record, or a batch in <code>records</code>. Success is HTTP 201. Unknown types return HTTP 409 unless <code>create_type</code> is true. Send either top-level <code>content</code> or a <code>records</code> array.</p>
+  <p>Stores one record, or a batch in <code>records</code>. Success is HTTP 201. Unknown types return HTTP 409. If <code>create_type</code> is true, nothing is stored and the API returns HTTP 409 with <code>type_pending</code>. Send either top-level <code>content</code> or a <code>records</code> array.</p>
   <h4>Parameters</h4>
   <p>None.</p>
   <h4>Request body</h4>
-  <div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>type</code></td><td>string</td><td>Yes</td><td>Type name or alias.</td></tr><tr><td><code>content</code></td><td>string, object, or array</td><td>Yes, unless <code>records</code> is sent</td><td>Record content for a single write.</td></tr><tr><td><code>id</code></td><td>string</td><td>No</td><td>Stable id. A UUID is created when omitted.</td></tr><tr><td><code>observed_at</code></td><td>string</td><td>No</td><td>ISO-8601 time when the information was true.</td></tr><tr><td><code>records</code></td><td>array</td><td>No</td><td>Batch of objects with <code>content</code> and optional <code>id</code> and <code>observed_at</code>.</td></tr><tr><td><code>create_type</code></td><td>boolean</td><td>No</td><td>Set true only to create a new type on purpose.</td></tr><tr><td><code>type_description</code></td><td>string</td><td>No</td><td>Used when creating a new type.</td></tr><tr><td><code>remember_alias</code></td><td>string</td><td>No</td><td>Original word to store as an alias of the chosen type.</td></tr></tbody></table></div>
+  <div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>type</code></td><td>string</td><td>Yes</td><td>Type name or alias.</td></tr><tr><td><code>content</code></td><td>string, object, or array</td><td>Yes, unless <code>records</code> is sent</td><td>Record content for a single write.</td></tr><tr><td><code>id</code></td><td>string</td><td>No</td><td>Stable id. A UUID is created when omitted.</td></tr><tr><td><code>observed_at</code></td><td>string</td><td>No</td><td>ISO-8601 time when the information was true.</td></tr><tr><td><code>records</code></td><td>array</td><td>No</td><td>Batch of objects with <code>content</code> and optional <code>id</code> and <code>observed_at</code>.</td></tr><tr><td><code>create_type</code></td><td>boolean</td><td>No</td><td>Set true only to propose a new type for review. Nothing is stored until approval.</td></tr><tr><td><code>type_description</code></td><td>string</td><td>No</td><td>Meaningful description used when proposing a new type.</td></tr><tr><td><code>remember_alias</code></td><td>string</td><td>No</td><td>Original word to store as an alias of the chosen type.</td></tr></tbody></table></div>
   <h4>Example request</h4>
   <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/records request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/records \
   -H "Authorization: Bearer ent_replace_with_issued_key" \
@@ -2938,10 +2946,10 @@ ent_replace_with_issued_key
 }</code></pre></div></section>
             <article class="tool" id="tool-store_entities">
               <h3>store_entities</h3>
-              <p>Store one or more free-form records of a given type. If the type is unknown, nothing is stored and the response lists existing types so you can resubmit with an existing type or set create_type to true.</p>
-              <p>Store one or more records of a given type. Negotiates unknown types.</p>
+              <p>Store one or more free-form records of a given type. If the type is unknown, nothing is stored and the response lists existing types so you can resubmit with an existing type or propose a new type with create_type true.</p>
+              <p>Store one or more records of a given type. Negotiates unknown types. A create_type proposal stores nothing and returns type_pending.</p>
               <h4>Arguments</h4>
-              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>type</code></td><td>string</td><td>Yes</td><td>Type name or alias.</td></tr><tr><td><code>records</code></td><td>array</td><td>Yes</td><td>At least one item. Each item has <code>content</code> and optional <code>id</code> and <code>observed_at</code>.</td></tr><tr><td><code>create_type</code></td><td>boolean</td><td>No</td><td>Set true only to create a new type on purpose.</td></tr><tr><td><code>type_description</code></td><td>string</td><td>No</td><td>Used when creating a new type.</td></tr><tr><td><code>remember_alias</code></td><td>string</td><td>No</td><td>Original word to remember as an alias.</td></tr></tbody></table></div>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>type</code></td><td>string</td><td>Yes</td><td>Type name or alias.</td></tr><tr><td><code>records</code></td><td>array</td><td>Yes</td><td>At least one item. Each item has <code>content</code> and optional <code>id</code> and <code>observed_at</code>.</td></tr><tr><td><code>create_type</code></td><td>boolean</td><td>No</td><td>Set true only to propose a new type for review.</td></tr><tr><td><code>type_description</code></td><td>string</td><td>No</td><td>Meaningful description used when proposing a new type.</td></tr><tr><td><code>remember_alias</code></td><td>string</td><td>No</td><td>Original word to remember as an alias.</td></tr></tbody></table></div>
             </article>
 
             <article class="tool" id="tool-search_entities">
@@ -2978,32 +2986,48 @@ ent_replace_with_issued_key
 
             <article class="tool" id="tool-list_types">
               <h3>list_types</h3>
-              <p>List managed types with descriptions, aliases, and record counts.</p>
-              <p>List types, descriptions, aliases, and counts.</p>
+              <p>List managed types with descriptions, aliases, and record counts. Pending requests are listed separately.</p>
+              <p>List approved types and pending type requests.</p>
               <h4>Arguments</h4>
               <p>No arguments.</p>
             </article>
 
             <article class="tool" id="tool-create_type">
               <h3>create_type</h3>
-              <p>Create a new type. Use this only as a deliberate choice.</p>
-              <p>Create a type on purpose.</p>
+              <p>Propose a new type. Callers only propose. The type is not created immediately.</p>
+              <p>Propose a type. Created only after review.</p>
               <h4>Arguments</h4>
-              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>name</code></td><td>string</td><td>Yes</td><td>Type name.</td></tr><tr><td><code>description</code></td><td>string</td><td>No</td><td>Short description.</td></tr><tr><td><code>aliases</code></td><td>array of strings</td><td>No</td><td>Aliases to add with the type.</td></tr></tbody></table></div>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>name</code></td><td>string</td><td>Yes</td><td>Type name.</td></tr><tr><td><code>description</code></td><td>string</td><td>Yes</td><td>Meaningful description.</td></tr><tr><td><code>aliases</code></td><td>array of strings</td><td>No</td><td>Aliases to add with the type after approval.</td></tr></tbody></table></div>
             </article>
 
             <article class="tool" id="tool-rename_type">
               <h3>rename_type</h3>
-              <p>Rename a type. If the target name already exists, records are merged into that type and the old name is kept as an alias.</p>
-              <p>Rename a type, or merge it into an existing type.</p>
+              <p>Propose a type rename. Callers only propose. Renames mostly fail. A reason is required.</p>
+              <p>Propose a rename. Requires a reason.</p>
               <h4>Arguments</h4>
-              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>from</code></td><td>string</td><td>Yes</td><td>Current type name or alias.</td></tr><tr><td><code>to</code></td><td>string</td><td>Yes</td><td>Target type name.</td></tr></tbody></table></div>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>from</code></td><td>string</td><td>Yes</td><td>Current type name or alias.</td></tr><tr><td><code>to</code></td><td>string</td><td>Yes</td><td>Proposed type name.</td></tr><tr><td><code>reason</code></td><td>string</td><td>Yes</td><td>Why the current name is wrong, misleading, or misspelled.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-get_type_request">
+              <h3>get_type_request</h3>
+              <p>Get one type create or rename request by id.</p>
+              <p>Get one type request.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>id</code></td><td>string</td><td>Yes</td><td>Type request id.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-list_type_requests">
+              <h3>list_type_requests</h3>
+              <p>List type create and rename requests.</p>
+              <p>List type requests.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>state</code></td><td>string</td><td>No</td><td>pending, approved, or rejected.</td></tr></tbody></table></div>
             </article>
 
             <article class="tool" id="tool-add_type_alias">
               <h3>add_type_alias</h3>
-              <p>Add an alias for an existing type.</p>
-              <p>Add an alias for an existing type.</p>
+              <p>Add an alias for an existing type after lighter nonsense and conflict checks.</p>
+              <p>Add an alias after lighter checks.</p>
               <h4>Arguments</h4>
               <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>type</code></td><td>string</td><td>Yes</td><td>Type name or existing alias.</td></tr><tr><td><code>alias</code></td><td>string</td><td>Yes</td><td>New alias.</td></tr></tbody></table></div>
             </article>

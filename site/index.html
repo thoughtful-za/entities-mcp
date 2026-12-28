@@ -273,7 +273,7 @@ count     1284        live</pre>
                 <span>PATH /mcp</span>
                 <span>AUTH BEARER</span>
                 <span>STORE SHARED</span>
-                <span>TOOLS 18</span>
+                <span>TOOLS 20</span>
               </div>
 
               <h3>Connect</h3>
@@ -307,9 +307,9 @@ count     1284        live</pre>
               <ol>
                 <li>Resubmit with an existing type, for example <code>people</code> instead of <code>human</code>.</li>
                 <li>To remember the original word, resubmit with <code>type</code> set to the chosen existing type and <code>remember_alias</code> set to the original word.</li>
-                <li>Only if you deliberately want a new type, resubmit with the new name and <code>create_type</code> set to <code>true</code>. You may also send <code>type_description</code>.</li>
+                <li>Only if you deliberately want a new type, resubmit with the new name and <code>create_type</code> set to <code>true</code>. Send a meaningful <code>type_description</code>. Nothing is stored. The status is <code>type_pending</code>. Poll <code>get_type_request</code> and retry after approval.</li>
               </ol>
-              <p>Creating a type is a deliberate choice. Batch writes are atomic with the type decision. Either every record in the call is stored, or none are.</p>
+              <p>Type management is AI driven. Callers only propose. A proposal does not create the type. The internal review decides after a pending period. Batch writes stay atomic with that type decision.</p>
 
               <h3>Tools</h3>
               <p>Successful tool results are JSON in the text content and in <code>structuredContent</code>. Tool failures set <code>isError</code> to true and return JSON <code>{ "status": "error", "code": "...", "message": "..." }</code>.</p>
@@ -318,7 +318,7 @@ count     1284        live</pre>
                 <h3>store_entities</h3>
                 <p>Store one or more records of a given type.</p>
                 <p>Parameters: <code>type</code> (string, required), <code>records</code> (array, required, each item has <code>content</code> and optional <code>id</code>), <code>create_type</code> (boolean, optional), <code>type_description</code> (string, optional), <code>remember_alias</code> (string, optional).</p>
-                <p>Stored response: <code>status</code> is <code>stored</code>, with <code>stored</code>, <code>type</code>, <code>count</code>, <code>records</code> and <code>types</code>. Negotiation response: see above. Nothing is stored.</p>
+                <p>Stored response: <code>status</code> is <code>stored</code>, with <code>stored</code>, <code>type</code>, <code>count</code>, <code>records</code> and <code>types</code>. Negotiation response: see above. Nothing is stored. If <code>create_type</code> is true for an unknown type, nothing is stored and <code>status</code> is <code>type_pending</code>.</p>
               </article>
 
               <article class="tool" id="tool-search_entities">
@@ -345,22 +345,32 @@ count     1284        live</pre>
 
               <article class="tool" id="tool-list_types">
                 <h3>list_types</h3>
-                <p>List managed types. No parameters. Response: <code>types</code>, each with <code>name</code>, <code>description</code>, <code>aliases</code> and <code>count</code>.</p>
+                <p>List managed types. No parameters. Response: <code>types</code>, each with <code>name</code>, <code>description</code>, <code>aliases</code> and <code>count</code>. Pending requests are listed separately in <code>pending_requests</code>.</p>
               </article>
 
               <article class="tool" id="tool-create_type">
                 <h3>create_type</h3>
-                <p>Create a new type. Use this only as a deliberate choice. Parameters: <code>name</code> (string, required), <code>description</code> (string, optional), <code>aliases</code> (array of strings, optional). Success: <code>status</code> is <code>created</code>.</p>
+                <p>Propose a new type. Callers only propose. The type is not created immediately. Parameters: <code>name</code> (string, required), <code>description</code> (string, required, meaningful), <code>aliases</code> (array of strings, optional). Success: <code>status</code> is <code>pending</code>, with <code>request</code> including <code>id</code>, <code>name</code>, <code>description</code>, <code>aliases</code> and <code>review_ends_at</code>.</p>
               </article>
 
               <article class="tool" id="tool-rename_type">
                 <h3>rename_type</h3>
-                <p>Rename a type. If the target name already exists, records are merged into that type and the old name is kept as an alias. Parameters: <code>from</code> and <code>to</code> (strings, required). Success: <code>status</code> is <code>renamed</code>.</p>
+                <p>Propose a type rename. Callers only propose. The request uses the same pending period as <code>create_type</code>. Renames mostly fail. Parameters: <code>from</code>, <code>to</code> and <code>reason</code> (strings, required). Success: <code>status</code> is <code>pending</code>.</p>
+              </article>
+
+              <article class="tool" id="tool-get_type_request">
+                <h3>get_type_request</h3>
+                <p>Get one type create or rename request. Parameter: <code>id</code> (string, required). Response: <code>status</code> and <code>request</code>.</p>
+              </article>
+
+              <article class="tool" id="tool-list_type_requests">
+                <h3>list_type_requests</h3>
+                <p>List type requests. Parameter: <code>state</code> (optional: <code>pending</code>, <code>approved</code> or <code>rejected</code>). Response: <code>requests</code> and <code>types</code>.</p>
               </article>
 
               <article class="tool" id="tool-add_type_alias">
                 <h3>add_type_alias</h3>
-                <p>Add an alias for an existing type. Parameters: <code>type</code> and <code>alias</code> (strings, required). Success: <code>status</code> is <code>alias_added</code>.</p>
+                <p>Add an alias for an existing type after lighter nonsense and conflict checks. Parameters: <code>type</code> and <code>alias</code> (strings, required). Success: <code>status</code> is <code>alias_added</code>.</p>
               </article>
 
               <article class="tool" id="tool-get_related_entities">
@@ -417,8 +427,8 @@ count     1284        live</pre>
                 <li>An alias resolves to one type.</li>
                 <li>Writing with an alias stores records under the canonical type.</li>
                 <li><code>remember_alias</code> on <code>store_entities</code> adds the original word as an alias after the type is chosen.</li>
-                <li><code>add_type_alias</code> adds an alias later.</li>
-                <li>An alias cannot collide with another type or alias.</li>
+                <li><code>add_type_alias</code> adds an alias later, after lighter nonsense and conflict checks.</li>
+                <li>An alias cannot collide with another type or alias, and cannot be nonsense or an attribute name.</li>
               </ul>
 
               <h3>Errors and limits</h3>

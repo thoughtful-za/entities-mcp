@@ -6,6 +6,7 @@ import { remainingSearchMs } from "./store/opensearch-deadline.js";
 import type { Store } from "./store/types.js";
 import { isValidTypeName, normalizeTypeName } from "./normalize.js";
 import { createOrganizer, startLocalOrganizer, type OrganizerEngine } from "./organizer/index.js";
+import { startLocalTypeReview, TypeReviewService } from "./type-review.js";
 import { createOrganizerQueue } from "./organizer/queue.js";
 
 export interface Runtime {
@@ -13,6 +14,7 @@ export interface Runtime {
   store: Store;
   app: HttpApp;
   organizer: OrganizerEngine | null;
+  typeReview: TypeReviewService;
   stopOrganizer?: () => void;
 }
 
@@ -56,9 +58,23 @@ export async function createRuntime(overrides: Partial<AppConfig> = {}, storeOve
     }
   });
   const organizer = createOrganizer(store, config);
+  const typeReview = new TypeReviewService(store, config);
   const app = createHttpApp(store, config, originSecret, organizer);
   const stopOrganizer =
     organizer && !config.organizerQueueUrl ? startLocalOrganizer(organizer, config.organizerPollMs) : undefined;
+  const stopTypeReview = process.env.AWS_LAMBDA_FUNCTION_NAME
+    ? undefined
+    : startLocalTypeReview(typeReview, Math.min(1000, Math.max(50, config.organizerPollMs)));
   log.info("runtime_ready", { store: config.store, mcpPath: config.mcpPath, organizer: config.organizerProvider });
-  return { config, store, app, organizer, stopOrganizer };
+  return {
+    config,
+    store,
+    app,
+    organizer,
+    typeReview,
+    stopOrganizer: () => {
+      stopOrganizer?.();
+      stopTypeReview?.();
+    },
+  };
 }

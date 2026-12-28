@@ -81,6 +81,9 @@ API errors use one JSON shape:
 | 409 | `type_exists` | The type or alias already exists |
 | 409 | `alias_exists` | The alias already belongs to a type |
 | 409 | `type_negotiation_required` | Unknown type on write. Nothing was stored |
+| 409 | `type_pending` | A write proposed a new type. Nothing was stored. Retry after approval |
+| 409 | `duplicate`, `near_duplicate`, `type_rejected` | The proposed type or rename was rejected |
+| 202 | pending request | `POST /v1/types` or rename accepted a proposal for review |
 | 413 | `request_too_large` | Body exceeds the request size limit |
 | 413 | `record_too_large` | One record exceeds the record size limit |
 | 429 | `rate_limited` | Key exceeded the per-minute limit |
@@ -102,6 +105,8 @@ List and search return `next_cursor`. Pass it back as `cursor`. Stop when it is 
 
 The server normalizes type names. A valid normalized name matches `^[a-z0-9][a-z0-9-]{0,62}$`. If a write uses an unknown type and `create_type` is not true, nothing is stored. The API returns HTTP 409 with `type_negotiation_required` and the current type list.
 
+Type management is AI driven. Callers only propose. `POST /v1/types` and `create_type` on a write do not create a type immediately. They create a pending request and return HTTP 202, or HTTP 409 with `type_pending` on a write. Nothing is stored on that write. After `TYPE_REVIEW_PERIOD_MS` the internal review approves or rejects the request. Storage is created only after approval. `POST /v1/types/{type}/rename` uses the same pending period. A rename needs a `reason` and mostly fails. `POST /v1/types/{type}/aliases` applies lighter nonsense and conflict checks.
+
 List responses include `type`, `records`, `next_cursor`, and `types`. The records are full record objects, not id lists.
 
 The server always sets `fed_at`. Clients may send `observed_at`. Time filters use observed-at, or fed-in time when observed-at is absent.
@@ -115,10 +120,12 @@ The server always sets `fed_at`. Clients may send `observed_at`. Time filters us
 | GET | `/v1/docs` | Short HTML reference on the running server |
 | GET | `/v1/me` | Calling key name and limits |
 | GET | `/v1/stats` | Type counts and total records |
-| GET | `/v1/types` | List types |
-| POST | `/v1/types` | Create a type |
-| POST | `/v1/types/{type}/rename` | Rename or merge a type |
-| POST | `/v1/types/{type}/aliases` | Add an alias |
+| GET | `/v1/types` | List approved types and pending type requests |
+| POST | `/v1/types` | Propose a type for review. HTTP 202 |
+| GET | `/v1/type-requests` | List type requests |
+| GET | `/v1/type-requests/{id}` | Get one type request |
+| POST | `/v1/types/{type}/rename` | Propose a type rename for review. HTTP 202 |
+| POST | `/v1/types/{type}/aliases` | Add an alias after lighter checks |
 | POST | `/v1/records` | Store one record or a batch |
 | GET | `/v1/records?type=` | List records of one type with an opaque cursor |
 | POST | `/v1/batch/records/get` | Get several records by id |
@@ -133,7 +140,18 @@ The server always sets `fed_at`. Clients may send `observed_at`. Time filters us
 | POST | `/v1/search` | Search records with a JSON body |
 | POST | `/v1/ask` | Ask across matching records |
 
-`POST /v1/records` accepts either a single record (`content`, optional `id` and `observed_at`) or `records` for a batch. Batch writes stay atomic with the type decision. The public page stores `mira-chen`, `jonas-pell`, `mira-chen-note`, `northwind-atelier`, and `harbor-lantern` before later examples read or delete those ids.
+`POST /v1/records` accepts either a single record (`content`, optional `id` and `observed_at`) or `records` for a batch. Batch writes stay atomic with the type decision. If `create_type` is true and the type is unknown, nothing is stored and the API returns HTTP 409 with `type_pending` and the pending request. Retry after approval. The public page stores `mira-chen`, `jonas-pell`, `mira-chen-note`, `northwind-atelier`, and `harbor-lantern` before later examples read or delete those ids.
+
+Example type proposal:
+
+```bash
+curl -sS https://mcp.example.com/v1/types \
+  -H "Authorization: Bearer ent_replace_with_issued_key" \
+  -H "content-type: application/json" \
+  -d '{"name":"vessel","description":"A ship or boat used on water"}'
+```
+
+The response is HTTP 202 with `status` `pending`, the request `id`, `name`, `description`, `aliases`, and `review_ends_at`.
 
 ## MCP tools
 
@@ -146,10 +164,12 @@ Connect a Streamable HTTP client to `https://mcp.example.com/mcp` with the same 
 | `get_entity` | Fetch one record by id. |
 | `update_entity` | Change content and optionally type. |
 | `delete_entity` | Delete a record by id. |
-| `list_types` | List types, descriptions, aliases, and counts. |
-| `create_type` | Create a type on purpose. |
-| `rename_type` | Rename a type, or merge it into an existing type. |
-| `add_type_alias` | Add an alias for an existing type. |
+| `list_types` | List approved types and pending type requests. |
+| `create_type` | Propose a type. Created only after review. |
+| `rename_type` | Propose a rename. Requires a reason. |
+| `get_type_request` | Get one type request. |
+| `list_type_requests` | List type requests. |
+| `add_type_alias` | Add an alias after lighter checks. |
 | `get_related_entities` | Follow organized links from one record. |
 | `ask_entities` | Ask for an organized answer. Needs the organizer. |
 | `unmerge_entity` | Reverse a duplicate merge. Needs the organizer. |

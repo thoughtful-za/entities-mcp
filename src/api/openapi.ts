@@ -130,7 +130,12 @@ const searchQuery = [
 ];
 
 function operationFor(route: (typeof API_ROUTES)[number]) {
-  const successCode = route.method === "POST" && (route.path === "/v1/records" || route.path === "/v1/types") ? "201" : "200";
+  const successCode =
+    route.method === "POST" && route.path === "/v1/records"
+      ? "201"
+      : route.method === "POST" && (route.path === "/v1/types" || route.path === "/v1/types/{type}/rename")
+        ? "202"
+        : "200";
   const operation: Record<string, unknown> = {
     summary: route.summary,
     operationId: `${route.method.toLowerCase()}_${route.path.replace(/[^a-zA-Z0-9]+/g, "_")}`,
@@ -173,7 +178,10 @@ function operationFor(route: (typeof API_ROUTES)[number]) {
     case "GET /v1/types":
       (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Type list", {
         type: "object",
-        properties: { types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } } },
+        properties: {
+          types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+          pending_requests: { type: "array", items: { $ref: "#/components/schemas/TypeRequest" } },
+        },
       });
       break;
     case "POST /v1/types":
@@ -183,7 +191,7 @@ function operationFor(route: (typeof API_ROUTES)[number]) {
           "application/json": {
             schema: {
               type: "object",
-              required: ["name"],
+              required: ["name", "description"],
               properties: {
                 name: { type: "string" },
                 description: { type: "string" },
@@ -193,14 +201,30 @@ function operationFor(route: (typeof API_ROUTES)[number]) {
           },
         },
       };
-      (operation.responses as Record<string, unknown>)["201"] = jsonResponse("Type created", { $ref: "#/components/schemas/TypeMutationResult" });
+      (operation.responses as Record<string, unknown>)["202"] = jsonResponse("Type request pending review", { $ref: "#/components/schemas/TypeRequestResult" });
+      break;
+    case "GET /v1/type-requests":
+      operation.parameters = [
+        ...pathParams(route.path),
+        { name: "state", in: "query", required: false, schema: { type: "string", enum: ["pending", "approved", "rejected"] } },
+      ];
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Type requests", {
+        type: "object",
+        properties: {
+          requests: { type: "array", items: { $ref: "#/components/schemas/TypeRequest" } },
+          types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+        },
+      });
+      break;
+    case "GET /v1/type-requests/{id}":
+      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("One type request", { $ref: "#/components/schemas/TypeRequestResult" });
       break;
     case "POST /v1/types/{type}/rename":
       operation.requestBody = {
         required: true,
-        content: { "application/json": { schema: { type: "object", required: ["to"], properties: { to: { type: "string" } } } } },
+        content: { "application/json": { schema: { type: "object", required: ["to", "reason"], properties: { to: { type: "string" }, reason: { type: "string" } } } } },
       };
-      (operation.responses as Record<string, unknown>)["200"] = jsonResponse("Type renamed", { $ref: "#/components/schemas/TypeMutationResult" });
+      (operation.responses as Record<string, unknown>)["202"] = jsonResponse("Rename request pending review", { $ref: "#/components/schemas/TypeRequestResult" });
       break;
     case "POST /v1/types/{type}/aliases":
       operation.requestBody = {
@@ -441,6 +465,34 @@ export function buildOpenApiSpec() {
             status: { type: "string" },
             type: { $ref: "#/components/schemas/TypeSummary" },
             types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+          },
+        },
+        TypeRequest: {
+          type: "object",
+          properties: {
+            id: { type: "string" },
+            kind: { type: "string", enum: ["create", "rename"] },
+            state: { type: "string", enum: ["pending", "approved", "rejected"] },
+            name: { type: "string" },
+            description: { type: "string" },
+            aliases: { type: "array", items: { type: "string" } },
+            review_ends_at: { type: "string" },
+            created_at: { type: "string" },
+            from: { type: ["string", "null"] },
+            reason: { type: ["string", "null"] },
+            reject_code: { type: ["string", "null"] },
+            reject_reason: { type: ["string", "null"] },
+            suggested_type: { type: ["string", "null"] },
+            finalized_at: { type: ["string", "null"] },
+          },
+        },
+        TypeRequestResult: {
+          type: "object",
+          properties: {
+            status: { type: "string" },
+            request: { $ref: "#/components/schemas/TypeRequest" },
+            types: { type: "array", items: { $ref: "#/components/schemas/TypeSummary" } },
+            pending_requests: { type: "array", items: { $ref: "#/components/schemas/TypeRequest" } },
           },
         },
         BatchGetResult: {

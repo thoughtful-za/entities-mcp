@@ -2,7 +2,7 @@
 
 Entities MCP separates three jobs:
 
-1. A registry for types, aliases, id lookups, sharded counts, keys and rate limits.
+1. A registry for types, aliases, type requests, id lookups, sharded counts, keys and rate limits.
 2. Record storage, the source of truth for original content.
 3. A search index used only for free-text search.
 
@@ -21,7 +21,7 @@ Entities MCP separates three jobs:
 
 Set `RESOURCE_PREFIX`, default `entities`.
 
-When a type is created, the server assigns a stable `storageId`. Renaming the type changes only the registry. Records stay in the same table, collection or index.
+When a type is created, the server assigns a stable `storageId`. A pending type request does not create that storage. Storage is created only after the request is approved. Renaming the type changes only the registry. Records stay in the same table, collection or index. Type requests are stored in the registry on every backend.
 
 On DynamoDB, the runtime lists types from the registry. It never lists tables and never deletes tables. Merging a type leaves the empty source table in place.
 

@@ -22,7 +22,8 @@ import {
 import { AppError } from "../errors.js";
 import { encodeCursor, parseIdCursor } from "../normalize.js";
 import { recordTime } from "../time.js";
-import { normalizeKeyRecord, type EntityRecord, type KeyRecord } from "../types.js";
+import { normalizeKeyRecord, type EntityRecord, type KeyRecord, type TypeRequest, type TypeRequestFilter } from "../types.js";
+import { canClaimTypeRequest, matchesTypeRequestFilter, normalizeTypeRequest, sortTypeRequests } from "./type-request-store.js";
 import type { IdLocation, ListRecordsFilter, RecordStorage, Registry, TypeStorageInfo } from "./interfaces.js";
 import { COUNT_SHARDS, countShard, typeTableName } from "./names.js";
 
@@ -45,6 +46,7 @@ function keyPk(name: string) { return `KEY#${name}`; }
 function hashPk(hash: string) { return `HASH#${hash}`; }
 function countPk(storageId: string, shard: number) { return `COUNT#${storageId}#${shard}`; }
 function budgetPk(day: string) { return `BUDGET#${day}`; }
+function typeRequestPk(id: string) { return `TYPEREQ#${id}`; }
 
 export class DynamoRegistry implements Registry {
   constructor(
@@ -449,6 +451,93 @@ export class DynamoRegistry implements Registry {
       }),
     );
     return Number(result.Attributes?.count ?? 1) <= limit;
+  }
+
+  private typeRequestItem(request: TypeRequest) {
+    return {
+      ...request,
+      pk: typeRequestPk(request.id),
+      sk: "META",
+      itemKind: "type_request",
+    };
+  }
+
+  async putTypeRequest(request: TypeRequest): Promise<void> {
+    const item = this.typeRequestItem(request);
+    await this.doc.send(new PutCommand({ TableName: this.table, Item: item }));
+    await this.doc.send(
+      new PutCommand({
+        TableName: this.table,
+        Item: { ...item, pk: "DIR#TYPEREQS", sk: request.id },
+      }),
+    );
+  }
+
+  async getTypeRequest(id: string): Promise<TypeRequest | null> {
+    const item = await this.get<TypeRequest & { kind: string }>(typeRequestPk(id));
+    return item ? normalizeTypeRequest(item) : null;
+  }
+
+  async listTypeRequests(filter?: TypeRequestFilter): Promise<TypeRequest[]> {
+    const items = await this.queryPartition<TypeRequest>("DIR#TYPEREQS");
+    return sortTypeRequests(items.map((item) => normalizeTypeRequest(item)).filter((request) => matchesTypeRequestFilter(request, filter)));
+  }
+
+  async findPendingTypeRequestByName(name: string): Promise<TypeRequest | null> {
+    const pending = await this.listTypeRequests({ state: "pending", name });
+    return pending[0] ?? null;
+  }
+
+  async findPendingRenameForType(fromName: string): Promise<TypeRequest | null> {
+    const pending = await this.listTypeRequests({ state: "pending", kind: "rename", fromName });
+    return pending[0] ?? null;
+  }
+
+  async countPendingTypeRequests(requestedBy: string): Promise<number> {
+    return (await this.listTypeRequests({ state: "pending", requestedBy })).length;
+  }
+
+  async findLatestRejectedTypeRequest(name: string, kind: TypeRequest["kind"]): Promise<TypeRequest | null> {
+    const rejected = await this.listTypeRequests({ state: "rejected", name, kind });
+    return rejected[0] ?? null;
+  }
+
+  async claimTypeRequestFinalize(id: string, owner: string, leaseMs: number): Promise<boolean> {
+    const current = await this.getTypeRequest(id);
+    if (!current || !canClaimTypeRequest(current)) return false;
+    const now = Date.now();
+    try {
+      await this.doc.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: { pk: typeRequestPk(id), sk: "META" },
+          UpdateExpression: "SET finalizeOwner = :owner, finalizeExpires = :expires",
+          ConditionExpression: "#state = :pending AND (attribute_not_exists(finalizeOwner) OR finalizeExpires <= :now)",
+          ExpressionAttributeNames: { "#state": "state" },
+          ExpressionAttributeValues: {
+            ":pending": "pending",
+            ":owner": owner,
+            ":expires": now + leaseMs,
+            ":now": now,
+          },
+        }),
+      );
+    } catch (error) {
+      if (error && typeof error === "object" && "name" in error && (error as { name: string }).name === "ConditionalCheckFailedException") {
+        return false;
+      }
+      throw error;
+    }
+    const claimed = await this.getTypeRequest(id);
+    if (claimed) {
+      await this.doc.send(
+        new PutCommand({
+          TableName: this.table,
+          Item: { ...this.typeRequestItem(claimed), pk: "DIR#TYPEREQS", sk: id },
+        }),
+      );
+    }
+    return true;
   }
 
   async close(): Promise<void> {}

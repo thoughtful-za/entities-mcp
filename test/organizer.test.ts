@@ -100,10 +100,7 @@ describe("organizer", () => {
 
   it("keeps fed-in and observed-at times and can filter search by time range", async () => {
     server = await startTestServer();
-    await callTool(server.url, server.token, "create_type", {
-      name: "briefing",
-      description: "A short note",
-    });
+    await server.runtime.store.createType({ name: "briefing", description: "A short note" });
     await callTool(server.url, server.token, "store_entities", {
       type: "briefing",
       records: [

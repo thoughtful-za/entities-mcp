@@ -50,7 +50,7 @@ export function negotiationPayload(requested: string, types: TypeSummary[]) {
     normalized_type: normalizeTypeName(requested),
     message:
       `Type "${requested}" is not a known type or alias. Nothing was stored. ` +
-      `Resubmit with an existing type, or set create_type to true to create a new type. ` +
+      `Resubmit with an existing type, or set create_type to true to propose a new type for review. ` +
       `To remember the original word, resubmit with remember_alias set to that word.`,
     types,
     close_matches: closeMatches.map(({ score: _score, ...match }) => match),

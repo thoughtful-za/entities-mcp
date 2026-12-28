@@ -80,4 +80,32 @@ export async function runStoreConformance(store: Store): Promise<void> {
     const after = await store.search({ text: "mathematician", type: "people", limit: 10 });
     assert.equal(after.items[0]?.id, "ada");
   }
+
+  const now = new Date().toISOString();
+  await store.putTypeRequest({
+    id: "req-1",
+    kind: "create",
+    state: "pending",
+    name: "vessel",
+    fromName: null,
+    description: "A ship or boat used on water",
+    aliases: [],
+    reason: null,
+    requestedBy: "tester",
+    createdAt: now,
+    reviewEndsAt: now,
+    finalizedAt: null,
+    rejectCode: null,
+    rejectReason: null,
+    suggestedType: null,
+    reviewAttempts: 0,
+    recordCount: null,
+    finalizeOwner: null,
+    finalizeExpires: null,
+  });
+  assert.equal((await store.getTypeRequest("req-1"))?.name, "vessel");
+  assert.equal((await store.findPendingTypeRequestByName("vessel"))?.id, "req-1");
+  assert.equal(await store.countPendingTypeRequests("tester"), 1);
+  assert.equal(await store.claimTypeRequestFinalize("req-1", "owner-a", 30000), true);
+  assert.equal(await store.claimTypeRequestFinalize("req-1", "owner-b", 30000), false);
 }

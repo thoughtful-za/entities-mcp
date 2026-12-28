@@ -11,6 +11,7 @@ import {
 import type { OrganizerEngine } from "./organizer/engine.js";
 import type { Store } from "./store/types.js";
 import { parseTimestamp } from "./time.js";
+import { publicTypeRequest, TypeReviewService } from "./type-review.js";
 import type { EntityRecord, TypeSummary } from "./types.js";
 
 export interface IncomingRecord {
@@ -60,11 +61,16 @@ export function publicEntity(record: EntityRecord) {
 }
 
 export class EntityService {
+  readonly typeReview: TypeReviewService;
+
   constructor(
     private store: Store,
     private config: AppConfig,
     private organizer: OrganizerEngine | null = null,
-  ) {}
+    typeReview?: TypeReviewService,
+  ) {
+    this.typeReview = typeReview ?? new TypeReviewService(store, config);
+  }
 
   async typeSummaries(): Promise<TypeSummary[]> {
     const types = await this.store.listTypes();
@@ -128,7 +134,29 @@ export class EntityService {
       return negotiationPayload(input.type, types);
     }
 
-    const typeName = resolved?.name ?? normalized;
+    if (!resolved && input.createType) {
+      const request = await this.typeReview.submitCreate({
+        name: normalized,
+        description: input.typeDescription,
+        client: input.client,
+        recordCount: input.records.length,
+      });
+      return {
+        status: "type_pending" as const,
+        stored: false,
+        code: "type_pending",
+        requested_type: input.type,
+        normalized_type: normalized,
+        message:
+          `Type "${normalized}" is pending review. Nothing was stored. ` +
+          `Poll get_type_request or GET /v1/type-requests/${request.id} and retry the write after the type is approved.`,
+        request: publicTypeRequest(request),
+        types: await this.typeSummaries(),
+        pending_requests: await this.typeReview.pendingPublic(),
+      };
+    }
+
+    const typeName = resolved!.name;
     const now = new Date().toISOString();
     const records = input.records.map((record) => this.prepareRecord(record, typeName, input.client, now));
     const ids = new Set<string>();
@@ -142,12 +170,14 @@ export class EntityService {
     let addAlias: string | undefined;
     if (input.rememberAlias) {
       const alias = this.requireTypeName(input.rememberAlias);
-      if (alias !== typeName) addAlias = alias;
+      if (alias !== typeName) {
+        await this.typeReview.checkAlias({ typeName, alias });
+        addAlias = alias;
+      }
     }
 
     await this.store.storeBatch({
       typeName,
-      createType: !resolved && input.createType ? { name: typeName, description: input.typeDescription ?? "" } : undefined,
       addAlias,
       records: records.map((record) => ({
         ...record,
@@ -327,23 +357,39 @@ export class EntityService {
   }
 
   async listTypes() {
-    return { types: await this.typeSummaries() };
+    await this.typeReview.finalizeDue();
+    return { types: await this.typeSummaries(), pending_requests: await this.typeReview.pendingPublic() };
   }
 
-  async createType(input: { name: string; description?: string; aliases?: string[] }) {
-    const name = this.requireTypeName(input.name);
-    const aliases = (input.aliases ?? []).map((alias) => this.requireTypeName(alias));
-    const type = await this.store.createType({ name, description: input.description, aliases });
-    return { status: "created" as const, type, types: await this.typeSummaries() };
+  async createType(input: { name: string; description?: string; aliases?: string[]; client: string }) {
+    const request = await this.typeReview.submitCreate(input);
+    return {
+      status: request.state === "pending" ? ("pending" as const) : request.state,
+      request: publicTypeRequest(request),
+      types: await this.typeSummaries(),
+      pending_requests: await this.typeReview.pendingPublic(),
+    };
   }
 
-  async renameType(input: { from: string; to: string }) {
-    const from = this.requireTypeName(input.from);
-    const to = this.requireTypeName(input.to);
-    const source = await this.store.resolveType(from);
-    if (!source) throw new AppError("type_not_found", `Type "${input.from}" was not found`);
-    const type = await this.store.renameOrMergeType(source.name, to);
-    return { status: "renamed" as const, type, types: await this.typeSummaries() };
+  async renameType(input: { from: string; to: string; reason?: string; client: string }) {
+    const request = await this.typeReview.submitRename(input);
+    return {
+      status: request.state === "pending" ? ("pending" as const) : request.state,
+      request: publicTypeRequest(request),
+      types: await this.typeSummaries(),
+      pending_requests: await this.typeReview.pendingPublic(),
+    };
+  }
+
+  async getTypeRequest(id: string) {
+    const request = await this.typeReview.getRequest(id);
+    if (!request) throw new AppError("not_found", `Type request "${id}" was not found`, 404);
+    return { status: request.state, request: publicTypeRequest(request), types: await this.typeSummaries() };
+  }
+
+  async listTypeRequests(filter?: { state?: "pending" | "approved" | "rejected" }) {
+    const requests = await this.typeReview.listRequests(filter?.state ? { state: filter.state } : undefined);
+    return { requests: requests.map(publicTypeRequest), types: await this.typeSummaries() };
   }
 
   async getRelated(id: string) {
@@ -377,6 +423,7 @@ export class EntityService {
     const resolved = await this.store.resolveType(this.requireTypeName(input.type));
     if (!resolved) throw new AppError("type_not_found", `Type "${input.type}" was not found`);
     const alias = this.requireTypeName(input.alias);
+    await this.typeReview.checkAlias({ typeName: resolved.name, alias });
     const type = await this.store.addAlias(resolved.name, alias);
     return { status: "alias_added" as const, type, types: await this.typeSummaries() };
   }

@@ -6,6 +6,8 @@ import type {
   SearchResult,
   StoreBatchInput,
   TypeRecord,
+  TypeRequest,
+  TypeRequestFilter,
 } from "../types.js";
 import type { RecordStorage, Registry, SearchIndex, TypeStorageInfo } from "./interfaces.js";
 import { newStorageId } from "./names.js";
@@ -142,8 +144,8 @@ export class CompositeStore implements Store {
     for (const alias of source.aliases) {
       await this.registry.addAlias(target.name, alias);
     }
-    await this.registry.addAlias(target.name, source.name);
     await this.registry.deleteType(source.name);
+    await this.registry.addAlias(target.name, source.name);
     await this.records.dropUnit(source.storageId);
     await this.searchIndex.dropIndex(source.storageId);
     return this.toTypeRecord((await this.registry.getType(target.name))!);
@@ -379,6 +381,38 @@ export class CompositeStore implements Store {
 
   consumeRateLimit(client: string, windowId: string, limit: number): Promise<boolean> {
     return this.registry.consumeRateLimit(client, windowId, limit);
+  }
+
+  putTypeRequest(request: TypeRequest): Promise<void> {
+    return this.registry.putTypeRequest(request);
+  }
+
+  getTypeRequest(id: string): Promise<TypeRequest | null> {
+    return this.registry.getTypeRequest(id);
+  }
+
+  listTypeRequests(filter?: TypeRequestFilter): Promise<TypeRequest[]> {
+    return this.registry.listTypeRequests(filter);
+  }
+
+  findPendingTypeRequestByName(name: string): Promise<TypeRequest | null> {
+    return this.registry.findPendingTypeRequestByName(name);
+  }
+
+  findPendingRenameForType(fromName: string): Promise<TypeRequest | null> {
+    return this.registry.findPendingRenameForType(fromName);
+  }
+
+  countPendingTypeRequests(requestedBy: string): Promise<number> {
+    return this.registry.countPendingTypeRequests(requestedBy);
+  }
+
+  findLatestRejectedTypeRequest(name: string, kind: TypeRequest["kind"]): Promise<TypeRequest | null> {
+    return this.registry.findLatestRejectedTypeRequest(name, kind);
+  }
+
+  claimTypeRequestFinalize(id: string, owner: string, leaseMs: number): Promise<boolean> {
+    return this.registry.claimTypeRequestFinalize(id, owner, leaseMs);
   }
 
   async seedTypes(types: Array<{ name: string; description?: string; aliases?: string[] }>): Promise<void> {

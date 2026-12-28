@@ -20,11 +20,10 @@ export async function startTestServer(options: {
   organizer?: boolean;
   config?: Partial<AppConfig>;
 } = {}): Promise<TestServer> {
-  const port = 20000 + Math.floor(Math.random() * 20000);
   const overrides: Partial<AppConfig> = {
     store: "memory",
     host: "127.0.0.1",
-    port,
+    port: 0,
     logLevel: "error",
     initialTypes: options.seedTypes === false ? [] : [
       { name: "people", description: "A person", aliases: ["person"] },
@@ -35,6 +34,7 @@ export async function startTestServer(options: {
     rateLimitPerMinute: 1000,
     organizerProvider: options.organizer ? "fake" : "off",
     organizerPollMs: 50,
+    typeReviewPeriodMs: 80,
     ...options.config,
   };
   const runtime = await createRuntime(overrides);
@@ -59,6 +59,8 @@ export async function startTestServer(options: {
     }
   }
   const server = await startHttpServer(runtime.app, runtime.config);
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
   return {
     runtime,
     port,

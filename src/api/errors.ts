@@ -27,7 +27,14 @@ export function statusForAppError(error: AppError): number {
     case "id_exists":
     case "type_exists":
     case "alias_exists":
+    case "duplicate":
+    case "near_duplicate":
+    case "type_rejected":
+    case "rename_pending":
+    case "type_pending":
       return 409;
+    case "type_request_limit":
+      return 429;
     case "type_not_found":
     case "not_found":
       return 404;
