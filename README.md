@@ -449,7 +449,7 @@ curl -sS http://127.0.0.1:3000/v1/types \
   -H "Authorization: Bearer ent_replace_with_issued_key"
 ```
 
-See [docs/api.md](docs/api.md) for routes, error codes, and more curl examples.
+See [docs/api.md](docs/api.md) for routes, error codes, and more curl examples. The public website also publishes the full reference at [`site/api.html`](site/api.html).
 
 ### Running a server
 
@@ -813,7 +813,7 @@ Use the runtime role above for both Lambdas. The API Lambda sends jobs to the or
 
 The `site/` folder is plain HTML, CSS, and a little JavaScript. Upload those files as they are. No build step is required to serve the site.
 
-The home page explains the project for people and includes complete instructions for AI clients. The same AI instructions are in `site/ai-instructions.md`. `robots.txt`, `sitemap.xml`, and `llms.txt` sit at the site root.
+The home page explains the project for people and includes complete instructions for AI clients. The same AI instructions are in `site/ai-instructions.md`. The API reference is in `site/api.html`. `robots.txt`, `sitemap.xml`, and `llms.txt` sit at the site root.
 
 Entities MCP is open source and self-supported through its [GitHub repository](https://github.com/thoughtful-za/entities-mcp). It is an open-source AI data server project by [Thought (Pty) Ltd](https://thoughtful.co.za/).
 

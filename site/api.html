@@ -1,0 +1,2663 @@
+<!DOCTYPE html>
+<html lang="en-ZA">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Entities MCP API reference</title>
+    <meta name="description" content="JSON API and MCP tool reference for Entities MCP. Bearer key auth, /v1 routes, pagination, type negotiation, and every MCP tool.">
+    <link rel="canonical" href="https://entitiesmcp.com/api.html">
+    <link rel="icon" href="favicon.ico" sizes="any">
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="apple-touch-icon.png">
+    <link rel="stylesheet" href="styles.css">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="Entities MCP API reference">
+    <meta property="og:description" content="JSON API and MCP tool reference for Entities MCP. Bearer key auth, /v1 routes, pagination, type negotiation, and every MCP tool.">
+    <meta property="og:url" content="https://entitiesmcp.com/api.html">
+    <meta property="og:site_name" content="Entities MCP">
+    <meta name="theme-color" content="#03060c">
+  </head>
+  <body class="docs-page">
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="ambient" aria-hidden="true">
+      <div class="depth-layer depth-far"></div>
+      <div class="depth-layer depth-near"></div>
+      <canvas class="ambient-canvas"></canvas>
+      <div class="ambient-vignette"></div>
+    </div>
+
+    <header class="site-header">
+      <div class="wrap header-bar">
+        <a class="brand" href="/">
+          <img src="logo.svg" width="239" height="52" alt="Entities MCP">
+        </a>
+        <nav class="nav" aria-label="Primary">
+          <a href="/#humans">For humans</a>
+          <a href="/#ai">For AI</a>
+          <a href="/api.html" aria-current="page">API</a>
+          <a href="https://github.com/thoughtful-za/entities-mcp">GitHub</a>
+        </nav>
+        <button class="motion-toggle" type="button" hidden>
+          <span class="motion-label-full">Pause motion</span>
+          <span class="motion-label-short" aria-hidden="true">Pause</span>
+        </button>
+      </div>
+    </header>
+
+    <main id="main" class="docs-main">
+      <div class="wrap docs-layout">
+        <aside class="docs-sidebar">
+          <details class="docs-toc" open>
+            <summary>On this page</summary>
+            <nav aria-label="API reference">
+              <ol>
+                <li><a href="#quick-start">Quick start</a></li>
+<li><a href="#limits">Limits</a></li>
+<li><a href="#errors">Errors</a></li>
+<li><a href="#pagination">Pagination</a></li>
+<li><a href="#negotiation">Type negotiation</a></li>
+<li><a href="#timestamps">Timestamps</a></li>
+<li><a href="#records-shape">Record shape</a></li>
+<li><a href="#account">Account and stats</a></li>
+<li><a href="#get-v1">GET /v1</a></li>
+<li><a href="#get-v1-openapi-json">GET /v1/openapi.json</a></li>
+<li><a href="#get-v1-docs">GET /v1/docs</a></li>
+<li><a href="#get-v1-me">GET /v1/me</a></li>
+<li><a href="#get-v1-stats">GET /v1/stats</a></li>
+<li><a href="#types">Types</a></li>
+<li><a href="#get-v1-types">GET /v1/types</a></li>
+<li><a href="#post-v1-types">POST /v1/types</a></li>
+<li><a href="#post-v1-types-type-rename">POST /v1/types/{type}/rename</a></li>
+<li><a href="#post-v1-types-type-aliases">POST /v1/types/{type}/aliases</a></li>
+<li><a href="#records">Records</a></li>
+<li><a href="#post-v1-records">POST /v1/records</a></li>
+<li><a href="#get-v1-records">GET /v1/records</a></li>
+<li><a href="#get-v1-records-id">GET /v1/records/{id}</a></li>
+<li><a href="#patch-v1-records-id">PATCH /v1/records/{id}</a></li>
+<li><a href="#delete-v1-records-id">DELETE /v1/records/{id}</a></li>
+<li><a href="#batch">Batch</a></li>
+<li><a href="#post-v1-batch-records-get">POST /v1/batch/records/get</a></li>
+<li><a href="#post-v1-batch-records-delete">POST /v1/batch/records/delete</a></li>
+<li><a href="#relations">Relations and history</a></li>
+<li><a href="#get-v1-records-id-related">GET /v1/records/{id}/related</a></li>
+<li><a href="#get-v1-records-id-history">GET /v1/records/{id}/history</a></li>
+<li><a href="#post-v1-records-id-unmerge">POST /v1/records/{id}/unmerge</a></li>
+<li><a href="#search-ask">Search and ask</a></li>
+<li><a href="#get-v1-search">GET /v1/search</a></li>
+<li><a href="#post-v1-search">POST /v1/search</a></li>
+<li><a href="#post-v1-ask">POST /v1/ask</a></li>
+<li><a href="#mcp">MCP tools</a></li>
+<li><a href="#mcp-connect">Connect to /mcp</a></li>
+<li><a href="#tool-store_entities">store_entities</a></li>
+<li><a href="#tool-search_entities">search_entities</a></li>
+<li><a href="#tool-get_entity">get_entity</a></li>
+<li><a href="#tool-update_entity">update_entity</a></li>
+<li><a href="#tool-delete_entity">delete_entity</a></li>
+<li><a href="#tool-list_types">list_types</a></li>
+<li><a href="#tool-create_type">create_type</a></li>
+<li><a href="#tool-rename_type">rename_type</a></li>
+<li><a href="#tool-add_type_alias">add_type_alias</a></li>
+<li><a href="#tool-get_related_entities">get_related_entities</a></li>
+<li><a href="#tool-ask_entities">ask_entities</a></li>
+<li><a href="#tool-unmerge_entity">unmerge_entity</a></li>
+<li><a href="#tool-list_entities">list_entities</a></li>
+<li><a href="#tool-get_entities">get_entities</a></li>
+<li><a href="#tool-delete_entities">delete_entities</a></li>
+<li><a href="#tool-get_entity_history">get_entity_history</a></li>
+<li><a href="#tool-get_store_stats">get_store_stats</a></li>
+<li><a href="#tool-describe_client">describe_client</a></li>
+              </ol>
+            </nav>
+          </details>
+        </aside>
+        <div class="docs-content">
+          <header class="docs-hero">
+            <p class="kicker">JSON API and MCP</p>
+            <h1>API reference</h1>
+            <p class="lede">This page is the working reference for the Entities MCP JSON API under <code>/v1</code> and the MCP tools on <code>/mcp</code>. Both surfaces use the same bearer keys, limits, and shared store.</p>
+            <p>Example host: <code>https://mcp.example.com</code>. Placeholder key: <code>ent_replace_with_issued_key</code>. Example records use fictional people, workshops, and products. The responses below were captured from a local server using the memory store.</p>
+          </header>
+
+          <section id="quick-start">
+            <h2>Quick start</h2>
+            <p>Point clients at your own server. The placeholder base URL is <code>https://mcp.example.com</code>. The JSON API lives under <code>/v1</code>. MCP clients connect to <code>/mcp</code>.</p>
+            <p>Every authenticated request sends a bearer key:</p>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy quick start request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/types \
+  -H "Authorization: Bearer ent_replace_with_issued_key"
+</code></pre></div>
+            <p>A successful first response lists the current types:</p>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy quick start response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 0
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "person"
+      ],
+      "count": 0
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+            <h3>Issue a key</h3>
+            <p>Operators issue keys with the CLI. There are no HTTP key-management routes. The token is printed once. The server stores only a hash.</p>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy issue a key">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>STORE=sqlite SQLITE_PATH=./data/entities.db npx tsx src/cli.ts keys issue --name docs-agent
+</code></pre></div>
+            <p>The command prints a confirmation, then the token. Replace the token in client config with that value. Do not put a real key in published examples.</p>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy CLI issue output">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>Issued key for docs-agent
+Store this token now. It will not be shown again.
+ent_replace_with_issued_key
+</code></pre></div>
+            <p>List or revoke keys with <code>keys list</code> and <code>keys revoke --name docs-agent</code>. If no keys exist, the server fails closed and rejects every authenticated request.</p>
+            <h3>First write</h3>
+            <p>Store one record after the key works. If the type is unknown, the write stores nothing and returns a negotiation payload.</p>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy first write">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/records \
+  -H "Authorization: Bearer ent_replace_with_issued_key" \
+  -H "content-type: application/json" \
+  -d '{"type":"people","id":"mira-chen","content":{"name":"Mira Chen","role":"cartographer"}}'
+</code></pre></div>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy first write response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "stored",
+  "stored": true,
+  "type": "people",
+  "count": 1,
+  "records": [
+    {
+      "id": "mira-chen",
+      "type": "people",
+      "summary": null,
+      "facts": [],
+      "fact_history": [],
+      "related": [],
+      "type_check": null,
+      "content": {
+        "name": "Mira Chen",
+        "role": "cartographer"
+      },
+      "original_content": {
+        "name": "Mira Chen",
+        "role": "cartographer"
+      },
+      "content_kind": "json",
+      "organization_status": "off",
+      "organized_at": null,
+      "model": null,
+      "merged_into": null,
+      "merged_from": [],
+      "fed_at": "2026-12-28T01:09:11.734Z",
+      "observed_at": null,
+      "created_at": "2026-12-28T01:09:11.734Z",
+      "updated_at": "2026-12-28T01:09:11.734Z",
+      "created_by": "docs-agent",
+      "updated_by": "docs-agent"
+    }
+  ],
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [],
+      "count": 0
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "person"
+      ],
+      "count": 1
+    }
+  ]
+}</code></pre></div>
+          </section>
+
+          <section id="limits">
+            <h2>Limits and rate limiting</h2>
+            <p>Defaults apply unless the operator changed them. <code>GET /v1/me</code> returns the limits that apply to the calling key.</p>
+            <div class="table-wrap"><table><thead><tr><th>Limit</th><th>Default</th><th>Notes</th></tr></thead><tbody><tr><td>Record size</td><td>65536 bytes</td><td><code>MAX_RECORD_BYTES</code></td></tr><tr><td>Batch size</td><td>50 records</td><td>Hard cap 90. DynamoDB deployments default to 40 and cap at 40.</td></tr><tr><td>Request size</td><td>1048576 bytes</td><td>Larger bodies return HTTP 413 with <code>request_too_large</code>.</td></tr><tr><td>Rate limit</td><td>120 requests per key per minute</td><td>The window is the current UTC minute. HTTP 429 includes <code>Retry-After</code>.</td></tr><tr><td>Search and list page size</td><td>Default 20, maximum 100</td><td><code>SEARCH_DEFAULT_LIMIT</code> and <code>SEARCH_MAX_LIMIT</code>.</td></tr></tbody></table></div>
+            <p>A key issued with <code>--no-rate-limit</code> is not counted. <code>GET /v1/me</code> then reports <code>rate_limited</code> as false and <code>rate_limit_per_minute</code> as null.</p>
+            <p>When a key is over the limit:</p>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy rate limited response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "error": {
+    "code": "rate_limited",
+    "message": "This key exceeded its request limit",
+    "retryable": true
+  }
+}</code></pre></div>
+            <p>When a body is too large:</p>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy request too large response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "error": {
+    "code": "request_too_large",
+    "message": "Request body exceeds the limit",
+    "retryable": false
+  }
+}</code></pre></div>
+            <p>Public routes <code>GET /v1</code>, <code>GET /v1/openapi.json</code>, and <code>GET /v1/docs</code> need no bearer key. They contain no stored records. If the operator configured an origin secret, those routes still need that header. Every other <code>/v1</code> route needs <code>Authorization: Bearer</code> and a valid key. Every GET route also accepts HEAD and returns the same status with an empty body.</p>
+          </section>
+
+          <section id="errors">
+            <h2>Errors</h2>
+            <p>JSON API errors use one shape:</p>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy unauthorized error">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "error": {
+    "code": "unauthorized",
+    "message": "A valid bearer key is required",
+    "retryable": false
+  }
+}</code></pre></div>
+            <p><code>details</code> is present only when the server has extra payload, such as a type negotiation body or a not-found record result. <code>retryable</code> is true when the client should wait and try again.</p>
+            <p>MCP tool failures set <code>isError</code> to true and return JSON in this shape:</p>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy MCP tool error">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "error",
+  "code": "invalid_cursor",
+  "message": "The pagination cursor is invalid",
+  "retryable": false
+}</code></pre></div>
+            <p>Unauthenticated MCP HTTP calls still use the short body <code>{ "error": "unauthorized" }</code>.</p>
+            <h3>Every error code</h3>
+            <div class="table-wrap"><table><thead><tr><th>Status</th><th>Code</th><th>When</th></tr></thead><tbody><tr><td>400</td><td><code>invalid_json</code></td><td>Body is missing, not JSON, or not a JSON object. Also used when <code>question</code> or <code>query</code> is missing on ask.</td></tr><tr><td>400</td><td><code>invalid_limit</code></td><td><code>limit</code> is present and is not a positive integer.</td></tr><tr><td>400</td><td><code>invalid_path</code></td><td>A path segment is not valid percent encoding.</td></tr><tr><td>400</td><td><code>invalid_type</code></td><td>A type name is missing or cannot be normalized to <code>^[a-z0-9][a-z0-9-]{0,62}$</code>.</td></tr><tr><td>400</td><td><code>invalid_timestamp</code></td><td><code>observed_at</code>, <code>from</code>, or <code>to</code> is not an ISO-8601 time.</td></tr><tr><td>400</td><td><code>invalid_cursor</code></td><td>The pagination cursor is not a cursor this server issued.</td></tr><tr><td>400</td><td><code>empty_batch</code></td><td>A write or batch call has no records or ids.</td></tr><tr><td>400</td><td><code>batch_too_large</code></td><td>A batch is larger than the configured batch size.</td></tr><tr><td>400</td><td><code>organizer_invalid</code></td><td>Organizer output failed validation. This is rare on the request path.</td></tr><tr><td>401</td><td><code>unauthorized</code></td><td>Missing, invalid, or revoked key, or no keys exist.</td></tr><tr><td>403</td><td><code>forbidden</code></td><td>Origin secret is required and missing or wrong.</td></tr><tr><td>404</td><td><code>not_found</code></td><td>Unknown path, or a record id that does not exist.</td></tr><tr><td>404</td><td><code>type_not_found</code></td><td>A type rename, alias, or similar call named a type that does not exist.</td></tr><tr><td>404</td><td><code>unknown_type</code></td><td><code>GET /v1/records</code> named a type that is not known.</td></tr><tr><td>405</td><td><code>method_not_allowed</code></td><td>The path exists, but that method is not allowed. The response includes <code>Allow</code>.</td></tr><tr><td>409</td><td><code>duplicate_id</code></td><td>The same id appears twice in one batch.</td></tr><tr><td>409</td><td><code>id_exists</code></td><td>A supplied record id is already stored. The whole batch is rejected.</td></tr><tr><td>409</td><td><code>type_exists</code></td><td>The type or alias already exists.</td></tr><tr><td>409</td><td><code>alias_exists</code></td><td>The alias already belongs to a type.</td></tr><tr><td>409</td><td><code>type_negotiation_required</code></td><td>A write used an unknown type and <code>create_type</code> was not true. Nothing was stored.</td></tr><tr><td>413</td><td><code>request_too_large</code></td><td>The HTTP body is larger than the request size limit.</td></tr><tr><td>413</td><td><code>record_too_large</code></td><td>One record is larger than the record size limit.</td></tr><tr><td>429</td><td><code>rate_limited</code></td><td>The key exceeded its per-minute limit. The response includes <code>Retry-After</code>.</td></tr><tr><td>500</td><td><code>internal_error</code></td><td>The request failed unexpectedly.</td></tr><tr><td>502</td><td><code>search_failed</code></td><td>Search indexing or an OpenSearch request failed.</td></tr><tr><td>502</td><td><code>organizer_provider</code></td><td>The organizer model provider returned an error. Retryable.</td></tr><tr><td>503</td><td><code>organizer_off</code></td><td>Ask or unmerge was called while the organizer is not configured.</td></tr><tr><td>503</td><td><code>organizer_timeout</code></td><td>The organizer model call timed out. Retryable.</td></tr><tr><td>503</td><td><code>list_unavailable</code></td><td>The store cannot list records. Retryable.</td></tr><tr><td>503</td><td><code>search_unavailable</code></td><td>Search is warming up or temporarily unavailable. Retryable. Wait 10 to 30 seconds.</td></tr></tbody></table></div>
+            <p>Search with an unknown type is different: <code>GET</code> or <code>POST /v1/search</code> returns HTTP 200 with <code>status</code> set to <code>unknown_type</code>, empty <code>results</code>, and the current type list.</p>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy unknown type search">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "unknown_type",
+  "results": [],
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 1
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 1
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ],
+  "message": "Type \"crew\" is not a known type or alias."
+}</code></pre></div>
+          </section>
+
+          <section id="pagination">
+            <h2>Pagination with cursors</h2>
+            <p>List and search return <code>next_cursor</code>. Pass that opaque string back as <code>cursor</code> to fetch the next page. Stop when <code>next_cursor</code> is null. Do not invent a cursor. An invalid cursor returns HTTP 400 with <code>invalid_cursor</code>.</p>
+            <p>Each list request reads one page. It does not load the whole store. A time-filtered page can be short or empty while <code>next_cursor</code> is still present. Keep paging until the cursor is null.</p>
+            <p>Example first page from <code>GET /v1/records?type=people&amp;limit=2</code>:</p>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy list page cursor">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "ok",
+  "type": "people",
+  "record_ids": [
+    "jonas-pell",
+    "mira-chen"
+  ],
+  "next_cursor": "eyJpZCI6Im1pcmEtY2hlbiJ9"
+}</code></pre></div>
+            <p>The next page uses that cursor:</p>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy list next page">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS "https://mcp.example.com/v1/records?type=people&amp;limit=2&amp;cursor=eyJpZCI6Im1pcmEtY2hlbiJ9" \
+  -H "Authorization: Bearer ent_replace_with_issued_key"
+</code></pre></div>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy list page 2">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "ok",
+  "record_ids": [
+    "mira-chen-note"
+  ],
+  "next_cursor": null
+}</code></pre></div>
+          </section>
+
+          <section id="negotiation">
+            <h2>Type negotiation</h2>
+            <p>The server normalizes type names: Unicode NFKC, trim, lowercase, and spaces or underscores become hyphens. A valid normalized name matches <code>^[a-z0-9][a-z0-9-](0, 62)$</code>. A write may use a type name or an alias. The stored record always uses the canonical type name.</p>
+            <p>If a write uses an unknown type and <code>create_type</code> is not true, nothing is stored. The JSON API returns HTTP 409 with code <code>type_negotiation_required</code>. The MCP tool <code>store_entities</code> returns a successful tool result with the same negotiation payload.</p>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy type negotiation response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "error": {
+    "code": "type_negotiation_required",
+    "message": "Type \"crew\" is not a known type or alias. Nothing was stored. Resubmit with an existing type, or set create_type to true to create a new type. To remember the original word, resubmit with remember_alias set to that word.",
+    "retryable": false,
+    "details": {
+      "status": "type_negotiation_required",
+      "stored": false,
+      "requested_type": "crew",
+      "normalized_type": "crew",
+      "message": "Type \"crew\" is not a known type or alias. Nothing was stored. Resubmit with an existing type, or set create_type to true to create a new type. To remember the original word, resubmit with remember_alias set to that word.",
+      "types": [
+        {
+          "name": "organization",
+          "description": "A company, team, or other group",
+          "aliases": [
+            "org"
+          ],
+          "count": 0
+        },
+        {
+          "name": "people",
+          "description": "A person",
+          "aliases": [
+            "human",
+            "person"
+          ],
+          "count": 0
+        },
+        {
+          "name": "product",
+          "description": "A product, service, or offering",
+          "aliases": [],
+          "count": 0
+        },
+        {
+          "name": "ship",
+          "description": "A working boat",
+          "aliases": [
+            "boat",
+            "vessel"
+          ],
+          "count": 0
+        }
+      ],
+      "close_matches": []
+    }
+  }
+}</code></pre></div>
+            <p>Then do one of the following:</p>
+            <ol>
+              <li>Resubmit with an existing type, for example <code>people</code> instead of <code>crew</code>.</li>
+              <li>To remember the original word, resubmit with <code>type</code> set to the chosen existing type and <code>remember_alias</code> set to the original word.</li>
+              <li>Only to create a new type on purpose, resubmit with the new name and <code>create_type</code> set to true. You may also send <code>type_description</code>.</li>
+            </ol>
+            <p>Batch writes are atomic with the type decision. Either every record in the call is stored, or none are.</p>
+          </section>
+
+          <section id="timestamps">
+            <h2>observed_at timestamps</h2>
+            <p>The server always sets <code>fed_at</code> to the server time when the record was fed in. The client may also send <code>observed_at</code>, the time when the information was true. Both values are kept. Old records stay searchable.</p>
+            <p>List and search can filter with <code>from</code> and <code>to</code>. The filter uses <code>observed_at</code> when it is present, and <code>fed_at</code> when it is absent. Times must be ISO-8601. The server stores them as UTC ISO strings.</p>
+            <p>On update, a new <code>observed_at</code> replaces the stored value. If content changes and <code>observed_at</code> is omitted, the stored observed time is cleared. If content does not change, the previous observed time stays.</p>
+          </section>
+
+          <section id="records-shape">
+            <h2>Record shape</h2>
+            <p>Each returned record includes <code>id</code>, <code>type</code>, <code>content</code>, <code>original_content</code>, <code>content_kind</code> (<code>text</code> or <code>json</code>), <code>created_at</code>, <code>updated_at</code>, <code>fed_at</code>, <code>observed_at</code>, <code>created_by</code>, <code>updated_by</code>, <code>merged_into</code>, and <code>merged_from</code>.</p>
+            <p>When the organizer is on, records also include <code>summary</code>, <code>facts</code>, <code>fact_history</code>, <code>related</code>, <code>type_check</code>, <code>organization_status</code>, <code>organized_at</code>, and <code>model</code>. Each fact has <code>key</code>, <code>value</code>, <code>observed_at</code>, and <code>source_id</code>.</p>
+            <p><code>organization_status</code> is <code>off</code> when the organizer is not configured, <code>pending</code> until organization finishes, <code>organized</code> when it succeeds, <code>failed</code> after retries are exhausted, and <code>merged</code> for a duplicate that was folded into another record.</p>
+            <p>If you omit <code>id</code> on store, the server creates a UUID. If you supply an id that already exists, the whole batch fails and nothing from that call is stored.</p>
+            <p>Get and batch get follow a merge: if the requested id belongs to a merged duplicate, the response returns the canonical record and includes <code>requested_id</code>.</p>
+            <div class="code-block"><button type="button" class="copy-button" aria-label="Copy record with organizer off">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "id": "mira-chen",
+  "type": "people",
+  "summary": null,
+  "facts": [],
+  "fact_history": [],
+  "related": [],
+  "type_check": null,
+  "content": {
+    "name": "Mira Chen",
+    "role": "cartographer"
+  },
+  "original_content": {
+    "name": "Mira Chen",
+    "role": "cartographer"
+  },
+  "content_kind": "json",
+  "organization_status": "off",
+  "organized_at": null,
+  "model": null,
+  "merged_into": null,
+  "merged_from": [],
+  "fed_at": "2026-12-28T01:09:11.734Z",
+  "observed_at": null,
+  "created_at": "2026-12-28T01:09:11.734Z",
+  "updated_at": "2026-12-28T01:09:11.734Z",
+  "created_by": "docs-agent",
+  "updated_by": "docs-agent",
+  "requested_id": "mira-chen"
+}</code></pre></div>
+          </section>
+<section id="account"><h2>Account and stats</h2>
+<article class="route" id="get-v1">
+  <p class="route-kicker"><span class="method method-get">GET</span> <code>/v1</code></p>
+  <h3>API index</h3>
+  <p>Public index for the JSON API. No bearer key is required. The body names the docs and OpenAPI paths.</p>
+  <h4>Parameters</h4>
+  <p>None.</p>
+  <h4>Request body</h4>
+  <p>None.</p>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1 request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1 response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "name": "entities",
+  "version": "v1",
+  "docs": "/v1/docs",
+  "openapi": "/v1/openapi.json"
+}</code></pre></div>
+  
+</article>
+
+<article class="route" id="get-v1-openapi-json">
+  <p class="route-kicker"><span class="method method-get">GET</span> <code>/v1/openapi.json</code></p>
+  <h3>OpenAPI specification</h3>
+  <p>Public OpenAPI 3.1 document for every <code>/v1</code> route. The excerpt below is from the live document. The full spec lists every path, schema, and error response.</p>
+  <h4>Parameters</h4>
+  <p>None.</p>
+  <h4>Request body</h4>
+  <p>None.</p>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/openapi.json request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/openapi.json
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/openapi.json response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Entities API",
+    "version": "1.0.0",
+    "description": "JSON API for the Entities store. Use the same bearer keys as the MCP endpoint. This specification contains no stored records."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "This deployment"
+    }
+  ],
+  "paths": [
+    "/v1",
+    "/v1/ask",
+    "/v1/batch/records/delete",
+    "/v1/batch/records/get",
+    "/v1/docs",
+    "/v1/me",
+    "/v1/openapi.json",
+    "/v1/records",
+    "/v1/records/{id}",
+    "/v1/records/{id}/history",
+    "/v1/records/{id}/related",
+    "/v1/records/{id}/unmerge",
+    "/v1/search",
+    "/v1/stats",
+    "/v1/types",
+    "/v1/types/{type}/aliases",
+    "/v1/types/{type}/rename"
+  ]
+}</code></pre></div>
+  
+</article>
+
+<article class="route" id="get-v1-docs">
+  <p class="route-kicker"><span class="method method-get">GET</span> <code>/v1/docs</code></p>
+  <h3>Short HTML reference</h3>
+  <p>Public HTML page served by the running server. It lists routes and a few examples. It contains no stored records. This website page is the longer reference.</p>
+  <h4>Parameters</h4>
+  <p>None.</p>
+  <h4>Request body</h4>
+  <p>None.</p>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/docs request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/docs
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/docs response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": 200,
+  "content_type": "text/html; charset=utf-8",
+  "body_starts_with": "&lt;!DOCTYPE html&gt;\n&lt;html lang=\"en\"&gt;\n  &lt;head&gt;\n    &lt;meta charset=\"utf-8\"&gt;\n    &lt;meta n"
+}</code></pre></div>
+  
+</article>
+
+<article class="route" id="get-v1-me">
+  <p class="route-kicker"><span class="method method-get">GET</span> <code>/v1/me</code></p>
+  <h3>Describe the calling key</h3>
+  <p>Returns the calling key name, whether the key is rate limited, and the request limits that apply to it.</p>
+  <h4>Parameters</h4>
+  <p>None.</p>
+  <h4>Request body</h4>
+  <p>None.</p>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/me request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/me \
+  -H "Authorization: Bearer ent_replace_with_issued_key"
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/me response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "ok",
+  "key": {
+    "name": "docs-agent",
+    "rate_limited": true
+  },
+  "limits": {
+    "rate_limit_per_minute": 120,
+    "max_record_bytes": 65536,
+    "max_batch_size": 50,
+    "max_request_bytes": 1048576,
+    "search_default_limit": 20,
+    "search_max_limit": 100
+  }
+}</code></pre></div>
+  
+</article>
+
+<article class="route" id="get-v1-stats">
+  <p class="route-kicker"><span class="method method-get">GET</span> <code>/v1/stats</code></p>
+  <h3>Type and record counts</h3>
+  <p>Returns the number of types, the total number of stored records, and the type list with counts.</p>
+  <h4>Parameters</h4>
+  <p>None.</p>
+  <h4>Request body</h4>
+  <p>None.</p>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/stats request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/stats \
+  -H "Authorization: Bearer ent_replace_with_issued_key"
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/stats response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "ok",
+  "type_count": 3,
+  "record_count": 0,
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 0
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "person"
+      ],
+      "count": 0
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  
+</article>
+</section><section id="types"><h2>Types</h2>
+<article class="route" id="get-v1-types">
+  <p class="route-kicker"><span class="method method-get">GET</span> <code>/v1/types</code></p>
+  <h3>List types</h3>
+  <p>Lists every type with description, aliases, and record count.</p>
+  <h4>Parameters</h4>
+  <p>None.</p>
+  <h4>Request body</h4>
+  <p>None.</p>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/types request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/types \
+  -H "Authorization: Bearer ent_replace_with_issued_key"
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/types response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 0
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "person"
+      ],
+      "count": 0
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  
+</article>
+
+<article class="route" id="post-v1-types">
+  <p class="route-kicker"><span class="method method-post">POST</span> <code>/v1/types</code></p>
+  <h3>Create a type</h3>
+  <p>Creates a type on purpose. Creating a type is a deliberate choice. The response status is 201.</p>
+  <h4>Parameters</h4>
+  <p>None.</p>
+  <h4>Request body</h4>
+  <div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>name</code></td><td>string</td><td>Yes</td><td>Type name. Normalized before storage.</td></tr><tr><td><code>description</code></td><td>string</td><td>No</td><td>Short description.</td></tr><tr><td><code>aliases</code></td><td>array of strings</td><td>No</td><td>Other names that resolve to this type.</td></tr></tbody></table></div>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/types request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/types \
+  -H "Authorization: Bearer ent_replace_with_issued_key" \
+  -H "content-type: application/json" \
+  -d '{"name":"vessel","description":"A working boat","aliases":["boat"]}'
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/types response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "created",
+  "type": {
+    "name": "vessel",
+    "description": "A working boat",
+    "aliases": [
+      "boat"
+    ],
+    "count": 0,
+    "createdAt": "2026-12-28T01:08:49.932Z",
+    "updatedAt": "2026-12-28T01:08:49.932Z"
+  },
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 0
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "person"
+      ],
+      "count": 0
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 0
+    },
+    {
+      "name": "vessel",
+      "description": "A working boat",
+      "aliases": [
+        "boat"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  
+</article>
+
+<article class="route" id="post-v1-types-type-rename">
+  <p class="route-kicker"><span class="method method-post">POST</span> <code>/v1/types/{type}/rename</code></p>
+  <h3>Rename or merge a type</h3>
+  <p>Renames a type. If the target name already exists, records move into that type and the old name is kept as an alias.</p>
+  <h4>Parameters</h4>
+  <div class="table-wrap"><table><thead><tr><th>Name</th><th>In</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>type</code></td><td>path</td><td>string</td><td>Yes</td><td>Current type name or alias.</td></tr></tbody></table></div>
+  <h4>Request body</h4>
+  <div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>to</code></td><td>string</td><td>Yes</td><td>New type name.</td></tr></tbody></table></div>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/types/{type}/rename request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/types/vessel/rename \
+  -H "Authorization: Bearer ent_replace_with_issued_key" \
+  -H "content-type: application/json" \
+  -d '{"to":"ship"}'
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/types/{type}/rename response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "renamed",
+  "type": {
+    "name": "ship",
+    "description": "A working boat",
+    "aliases": [
+      "boat",
+      "vessel"
+    ],
+    "count": 0,
+    "createdAt": "2026-12-28T01:08:49.932Z",
+    "updatedAt": "2026-12-28T01:08:49.935Z"
+  },
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 0
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "person"
+      ],
+      "count": 0
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 0
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  
+</article>
+
+<article class="route" id="post-v1-types-type-aliases">
+  <p class="route-kicker"><span class="method method-post">POST</span> <code>/v1/types/{type}/aliases</code></p>
+  <h3>Add a type alias</h3>
+  <p>Adds an alias for an existing type. An alias cannot collide with another type or alias.</p>
+  <h4>Parameters</h4>
+  <div class="table-wrap"><table><thead><tr><th>Name</th><th>In</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>type</code></td><td>path</td><td>string</td><td>Yes</td><td>Type name or existing alias.</td></tr></tbody></table></div>
+  <h4>Request body</h4>
+  <div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>alias</code></td><td>string</td><td>Yes</td><td>New alias to remember.</td></tr></tbody></table></div>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/types/{type}/aliases request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/types/people/aliases \
+  -H "Authorization: Bearer ent_replace_with_issued_key" \
+  -H "content-type: application/json" \
+  -d '{"alias":"human"}'
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/types/{type}/aliases response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "alias_added",
+  "type": {
+    "name": "people",
+    "description": "A person",
+    "aliases": [
+      "human",
+      "person"
+    ],
+    "count": 0,
+    "createdAt": "2026-12-28T01:08:49.871Z",
+    "updatedAt": "2026-12-28T01:08:49.938Z"
+  },
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 0
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 0
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 0
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  
+</article>
+</section><section id="records"><h2>Records</h2>
+<article class="route" id="post-v1-records">
+  <p class="route-kicker"><span class="method method-post">POST</span> <code>/v1/records</code></p>
+  <h3>Store one record or a batch</h3>
+  <p>Stores one record, or a batch in <code>records</code>. Success is HTTP 201. Unknown types return HTTP 409 unless <code>create_type</code> is true. Send either top-level <code>content</code> or a <code>records</code> array.</p>
+  <h4>Parameters</h4>
+  <p>None.</p>
+  <h4>Request body</h4>
+  <div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>type</code></td><td>string</td><td>Yes</td><td>Type name or alias.</td></tr><tr><td><code>content</code></td><td>string, object, or array</td><td>Yes, unless <code>records</code> is sent</td><td>Record content for a single write.</td></tr><tr><td><code>id</code></td><td>string</td><td>No</td><td>Stable id. A UUID is created when omitted.</td></tr><tr><td><code>observed_at</code></td><td>string</td><td>No</td><td>ISO-8601 time when the information was true.</td></tr><tr><td><code>records</code></td><td>array</td><td>No</td><td>Batch of objects with <code>content</code> and optional <code>id</code> and <code>observed_at</code>.</td></tr><tr><td><code>create_type</code></td><td>boolean</td><td>No</td><td>Set true only to create a new type on purpose.</td></tr><tr><td><code>type_description</code></td><td>string</td><td>No</td><td>Used when creating a new type.</td></tr><tr><td><code>remember_alias</code></td><td>string</td><td>No</td><td>Original word to store as an alias of the chosen type.</td></tr></tbody></table></div>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/records request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/records \
+  -H "Authorization: Bearer ent_replace_with_issued_key" \
+  -H "content-type: application/json" \
+  -d '{"type":"people","records":[{"id":"jonas-pell","observed_at":"2026-03-18T14:02:00.000Z","content":{"name":"Jonas Pell","role":"glassblower","mobile":"082 555 0192","workshop":"Northwind Atelier"}},{"id":"mira-chen-note","observed_at":"2026-04-02T11:40:00.000Z","content":{"name":"Mira Chen","role":"cartographer","mobile":"082 555 0148","note":"Keeps the harbor charts in the west loft."}}]}'
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/records response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "stored",
+  "stored": true,
+  "type": "people",
+  "count": 2,
+  "records": [
+    {
+      "id": "jonas-pell",
+      "type": "people",
+      "summary": null,
+      "facts": [],
+      "fact_history": [],
+      "related": [],
+      "type_check": null,
+      "content": {
+        "name": "Jonas Pell",
+        "role": "glassblower",
+        "mobile": "082 555 0192",
+        "workshop": "Northwind Atelier"
+      },
+      "original_content": {
+        "name": "Jonas Pell",
+        "role": "glassblower",
+        "mobile": "082 555 0192",
+        "workshop": "Northwind Atelier"
+      },
+      "content_kind": "json",
+      "organization_status": "off",
+      "organized_at": null,
+      "model": null,
+      "merged_into": null,
+      "merged_from": [],
+      "fed_at": "2026-12-28T01:08:49.946Z",
+      "observed_at": "2026-03-18T14:02:00.000Z",
+      "created_at": "2026-12-28T01:08:49.946Z",
+      "updated_at": "2026-12-28T01:08:49.946Z",
+      "created_by": "docs-agent",
+      "updated_by": "docs-agent"
+    },
+    {
+      "id": "mira-chen-note",
+      "type": "people",
+      "summary": null,
+      "facts": [],
+      "fact_history": [],
+      "related": [],
+      "type_check": null,
+      "content": {
+        "name": "Mira Chen",
+        "role": "cartographer",
+        "mobile": "082 555 0148",
+        "note": "Keeps the harbor charts in the west loft."
+      },
+      "original_content": {
+        "name": "Mira Chen",
+        "role": "cartographer",
+        "mobile": "082 555 0148",
+        "note": "Keeps the harbor charts in the west loft."
+      },
+      "content_kind": "json",
+      "organization_status": "off",
+      "organized_at": null,
+      "model": null,
+      "merged_into": null,
+      "merged_from": [],
+      "fed_at": "2026-12-28T01:08:49.946Z",
+      "observed_at": "2026-04-02T11:40:00.000Z",
+      "created_at": "2026-12-28T01:08:49.946Z",
+      "updated_at": "2026-12-28T01:08:49.946Z",
+      "created_by": "docs-agent",
+      "updated_by": "docs-agent"
+    }
+  ],
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 0
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 0
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  <p>A later get, after organization, can return the organized view. The store response itself is the write result.</p>
+</article>
+
+<article class="route" id="get-v1-records">
+  <p class="route-kicker"><span class="method method-get">GET</span> <code>/v1/records</code></p>
+  <h3>List records of one type</h3>
+  <p>Lists records of one type with cursor pagination. <code>type</code> is required.</p>
+  <h4>Parameters</h4>
+  <div class="table-wrap"><table><thead><tr><th>Name</th><th>In</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>type</code></td><td>query</td><td>string</td><td>Yes</td><td>Type name or alias.</td></tr><tr><td><code>limit</code></td><td>query</td><td>integer</td><td>No</td><td>Page size. Default 20, maximum 100 unless the operator changed those limits.</td></tr><tr><td><code>cursor</code></td><td>query</td><td>string</td><td>No</td><td><code>next_cursor</code> from a previous response.</td></tr><tr><td><code>from</code></td><td>query</td><td>string</td><td>No</td><td>ISO-8601 start of the observed or fed-in time range.</td></tr><tr><td><code>to</code></td><td>query</td><td>string</td><td>No</td><td>ISO-8601 end of the observed or fed-in time range.</td></tr></tbody></table></div>
+  <h4>Request body</h4>
+  <p>None.</p>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/records request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS "https://mcp.example.com/v1/records?type=people&amp;limit=2" \
+  -H "Authorization: Bearer ent_replace_with_issued_key"
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/records response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "ok",
+  "type": "people",
+  "records": [
+    {
+      "id": "jonas-pell",
+      "type": "people",
+      "summary": "{\"name\":\"Jonas Pell\",\"role\":\"glassblower\",\"mobile\":\"082 555 0192\",\"workshop\":\"Northwind Atelier\"}",
+      "facts": [
+        {
+          "key": "full_name",
+          "value": "Jonas Pell",
+          "observed_at": "2026-03-18T14:02:00.000Z",
+          "source_id": "jonas-pell"
+        },
+        {
+          "key": "job_title",
+          "value": "glassblower",
+          "observed_at": "2026-03-18T14:02:00.000Z",
+          "source_id": "jonas-pell"
+        },
+        {
+          "key": "mobile",
+          "value": "082 555 0192",
+          "observed_at": "2026-03-18T14:02:00.000Z",
+          "source_id": "jonas-pell"
+        },
+        {
+          "key": "workshop",
+          "value": "Northwind Atelier",
+          "observed_at": "2026-03-18T14:02:00.000Z",
+          "source_id": "jonas-pell"
+        },
+        {
+          "key": "phone",
+          "value": "082 555 0192",
+          "observed_at": "2026-03-18T14:02:00.000Z",
+          "source_id": "jonas-pell"
+        }
+      ],
+      "fact_history": [],
+      "related": [],
+      "type_check": {
+        "ok": true,
+        "reason": "Current type is acceptable"
+      },
+      "content": {
+        "name": "Jonas Pell",
+        "role": "glassblower",
+        "mobile": "082 555 0192",
+        "workshop": "Northwind Atelier"
+      },
+      "original_content": {
+        "name": "Jonas Pell",
+        "role": "glassblower",
+        "mobile": "082 555 0192",
+        "workshop": "Northwind Atelier"
+      },
+      "content_kind": "json",
+      "organization_status": "organized",
+      "organized_at": "2026-12-28T01:08:49.960Z",
+      "model": "fake-organizer",
+      "merged_into": null,
+      "merged_from": [],
+      "fed_at": "2026-12-28T01:08:49.946Z",
+      "observed_at": "2026-03-18T14:02:00.000Z",
+      "created_at": "2026-12-28T01:08:49.946Z",
+      "updated_at": "2026-12-28T01:08:49.946Z",
+      "created_by": "docs-agent",
+      "updated_by": "docs-agent"
+    },
+    {
+      "id": "mira-chen",
+      "type": "people",
+      "summary": "Mira Chen, cartographer, 082 555 0148, Keeps the harbor charts in the west loft.",
+      "facts": [
+        {
+          "key": "full_name",
+          "value": "Mira Chen",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "job_title",
+          "value": "cartographer",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "mobile",
+          "value": "082 555 0148",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "note",
+          "value": "Keeps the harbor charts in the west loft.",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "phone",
+          "value": "082 555 0148",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "workshop",
+          "value": "Northwind Atelier",
+          "observed_at": "2026-03-12T09:15:00.000Z",
+          "source_id": "mira-chen"
+        }
+      ],
+      "fact_history": [
+        {
+          "key": "full_name",
+          "value": "Mira Chen",
+          "observed_at": "2026-03-12T09:15:00.000Z",
+          "source_id": "mira-chen"
+        },
+        {
+          "key": "job_title",
+          "value": "cartographer",
+          "observed_at": "2026-03-12T09:15:00.000Z",
+          "source_id": "mira-chen"
+        }
+      ],
+      "related": [],
+      "type_check": {
+        "ok": true,
+        "reason": "Current type is acceptable"
+      },
+      "content": {
+        "name": "Mira Chen",
+        "role": "cartographer",
+        "mobile": "082 555 0148",
+        "workshop": "Northwind Atelier"
+      },
+      "original_content": {
+        "name": "Mira Chen",
+        "role": "cartographer",
+        "mobile": "082 555 0148",
+        "workshop": "Northwind Atelier"
+      },
+      "content_kind": "json",
+      "organization_status": "merged",
+      "organized_at": "2026-12-28T01:08:49.963Z",
+      "model": "fake-organizer",
+      "merged_into": "mira-chen-note",
+      "merged_from": [],
+      "fed_at": "2026-12-28T01:08:49.943Z",
+      "observed_at": "2026-03-12T09:15:00.000Z",
+      "created_at": "2026-12-28T01:08:49.943Z",
+      "updated_at": "2026-12-28T01:08:49.943Z",
+      "created_by": "docs-agent",
+      "updated_by": "docs-agent"
+    }
+  ],
+  "next_cursor": "eyJpZCI6Im1pcmEtY2hlbiJ9",
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 1
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 1
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  
+</article>
+
+<article class="route" id="get-v1-records-id">
+  <p class="route-kicker"><span class="method method-get">GET</span> <code>/v1/records/{id}</code></p>
+  <h3>Get one record</h3>
+  <p>Fetches one record by id. A missing id returns HTTP 404. If the id belongs to a merged duplicate, the canonical record is returned with <code>requested_id</code>.</p>
+  <h4>Parameters</h4>
+  <div class="table-wrap"><table><thead><tr><th>Name</th><th>In</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>id</code></td><td>path</td><td>string</td><td>Yes</td><td>Record id.</td></tr></tbody></table></div>
+  <h4>Request body</h4>
+  <p>None.</p>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/records/{id} request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/records/mira-chen \
+  -H "Authorization: Bearer ent_replace_with_issued_key"
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/records/{id} response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "ok",
+  "record": {
+    "id": "mira-chen-note",
+    "type": "people",
+    "summary": "Mira Chen, cartographer, 082 555 0148, Keeps the harbor charts in the west loft.",
+    "facts": [
+      {
+        "key": "full_name",
+        "value": "Mira Chen",
+        "observed_at": "2026-04-02T11:40:00.000Z",
+        "source_id": "mira-chen-note"
+      },
+      {
+        "key": "job_title",
+        "value": "cartographer",
+        "observed_at": "2026-04-02T11:40:00.000Z",
+        "source_id": "mira-chen-note"
+      },
+      {
+        "key": "mobile",
+        "value": "082 555 0148",
+        "observed_at": "2026-04-02T11:40:00.000Z",
+        "source_id": "mira-chen-note"
+      },
+      {
+        "key": "note",
+        "value": "Keeps the harbor charts in the west loft.",
+        "observed_at": "2026-04-02T11:40:00.000Z",
+        "source_id": "mira-chen-note"
+      },
+      {
+        "key": "phone",
+        "value": "082 555 0148",
+        "observed_at": "2026-04-02T11:40:00.000Z",
+        "source_id": "mira-chen-note"
+      },
+      {
+        "key": "workshop",
+        "value": "Northwind Atelier",
+        "observed_at": "2026-03-12T09:15:00.000Z",
+        "source_id": "mira-chen"
+      }
+    ],
+    "fact_history": [
+      {
+        "key": "full_name",
+        "value": "Mira Chen",
+        "observed_at": "2026-03-12T09:15:00.000Z",
+        "source_id": "mira-chen"
+      },
+      {
+        "key": "job_title",
+        "value": "cartographer",
+        "observed_at": "2026-03-12T09:15:00.000Z",
+        "source_id": "mira-chen"
+      }
+    ],
+    "related": [],
+    "type_check": {
+      "ok": true,
+      "reason": "Current type is acceptable"
+    },
+    "content": {
+      "name": "Mira Chen",
+      "role": "cartographer",
+      "mobile": "082 555 0148",
+      "note": "Keeps the harbor charts in the west loft."
+    },
+    "original_content": {
+      "name": "Mira Chen",
+      "role": "cartographer",
+      "mobile": "082 555 0148",
+      "workshop": "Northwind Atelier"
+    },
+    "content_kind": "json",
+    "organization_status": "organized",
+    "organized_at": "2026-12-28T01:08:49.963Z",
+    "model": "fake-organizer",
+    "merged_into": null,
+    "merged_from": [
+      "mira-chen"
+    ],
+    "fed_at": "2026-12-28T01:08:49.943Z",
+    "observed_at": "2026-03-12T09:15:00.000Z",
+    "created_at": "2026-12-28T01:08:49.946Z",
+    "updated_at": "2026-12-28T01:08:49.946Z",
+    "created_by": "docs-agent",
+    "updated_by": "docs-agent",
+    "requested_id": "mira-chen"
+  },
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 1
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 1
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  
+</article>
+
+<article class="route" id="patch-v1-records-id">
+  <p class="route-kicker"><span class="method method-patch">PATCH</span> <code>/v1/records/{id}</code></p>
+  <h3>Update one record</h3>
+  <p>Updates content, type, or observed time. Omitted fields stay as they are. An unknown type leaves the record unchanged and returns HTTP 409 with a negotiation payload.</p>
+  <h4>Parameters</h4>
+  <div class="table-wrap"><table><thead><tr><th>Name</th><th>In</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>id</code></td><td>path</td><td>string</td><td>Yes</td><td>Record id.</td></tr></tbody></table></div>
+  <h4>Request body</h4>
+  <div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>content</code></td><td>string, object, or array</td><td>No</td><td>Replacement content.</td></tr><tr><td><code>type</code></td><td>string</td><td>No</td><td>Existing type name or alias.</td></tr><tr><td><code>observed_at</code></td><td>string</td><td>No</td><td>ISO-8601 time when the information was true.</td></tr></tbody></table></div>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy PATCH /v1/records/{id} request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS -X PATCH https://mcp.example.com/v1/records/jonas-pell \
+  -H "Authorization: Bearer ent_replace_with_issued_key" \
+  -H "content-type: application/json" \
+  -d '{"content":{"name":"Jonas Pell","role":"glassblower","mobile":"082 555 0192","workshop":"Northwind Atelier","note":"Fires the kiln on Thursday nights."},"observed_at":"2026-04-09T18:20:00.000Z"}'
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy PATCH /v1/records/{id} response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "updated",
+  "record": {
+    "id": "jonas-pell",
+    "type": "people",
+    "summary": "{\"name\":\"Jonas Pell\",\"role\":\"glassblower\",\"mobile\":\"082 555 0192\",\"workshop\":\"Northwind Atelier\"}",
+    "facts": [
+      {
+        "key": "full_name",
+        "value": "Jonas Pell",
+        "observed_at": "2026-03-18T14:02:00.000Z",
+        "source_id": "jonas-pell"
+      },
+      {
+        "key": "job_title",
+        "value": "glassblower",
+        "observed_at": "2026-03-18T14:02:00.000Z",
+        "source_id": "jonas-pell"
+      },
+      {
+        "key": "mobile",
+        "value": "082 555 0192",
+        "observed_at": "2026-03-18T14:02:00.000Z",
+        "source_id": "jonas-pell"
+      },
+      {
+        "key": "workshop",
+        "value": "Northwind Atelier",
+        "observed_at": "2026-03-18T14:02:00.000Z",
+        "source_id": "jonas-pell"
+      },
+      {
+        "key": "phone",
+        "value": "082 555 0192",
+        "observed_at": "2026-03-18T14:02:00.000Z",
+        "source_id": "jonas-pell"
+      }
+    ],
+    "fact_history": [],
+    "related": [],
+    "type_check": {
+      "ok": true,
+      "reason": "Current type is acceptable"
+    },
+    "content": {
+      "name": "Jonas Pell",
+      "role": "glassblower",
+      "mobile": "082 555 0192",
+      "workshop": "Northwind Atelier",
+      "note": "Fires the kiln on Thursday nights."
+    },
+    "original_content": {
+      "name": "Jonas Pell",
+      "role": "glassblower",
+      "mobile": "082 555 0192",
+      "workshop": "Northwind Atelier",
+      "note": "Fires the kiln on Thursday nights."
+    },
+    "content_kind": "json",
+    "organization_status": "organized",
+    "organized_at": "2026-12-28T01:08:49.960Z",
+    "model": "fake-organizer",
+    "merged_into": null,
+    "merged_from": [],
+    "fed_at": "2026-12-28T01:08:49.989Z",
+    "observed_at": "2026-04-09T18:20:00.000Z",
+    "created_at": "2026-12-28T01:08:49.946Z",
+    "updated_at": "2026-12-28T01:08:49.989Z",
+    "created_by": "docs-agent",
+    "updated_by": "docs-agent"
+  },
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 1
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 1
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  
+</article>
+
+<article class="route" id="delete-v1-records-id">
+  <p class="route-kicker"><span class="method method-delete">DELETE</span> <code>/v1/records/{id}</code></p>
+  <h3>Delete one record</h3>
+  <p>Deletes one record by id. A missing id returns HTTP 404.</p>
+  <h4>Parameters</h4>
+  <div class="table-wrap"><table><thead><tr><th>Name</th><th>In</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>id</code></td><td>path</td><td>string</td><td>Yes</td><td>Record id.</td></tr></tbody></table></div>
+  <h4>Request body</h4>
+  <p>None.</p>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy DELETE /v1/records/{id} request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS -X DELETE https://mcp.example.com/v1/records/northwind-atelier \
+  -H "Authorization: Bearer ent_replace_with_issued_key"
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy DELETE /v1/records/{id} response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "deleted",
+  "id": "northwind-atelier",
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 0
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 0
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  
+</article>
+</section><section id="batch"><h2>Batch</h2>
+<article class="route" id="post-v1-batch-records-get">
+  <p class="route-kicker"><span class="method method-post">POST</span> <code>/v1/batch/records/get</code></p>
+  <h3>Get records by id</h3>
+  <p>Fetches several records in one call. Each item reports <code>ok</code> or <code>not_found</code>. Merged ids resolve to the canonical record.</p>
+  <h4>Parameters</h4>
+  <p>None.</p>
+  <h4>Request body</h4>
+  <div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>ids</code></td><td>array of strings</td><td>Yes</td><td>Record ids. At least one. At most the batch size.</td></tr></tbody></table></div>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/batch/records/get request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/batch/records/get \
+  -H "Authorization: Bearer ent_replace_with_issued_key" \
+  -H "content-type: application/json" \
+  -d '{"ids":["mira-chen","missing-skiff"]}'
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/batch/records/get response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "ok",
+  "records": [
+    {
+      "id": "mira-chen",
+      "status": "ok",
+      "record": {
+        "id": "mira-chen-note",
+        "type": "people",
+        "summary": "Mira Chen, cartographer, 082 555 0148, Keeps the harbor charts in the west loft.",
+        "facts": [
+          {
+            "key": "full_name",
+            "value": "Mira Chen",
+            "observed_at": "2026-04-02T11:40:00.000Z",
+            "source_id": "mira-chen-note"
+          },
+          {
+            "key": "job_title",
+            "value": "cartographer",
+            "observed_at": "2026-04-02T11:40:00.000Z",
+            "source_id": "mira-chen-note"
+          },
+          {
+            "key": "mobile",
+            "value": "082 555 0148",
+            "observed_at": "2026-04-02T11:40:00.000Z",
+            "source_id": "mira-chen-note"
+          },
+          {
+            "key": "note",
+            "value": "Keeps the harbor charts in the west loft.",
+            "observed_at": "2026-04-02T11:40:00.000Z",
+            "source_id": "mira-chen-note"
+          },
+          {
+            "key": "phone",
+            "value": "082 555 0148",
+            "observed_at": "2026-04-02T11:40:00.000Z",
+            "source_id": "mira-chen-note"
+          },
+          {
+            "key": "workshop",
+            "value": "Northwind Atelier",
+            "observed_at": "2026-03-12T09:15:00.000Z",
+            "source_id": "mira-chen"
+          }
+        ],
+        "fact_history": [
+          {
+            "key": "full_name",
+            "value": "Mira Chen",
+            "observed_at": "2026-03-12T09:15:00.000Z",
+            "source_id": "mira-chen"
+          },
+          {
+            "key": "job_title",
+            "value": "cartographer",
+            "observed_at": "2026-03-12T09:15:00.000Z",
+            "source_id": "mira-chen"
+          }
+        ],
+        "related": [],
+        "type_check": {
+          "ok": true,
+          "reason": "Current type is acceptable"
+        },
+        "content": {
+          "name": "Mira Chen",
+          "role": "cartographer",
+          "mobile": "082 555 0148",
+          "note": "Keeps the harbor charts in the west loft."
+        },
+        "original_content": {
+          "name": "Mira Chen",
+          "role": "cartographer",
+          "mobile": "082 555 0148",
+          "workshop": "Northwind Atelier"
+        },
+        "content_kind": "json",
+        "organization_status": "organized",
+        "organized_at": "2026-12-28T01:08:49.963Z",
+        "model": "fake-organizer",
+        "merged_into": null,
+        "merged_from": [
+          "mira-chen"
+        ],
+        "fed_at": "2026-12-28T01:08:49.943Z",
+        "observed_at": "2026-03-12T09:15:00.000Z",
+        "created_at": "2026-12-28T01:08:49.946Z",
+        "updated_at": "2026-12-28T01:08:49.946Z",
+        "created_by": "docs-agent",
+        "updated_by": "docs-agent",
+        "requested_id": "mira-chen"
+      }
+    },
+    {
+      "id": "missing-skiff",
+      "status": "not_found",
+      "record": null
+    }
+  ],
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 1
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 1
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  
+</article>
+
+<article class="route" id="post-v1-batch-records-delete">
+  <p class="route-kicker"><span class="method method-post">POST</span> <code>/v1/batch/records/delete</code></p>
+  <h3>Delete records by id</h3>
+  <p>Deletes several records in one call. Each item reports <code>deleted</code> or <code>not_found</code>.</p>
+  <h4>Parameters</h4>
+  <p>None.</p>
+  <h4>Request body</h4>
+  <div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>ids</code></td><td>array of strings</td><td>Yes</td><td>Record ids. At least one. At most the batch size.</td></tr></tbody></table></div>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/batch/records/delete request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/batch/records/delete \
+  -H "Authorization: Bearer ent_replace_with_issued_key" \
+  -H "content-type: application/json" \
+  -d '{"ids":["harbor-lantern"]}'
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/batch/records/delete response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "ok",
+  "results": [
+    {
+      "id": "harbor-lantern",
+      "status": "deleted"
+    }
+  ],
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 1
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 0
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  
+</article>
+</section><section id="relations"><h2>Relations and history</h2>
+<article class="route" id="get-v1-records-id-related">
+  <p class="route-kicker"><span class="method method-get">GET</span> <code>/v1/records/{id}/related</code></p>
+  <h3>List related records</h3>
+  <p>Follows organized links from one record to related records. Each related record includes a <code>reason</code>. When the organizer is off, the list is empty.</p>
+  <h4>Parameters</h4>
+  <div class="table-wrap"><table><thead><tr><th>Name</th><th>In</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>id</code></td><td>path</td><td>string</td><td>Yes</td><td>Record id.</td></tr></tbody></table></div>
+  <h4>Request body</h4>
+  <p>None.</p>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/records/{id}/related request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/records/mira-chen/related \
+  -H "Authorization: Bearer ent_replace_with_issued_key"
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/records/{id}/related response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "ok",
+  "id": "mira-chen",
+  "related": [
+    {
+      "id": "jonas-pell",
+      "type": "people",
+      "summary": "{\"name\":\"Jonas Pell\",\"role\":\"glassblower\",\"landline\":\"021 555 0100\",\"workshop\":\"Northwind Atelier\"}",
+      "facts": [
+        {
+          "key": "full_name",
+          "value": "Jonas Pell",
+          "observed_at": "2026-12-28T01:09:11.760Z",
+          "source_id": "jonas-pell"
+        },
+        {
+          "key": "job_title",
+          "value": "glassblower",
+          "observed_at": "2026-12-28T01:09:11.760Z",
+          "source_id": "jonas-pell"
+        },
+        {
+          "key": "landline",
+          "value": "021 555 0100",
+          "observed_at": "2026-12-28T01:09:11.760Z",
+          "source_id": "jonas-pell"
+        },
+        {
+          "key": "workshop",
+          "value": "Northwind Atelier",
+          "observed_at": "2026-12-28T01:09:11.760Z",
+          "source_id": "jonas-pell"
+        },
+        {
+          "key": "phone",
+          "value": "021 555 0100",
+          "observed_at": "2026-12-28T01:09:11.760Z",
+          "source_id": "jonas-pell"
+        }
+      ],
+      "fact_history": [],
+      "related": [
+        {
+          "id": "mira-chen",
+          "type": "people",
+          "reason": "Landline, VoIP or switchboard is connection only"
+        }
+      ],
+      "type_check": {
+        "ok": true,
+        "reason": "Current type is acceptable"
+      },
+      "content": {
+        "name": "Jonas Pell",
+        "role": "glassblower",
+        "landline": "021 555 0100",
+        "workshop": "Northwind Atelier"
+      },
+      "original_content": {
+        "name": "Jonas Pell",
+        "role": "glassblower",
+        "landline": "021 555 0100",
+        "workshop": "Northwind Atelier"
+      },
+      "content_kind": "json",
+      "organization_status": "organized",
+      "organized_at": "2026-12-28T01:09:11.802Z",
+      "model": "fake-organizer",
+      "merged_into": null,
+      "merged_from": [],
+      "fed_at": "2026-12-28T01:09:11.760Z",
+      "observed_at": null,
+      "created_at": "2026-12-28T01:09:11.760Z",
+      "updated_at": "2026-12-28T01:09:11.760Z",
+      "created_by": "docs-agent",
+      "updated_by": "docs-agent",
+      "reason": "Landline, VoIP or switchboard is connection only"
+    }
+  ],
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [],
+      "count": 0
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "person"
+      ],
+      "count": 2
+    }
+  ]
+}</code></pre></div>
+  
+</article>
+
+<article class="route" id="get-v1-records-id-history">
+  <p class="route-kicker"><span class="method method-get">GET</span> <code>/v1/records/{id}/history</code></p>
+  <h3>List kept original versions</h3>
+  <p>Lists kept original versions of a record. The current record is included separately. History is written when a record is updated.</p>
+  <h4>Parameters</h4>
+  <div class="table-wrap"><table><thead><tr><th>Name</th><th>In</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>id</code></td><td>path</td><td>string</td><td>Yes</td><td>Record id.</td></tr></tbody></table></div>
+  <h4>Request body</h4>
+  <p>None.</p>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/records/{id}/history request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/records/jonas-pell/history \
+  -H "Authorization: Bearer ent_replace_with_issued_key"
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/records/{id}/history response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "ok",
+  "id": "jonas-pell",
+  "current": {
+    "id": "jonas-pell",
+    "type": "people",
+    "summary": "{\"name\":\"Jonas Pell\",\"role\":\"glassblower\",\"mobile\":\"082 555 0192\",\"workshop\":\"Northwind Atelier\",\"note\":\"Fires the kiln on Thursday nights.\"}",
+    "facts": [
+      {
+        "key": "full_name",
+        "value": "Jonas Pell",
+        "observed_at": "2026-04-09T18:20:00.000Z",
+        "source_id": "jonas-pell"
+      },
+      {
+        "key": "job_title",
+        "value": "glassblower",
+        "observed_at": "2026-04-09T18:20:00.000Z",
+        "source_id": "jonas-pell"
+      },
+      {
+        "key": "mobile",
+        "value": "082 555 0192",
+        "observed_at": "2026-04-09T18:20:00.000Z",
+        "source_id": "jonas-pell"
+      },
+      {
+        "key": "workshop",
+        "value": "Northwind Atelier",
+        "observed_at": "2026-04-09T18:20:00.000Z",
+        "source_id": "jonas-pell"
+      },
+      {
+        "key": "note",
+        "value": "Fires the kiln on Thursday nights.",
+        "observed_at": "2026-04-09T18:20:00.000Z",
+        "source_id": "jonas-pell"
+      },
+      {
+        "key": "phone",
+        "value": "082 555 0192",
+        "observed_at": "2026-04-09T18:20:00.000Z",
+        "source_id": "jonas-pell"
+      }
+    ],
+    "fact_history": [],
+    "related": [],
+    "type_check": {
+      "ok": true,
+      "reason": "Current type is acceptable"
+    },
+    "content": {
+      "name": "Jonas Pell",
+      "role": "glassblower",
+      "mobile": "082 555 0192",
+      "workshop": "Northwind Atelier",
+      "note": "Fires the kiln on Thursday nights."
+    },
+    "original_content": {
+      "name": "Jonas Pell",
+      "role": "glassblower",
+      "mobile": "082 555 0192",
+      "workshop": "Northwind Atelier",
+      "note": "Fires the kiln on Thursday nights."
+    },
+    "content_kind": "json",
+    "organization_status": "organized",
+    "organized_at": "2026-12-28T01:08:49.993Z",
+    "model": "fake-organizer",
+    "merged_into": null,
+    "merged_from": [],
+    "fed_at": "2026-12-28T01:08:49.989Z",
+    "observed_at": "2026-04-09T18:20:00.000Z",
+    "created_at": "2026-12-28T01:08:49.946Z",
+    "updated_at": "2026-12-28T01:08:49.989Z",
+    "created_by": "docs-agent",
+    "updated_by": "docs-agent"
+  },
+  "versions": [
+    {
+      "version_at": "2026-12-28T01:08:49.946Z",
+      "type": "people",
+      "content": {
+        "name": "Jonas Pell",
+        "role": "glassblower",
+        "mobile": "082 555 0192",
+        "workshop": "Northwind Atelier"
+      },
+      "content_kind": "json",
+      "fed_at": "2026-12-28T01:08:49.946Z",
+      "observed_at": "2026-03-18T14:02:00.000Z",
+      "updated_by": "docs-agent"
+    }
+  ],
+  "truncated": false,
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 1
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 1
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  
+</article>
+
+<article class="route" id="post-v1-records-id-unmerge">
+  <p class="route-kicker"><span class="method method-post">POST</span> <code>/v1/records/{id}/unmerge</code></p>
+  <h3>Reverse a duplicate merge</h3>
+  <p>Reverses a duplicate merge and restores the original records as separate entities. This route needs the organizer. If the organizer is off, the API returns HTTP 503 with <code>organizer_off</code>.</p>
+  <h4>Parameters</h4>
+  <div class="table-wrap"><table><thead><tr><th>Name</th><th>In</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>id</code></td><td>path</td><td>string</td><td>Yes</td><td>Canonical id or a merged member id.</td></tr></tbody></table></div>
+  <h4>Request body</h4>
+  <p>None.</p>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/records/{id}/unmerge request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS -X POST https://mcp.example.com/v1/records/mira-chen/unmerge \
+  -H "Authorization: Bearer ent_replace_with_issued_key"
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/records/{id}/unmerge response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "unmerged",
+  "record": {
+    "id": "mira-chen",
+    "type": "people",
+    "summary": "{\"name\":\"Mira Chen\",\"role\":\"cartographer\",\"mobile\":\"082 555 0148\",\"workshop\":\"Northwind Atelier\"}",
+    "facts": [
+      {
+        "key": "full_name",
+        "value": "Mira Chen",
+        "observed_at": "2026-03-12T09:15:00.000Z",
+        "source_id": "mira-chen"
+      },
+      {
+        "key": "job_title",
+        "value": "cartographer",
+        "observed_at": "2026-03-12T09:15:00.000Z",
+        "source_id": "mira-chen"
+      },
+      {
+        "key": "mobile",
+        "value": "082 555 0148",
+        "observed_at": "2026-03-12T09:15:00.000Z",
+        "source_id": "mira-chen"
+      },
+      {
+        "key": "workshop",
+        "value": "Northwind Atelier",
+        "observed_at": "2026-03-12T09:15:00.000Z",
+        "source_id": "mira-chen"
+      },
+      {
+        "key": "phone",
+        "value": "082 555 0148",
+        "observed_at": "2026-03-12T09:15:00.000Z",
+        "source_id": "mira-chen"
+      }
+    ],
+    "fact_history": [],
+    "related": [],
+    "type_check": {
+      "ok": true,
+      "reason": "Current type is acceptable"
+    },
+    "content": {
+      "name": "Mira Chen",
+      "role": "cartographer",
+      "mobile": "082 555 0148",
+      "workshop": "Northwind Atelier"
+    },
+    "original_content": {
+      "name": "Mira Chen",
+      "role": "cartographer",
+      "mobile": "082 555 0148",
+      "workshop": "Northwind Atelier"
+    },
+    "content_kind": "json",
+    "organization_status": "organized",
+    "organized_at": "2026-12-28T01:08:50.048Z",
+    "model": "fake-organizer",
+    "merged_into": null,
+    "merged_from": [],
+    "fed_at": "2026-12-28T01:08:49.943Z",
+    "observed_at": "2026-03-12T09:15:00.000Z",
+    "created_at": "2026-12-28T01:08:49.943Z",
+    "updated_at": "2026-12-28T01:08:49.943Z",
+    "created_by": "docs-agent",
+    "updated_by": "docs-agent"
+  },
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 1
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 1
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  <p>When the organizer is off:</p><div class="code-block"><button type="button" class="copy-button" aria-label="Copy unmerge organizer off">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "error": {
+    "code": "organizer_off",
+    "message": "The organizer is not configured",
+    "retryable": false
+  }
+}</code></pre></div>
+</article>
+</section><section id="search-ask"><h2>Search and ask</h2>
+<article class="route" id="get-v1-search">
+  <p class="route-kicker"><span class="method method-get">GET</span> <code>/v1/search</code></p>
+  <h3>Search records</h3>
+  <p>Searches record content. All query tokens must appear. Every response includes the current type list and counts.</p>
+  <h4>Parameters</h4>
+  <div class="table-wrap"><table><thead><tr><th>Name</th><th>In</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>query</code></td><td>query</td><td>string</td><td>No</td><td>Free text. An empty query matches according to the store search rules.</td></tr><tr><td><code>type</code></td><td>query</td><td>string</td><td>No</td><td>Type name or alias.</td></tr><tr><td><code>limit</code></td><td>query</td><td>integer</td><td>No</td><td>Page size.</td></tr><tr><td><code>cursor</code></td><td>query</td><td>string</td><td>No</td><td>Pagination cursor.</td></tr><tr><td><code>from</code></td><td>query</td><td>string</td><td>No</td><td>ISO-8601 start of the observed or fed-in time range.</td></tr><tr><td><code>to</code></td><td>query</td><td>string</td><td>No</td><td>ISO-8601 end of the observed or fed-in time range.</td></tr></tbody></table></div>
+  <h4>Request body</h4>
+  <p>None.</p>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/search request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS "https://mcp.example.com/v1/search?query=cartographer&amp;type=people" \
+  -H "Authorization: Bearer ent_replace_with_issued_key"
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy GET /v1/search response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "ok",
+  "query": "cartographer",
+  "type": "people",
+  "results": [
+    {
+      "id": "mira-chen-note",
+      "type": "people",
+      "summary": "Mira Chen, cartographer, 082 555 0148, Keeps the harbor charts in the west loft.",
+      "facts": [
+        {
+          "key": "full_name",
+          "value": "Mira Chen",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "job_title",
+          "value": "cartographer",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "mobile",
+          "value": "082 555 0148",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "note",
+          "value": "Keeps the harbor charts in the west loft.",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "phone",
+          "value": "082 555 0148",
+          "observed_at": "2026-04-02T11:40:00.000Z",
+          "source_id": "mira-chen-note"
+        },
+        {
+          "key": "workshop",
+          "value": "Northwind Atelier",
+          "observed_at": "2026-03-12T09:15:00.000Z",
+          "source_id": "mira-chen"
+        }
+      ],
+      "fact_history": [
+        {
+          "key": "full_name",
+          "value": "Mira Chen",
+          "observed_at": "2026-03-12T09:15:00.000Z",
+          "source_id": "mira-chen"
+        },
+        {
+          "key": "job_title",
+          "value": "cartographer",
+          "observed_at": "2026-03-12T09:15:00.000Z",
+          "source_id": "mira-chen"
+        }
+      ],
+      "related": [],
+      "type_check": {
+        "ok": true,
+        "reason": "Current type is acceptable"
+      },
+      "content": {
+        "name": "Mira Chen",
+        "role": "cartographer",
+        "mobile": "082 555 0148",
+        "note": "Keeps the harbor charts in the west loft."
+      },
+      "original_content": {
+        "name": "Mira Chen",
+        "role": "cartographer",
+        "mobile": "082 555 0148",
+        "note": "Keeps the harbor charts in the west loft."
+      },
+      "content_kind": "json",
+      "organization_status": "organized",
+      "organized_at": "2026-12-28T01:08:49.963Z",
+      "model": "fake-organizer",
+      "merged_into": null,
+      "merged_from": [
+        "mira-chen"
+      ],
+      "fed_at": "2026-12-28T01:08:49.946Z",
+      "observed_at": "2026-04-02T11:40:00.000Z",
+      "created_at": "2026-12-28T01:08:49.946Z",
+      "updated_at": "2026-12-28T01:08:49.946Z",
+      "created_by": "docs-agent",
+      "updated_by": "docs-agent"
+    }
+  ],
+  "next_cursor": null,
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 1
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 1
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  
+</article>
+
+<article class="route" id="post-v1-search">
+  <p class="route-kicker"><span class="method method-post">POST</span> <code>/v1/search</code></p>
+  <h3>Search records with a JSON body</h3>
+  <p>Same search as GET, with fields in a JSON body. Use this when the query is awkward in a URL.</p>
+  <h4>Parameters</h4>
+  <p>None.</p>
+  <h4>Request body</h4>
+  <div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>query</code></td><td>string</td><td>No</td><td>Free text.</td></tr><tr><td><code>type</code></td><td>string</td><td>No</td><td>Type name or alias.</td></tr><tr><td><code>limit</code></td><td>integer</td><td>No</td><td>Page size.</td></tr><tr><td><code>cursor</code></td><td>string</td><td>No</td><td>Pagination cursor.</td></tr><tr><td><code>from</code></td><td>string</td><td>No</td><td>ISO-8601 start time.</td></tr><tr><td><code>to</code></td><td>string</td><td>No</td><td>ISO-8601 end time.</td></tr></tbody></table></div>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/search request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/search \
+  -H "Authorization: Bearer ent_replace_with_issued_key" \
+  -H "content-type: application/json" \
+  -d '{"query":"lumen harbor","type":"organization"}'
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/search response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "ok",
+  "query": "lumen harbor",
+  "type": "organization",
+  "results": [
+    {
+      "id": "northwind-atelier",
+      "type": "organization",
+      "summary": "{\"name\":\"Northwind Atelier\",\"city\":\"Lumen Harbor\",\"landline\":\"021 555 0100\"}",
+      "facts": [
+        {
+          "key": "legal_name",
+          "value": "Northwind Atelier",
+          "observed_at": "2026-12-28T01:08:49.948Z",
+          "source_id": "northwind-atelier"
+        },
+        {
+          "key": "city",
+          "value": "Lumen Harbor",
+          "observed_at": "2026-12-28T01:08:49.948Z",
+          "source_id": "northwind-atelier"
+        },
+        {
+          "key": "landline",
+          "value": "021 555 0100",
+          "observed_at": "2026-12-28T01:08:49.948Z",
+          "source_id": "northwind-atelier"
+        },
+        {
+          "key": "phone",
+          "value": "021 555 0100",
+          "observed_at": "2026-12-28T01:08:49.948Z",
+          "source_id": "northwind-atelier"
+        }
+      ],
+      "fact_history": [],
+      "related": [],
+      "type_check": {
+        "ok": true,
+        "reason": "Current type is acceptable"
+      },
+      "content": {
+        "name": "Northwind Atelier",
+        "city": "Lumen Harbor",
+        "landline": "021 555 0100"
+      },
+      "original_content": {
+        "name": "Northwind Atelier",
+        "city": "Lumen Harbor",
+        "landline": "021 555 0100"
+      },
+      "content_kind": "json",
+      "organization_status": "organized",
+      "organized_at": "2026-12-28T01:08:49.964Z",
+      "model": "fake-organizer",
+      "merged_into": null,
+      "merged_from": [],
+      "fed_at": "2026-12-28T01:08:49.948Z",
+      "observed_at": null,
+      "created_at": "2026-12-28T01:08:49.948Z",
+      "updated_at": "2026-12-28T01:08:49.948Z",
+      "created_by": "docs-agent",
+      "updated_by": "docs-agent"
+    }
+  ],
+  "next_cursor": null,
+  "types": [
+    {
+      "name": "organization",
+      "description": "A company, team, or other group",
+      "aliases": [
+        "org"
+      ],
+      "count": 1
+    },
+    {
+      "name": "people",
+      "description": "A person",
+      "aliases": [
+        "human",
+        "person"
+      ],
+      "count": 3
+    },
+    {
+      "name": "product",
+      "description": "A product, service, or offering",
+      "aliases": [],
+      "count": 1
+    },
+    {
+      "name": "ship",
+      "description": "A working boat",
+      "aliases": [
+        "boat",
+        "vessel"
+      ],
+      "count": 0
+    }
+  ]
+}</code></pre></div>
+  
+</article>
+
+<article class="route" id="post-v1-ask">
+  <p class="route-kicker"><span class="method method-post">POST</span> <code>/v1/ask</code></p>
+  <h3>Ask across matching records</h3>
+  <p>Asks for an answer across records that match a search. This route needs the organizer. If the model cannot finish in time, <code>answer</code> is null, <code>answer_available</code> is false, and <code>retryable</code> is true.</p>
+  <h4>Parameters</h4>
+  <p>None.</p>
+  <h4>Request body</h4>
+  <div class="table-wrap"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>question</code></td><td>string</td><td>Yes</td><td>Question to answer.</td></tr><tr><td><code>query</code></td><td>string</td><td>Yes</td><td>Search text used to choose records.</td></tr><tr><td><code>type</code></td><td>string</td><td>No</td><td>Optional type name or alias.</td></tr></tbody></table></div>
+  <h4>Example request</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/ask request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/v1/ask \
+  -H "Authorization: Bearer ent_replace_with_issued_key" \
+  -H "content-type: application/json" \
+  -d '{"question":"Who charts the harbor?","query":"cartographer","type":"people"}'
+</code></pre></div>
+  <h4>Example response</h4>
+  <div class="code-block"><button type="button" class="copy-button" aria-label="Copy POST /v1/ask response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "ok",
+  "answer": "Mira Chen, cartographer, 082 555 0148, Keeps the harbor charts in the west loft.",
+  "answer_available": true,
+  "records": [
+    "mira-chen-note"
+  ]
+}</code></pre></div>
+  <p>When the organizer is off:</p><div class="code-block"><button type="button" class="copy-button" aria-label="Copy ask organizer off">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "error": {
+    "code": "organizer_off",
+    "message": "The organizer is not configured",
+    "retryable": false
+  }
+}</code></pre></div>
+</article>
+</section>
+          <section id="mcp">
+            <h2>MCP tools</h2>
+            <p>MCP clients use the same store as the JSON API. Successful tool results are JSON in the text content and in <code>structuredContent</code>.</p>
+            <section id="mcp-connect">
+              <h3>Connect to /mcp</h3>
+              <ul>
+                <li>Transport: stateless Streamable HTTP MCP.</li>
+                <li>Endpoint path: <code>/mcp</code></li>
+                <li>Example URL: <code>https://mcp.example.com/mcp</code></li>
+                <li>Every MCP request must send <code>Authorization: Bearer ent_replace_with_issued_key</code></li>
+                <li>Send <code>Accept: application/json, text/event-stream</code> and <code>content-type: application/json</code>.</li>
+                <li>Unauthenticated requests receive HTTP 401 and learn nothing about stored data.</li>
+                <li>If the operator configured an origin secret, direct calls that lack the shared header receive HTTP 403.</li>
+              </ul>
+<div class="code-block"><button type="button" class="copy-button" aria-label="Copy MCP client config">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "mcpServers": {
+    "entities": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ent_replace_with_issued_key"
+      }
+    }
+  }
+}
+</code></pre></div><p>Initialize the session, then call tools:</p><div class="code-block"><button type="button" class="copy-button" aria-label="Copy MCP initialize request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/mcp \
+  -H "Authorization: Bearer ent_replace_with_issued_key" \
+  -H "accept: application/json, text/event-stream" \
+  -H "content-type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"docs-capture","version":"0.0.1"}}}'
+</code></pre></div><div class="code-block"><button type="button" class="copy-button" aria-label="Copy MCP initialize response">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "result": {
+    "protocolVersion": "2025-11-25",
+    "capabilities": {
+      "tools": {
+        "listChanged": true
+      }
+    },
+    "serverInfo": {
+      "name": "entities-mcp",
+      "version": "0.1.0"
+    }
+  },
+  "jsonrpc": "2.0",
+  "id": 1
+}</code></pre></div><p>A tool call uses JSON-RPC method <code>tools/call</code>:</p><div class="code-block"><button type="button" class="copy-button" aria-label="Copy MCP describe_client request">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>curl -sS https://mcp.example.com/mcp \
+  -H "Authorization: Bearer ent_replace_with_issued_key" \
+  -H "accept: application/json, text/event-stream" \
+  -H "content-type: application/json" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"describe_client","arguments":{}}}'
+</code></pre></div><div class="code-block"><button type="button" class="copy-button" aria-label="Copy MCP describe_client result">Copy</button><span class="copy-status" role="status"></span><pre tabindex="0"><code>{
+  "status": "ok",
+  "key": {
+    "name": "docs-agent",
+    "rate_limited": true
+  },
+  "limits": {
+    "rate_limit_per_minute": 120,
+    "max_record_bytes": 65536,
+    "max_batch_size": 50,
+    "max_request_bytes": 1048576,
+    "search_default_limit": 20,
+    "search_max_limit": 100
+  }
+}</code></pre></div></section>
+            <article class="tool" id="tool-store_entities">
+              <h3>store_entities</h3>
+              <p>Store one or more free-form records of a given type. If the type is unknown, nothing is stored and the response lists existing types so you can resubmit with an existing type or set create_type to true.</p>
+              <p>Store one or more records of a given type. Negotiates unknown types.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>type</code></td><td>string</td><td>Yes</td><td>Type name or alias.</td></tr><tr><td><code>records</code></td><td>array</td><td>Yes</td><td>At least one item. Each item has <code>content</code> and optional <code>id</code> and <code>observed_at</code>.</td></tr><tr><td><code>create_type</code></td><td>boolean</td><td>No</td><td>Set true only to create a new type on purpose.</td></tr><tr><td><code>type_description</code></td><td>string</td><td>No</td><td>Used when creating a new type.</td></tr><tr><td><code>remember_alias</code></td><td>string</td><td>No</td><td>Original word to remember as an alias.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-search_entities">
+              <h3>search_entities</h3>
+              <p>Search records by free text across their content. Optionally filter by type. Every response includes the current type list and counts.</p>
+              <p>Search records by free text across content.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>query</code></td><td>string</td><td>Yes</td><td>Free text. All tokens must appear.</td></tr><tr><td><code>type</code></td><td>string</td><td>No</td><td>Type name or alias.</td></tr><tr><td><code>limit</code></td><td>integer</td><td>No</td><td>Page size.</td></tr><tr><td><code>cursor</code></td><td>string</td><td>No</td><td>Pagination cursor.</td></tr><tr><td><code>from</code></td><td>string</td><td>No</td><td>ISO-8601 start time.</td></tr><tr><td><code>to</code></td><td>string</td><td>No</td><td>ISO-8601 end time.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-get_entity">
+              <h3>get_entity</h3>
+              <p>Get one record by id. The response includes the current type list and counts.</p>
+              <p>Get one record by id.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>id</code></td><td>string</td><td>Yes</td><td>Record id.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-update_entity">
+              <h3>update_entity</h3>
+              <p>Update a record's content and optionally its type. Unknown types are not applied.</p>
+              <p>Change content and optionally type.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>id</code></td><td>string</td><td>Yes</td><td>Record id.</td></tr><tr><td><code>content</code></td><td>string, object, or array</td><td>No</td><td>Replacement content.</td></tr><tr><td><code>type</code></td><td>string</td><td>No</td><td>Existing type name or alias.</td></tr><tr><td><code>observed_at</code></td><td>string</td><td>No</td><td>ISO-8601 observed time.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-delete_entity">
+              <h3>delete_entity</h3>
+              <p>Delete a record by id.</p>
+              <p>Delete a record by id.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>id</code></td><td>string</td><td>Yes</td><td>Record id.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-list_types">
+              <h3>list_types</h3>
+              <p>List managed types with descriptions, aliases, and record counts.</p>
+              <p>List types, descriptions, aliases, and counts.</p>
+              <h4>Arguments</h4>
+              <p>No arguments.</p>
+            </article>
+
+            <article class="tool" id="tool-create_type">
+              <h3>create_type</h3>
+              <p>Create a new type. Use this only as a deliberate choice.</p>
+              <p>Create a type on purpose.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>name</code></td><td>string</td><td>Yes</td><td>Type name.</td></tr><tr><td><code>description</code></td><td>string</td><td>No</td><td>Short description.</td></tr><tr><td><code>aliases</code></td><td>array of strings</td><td>No</td><td>Aliases to add with the type.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-rename_type">
+              <h3>rename_type</h3>
+              <p>Rename a type. If the target name already exists, records are merged into that type and the old name is kept as an alias.</p>
+              <p>Rename a type, or merge it into an existing type.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>from</code></td><td>string</td><td>Yes</td><td>Current type name or alias.</td></tr><tr><td><code>to</code></td><td>string</td><td>Yes</td><td>Target type name.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-add_type_alias">
+              <h3>add_type_alias</h3>
+              <p>Add an alias for an existing type.</p>
+              <p>Add an alias for an existing type.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>type</code></td><td>string</td><td>Yes</td><td>Type name or existing alias.</td></tr><tr><td><code>alias</code></td><td>string</td><td>Yes</td><td>New alias.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-get_related_entities">
+              <h3>get_related_entities</h3>
+              <p>Follow organized links from one record to related records.</p>
+              <p>Follow organized links from one record to related records.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>id</code></td><td>string</td><td>Yes</td><td>Record id.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-ask_entities">
+              <h3>ask_entities</h3>
+              <p>Ask for an organized answer across records that match a search.</p>
+              <p>Ask for an organized answer across matching records. Needs the organizer.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>question</code></td><td>string</td><td>Yes</td><td>Question to answer.</td></tr><tr><td><code>query</code></td><td>string</td><td>Yes</td><td>Search text used to choose records.</td></tr><tr><td><code>type</code></td><td>string</td><td>No</td><td>Optional type filter.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-unmerge_entity">
+              <h3>unmerge_entity</h3>
+              <p>Reverse a duplicate merge and restore the original records as separate entities.</p>
+              <p>Reverse a duplicate merge. Needs the organizer.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>id</code></td><td>string</td><td>Yes</td><td>Canonical id or a merged member id.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-list_entities">
+              <h3>list_entities</h3>
+              <p>List records of one type with cursor pagination. Optional time range uses observed-at, or fed-in time when observed-at is absent.</p>
+              <p>List records of one type with cursor pagination.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>type</code></td><td>string</td><td>Yes</td><td>Type name or alias.</td></tr><tr><td><code>limit</code></td><td>integer</td><td>No</td><td>Page size.</td></tr><tr><td><code>cursor</code></td><td>string</td><td>No</td><td>Pagination cursor.</td></tr><tr><td><code>from</code></td><td>string</td><td>No</td><td>ISO-8601 start time.</td></tr><tr><td><code>to</code></td><td>string</td><td>No</td><td>ISO-8601 end time.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-get_entities">
+              <h3>get_entities</h3>
+              <p>Get several records by id in one call.</p>
+              <p>Get several records by id.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>ids</code></td><td>array of strings</td><td>Yes</td><td>At least one id.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-delete_entities">
+              <h3>delete_entities</h3>
+              <p>Delete several records by id in one call.</p>
+              <p>Delete several records by id.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>ids</code></td><td>array of strings</td><td>Yes</td><td>At least one id.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-get_entity_history">
+              <h3>get_entity_history</h3>
+              <p>List kept original versions of a record. The current record is included separately.</p>
+              <p>List kept original versions of a record.</p>
+              <h4>Arguments</h4>
+              <div class="table-wrap"><table><thead><tr><th>Argument</th><th>Type</th><th>Required</th><th>Notes</th></tr></thead><tbody><tr><td><code>id</code></td><td>string</td><td>Yes</td><td>Record id.</td></tr></tbody></table></div>
+            </article>
+
+            <article class="tool" id="tool-get_store_stats">
+              <h3>get_store_stats</h3>
+              <p>Return type counts and the total number of stored records.</p>
+              <p>Return type counts and the total number of records.</p>
+              <h4>Arguments</h4>
+              <p>No arguments.</p>
+            </article>
+
+            <article class="tool" id="tool-describe_client">
+              <h3>describe_client</h3>
+              <p>Describe the calling key and the request limits that apply to it.</p>
+              <p>Describe the calling key and its limits.</p>
+              <h4>Arguments</h4>
+              <p>No arguments.</p>
+            </article>
+
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <div class="footer-grid">
+          <div class="footer-brand">
+            <a class="footer-brand-logo" href="/">
+              <img src="logo.svg" width="239" height="52" alt="Entities MCP">
+            </a>
+            <p>Open-source MCP server for free-form typed records that agents can store and search.</p>
+            <p>Entities MCP is open source and self-supported through its <a class="footer-repo" href="https://github.com/thoughtful-za/entities-mcp" rel="noopener">GitHub repository</a>.</p>
+          </div>
+          <nav class="footer-col" aria-label="Project">
+            <h2>Project</h2>
+            <ul>
+              <li><a href="/">Home</a></li>
+              <li><a href="/#humans">For humans</a></li>
+              <li><a href="/#ai">For AI</a></li>
+              <li><a href="/api.html" aria-current="page">API</a></li>
+            </ul>
+          </nav>
+          <nav class="footer-col" aria-label="Resources">
+            <h2>Resources</h2>
+            <ul>
+              <li><a href="https://github.com/thoughtful-za/entities-mcp" rel="noopener">Source code on GitHub</a></li>
+              <li><a href="ai-instructions.md">AI instructions (Markdown)</a></li>
+              <li><a href="https://github.com/thoughtful-za/entities-mcp/blob/main/LICENSE" rel="noopener">MIT licence</a></li>
+            </ul>
+          </nav>
+          <div class="footer-mark">
+            <a href="/" aria-label="Entities MCP home">
+              <img src="logo-symbol.svg" width="220" height="220" alt="">
+            </a>
+          </div>
+        </div>
+        <div class="footer-fine">
+          <div class="footer-fine-copy">
+            <p>Entities MCP is an open-source AI data server project by <a href="https://thoughtful.co.za/" rel="noopener">Thought (Pty) Ltd</a>.</p>
+            <p>© 2026 <a href="https://thoughtful.co.za/" rel="noopener">Thought (Pty) Ltd</a>, South Africa. Released under the MIT licence.</p>
+          </div>
+          <a class="footer-gh" href="https://github.com/thoughtful-za/entities-mcp" rel="noopener" aria-label="thoughtful-za/entities-mcp on GitHub">
+            <svg class="footer-gh-icon" viewBox="0 0 16 16" width="17" height="17" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+            <span>thoughtful-za/entities-mcp</span>
+          </a>
+        </div>
+      </div>
+    </footer>
+    <script src="site.js" defer></script>
+  </body>
+</html>

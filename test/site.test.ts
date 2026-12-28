@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { API_ROUTES } from "../src/api/routes.ts";
 
 const mcpSource = readFileSync(new URL("../src/mcp.ts", import.meta.url), "utf8");
 const html = readFileSync(new URL("../site/index.html", import.meta.url), "utf8");
+const apiHtml = readFileSync(new URL("../site/api.html", import.meta.url), "utf8");
 const markdown = readFileSync(new URL("../site/ai-instructions.md", import.meta.url), "utf8");
 const robots = readFileSync(new URL("../site/robots.txt", import.meta.url), "utf8");
 const sitemap = readFileSync(new URL("../site/sitemap.xml", import.meta.url), "utf8");
 const llms = readFileSync(new URL("../site/llms.txt", import.meta.url), "utf8");
 const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+const apiDocs = readFileSync(new URL("../docs/api.md", import.meta.url), "utf8");
 const dynamoSource = readFileSync(new URL("../src/store/dynamodb.ts", import.meta.url), "utf8");
 const openSearchSource = readFileSync(new URL("../src/store/opensearch.ts", import.meta.url), "utf8");
 const tagline = "Entities MCP: the AI server that organizes your data, with zero human involvement.";
@@ -27,13 +30,29 @@ describe("public site", () => {
     for (const tool of tools) {
       assert.equal(html.includes(tool), true, `${tool} is missing from site/index.html`);
       assert.equal(markdown.includes(tool), true, `${tool} is missing from site/ai-instructions.md`);
+      assert.equal(apiHtml.includes(tool), true, `${tool} is missing from site/api.html`);
+    }
+  });
+
+  it("lists every /v1 route and MCP tool on the API docs page", () => {
+    for (const route of API_ROUTES) {
+      const label = `${route.method} ${route.path}`;
+      assert.equal(apiHtml.includes(`>${label}</a>`), true, `${label} is missing from site/api.html`);
+      assert.equal(apiDocs.includes(`\`${route.path}\``), true, `${route.path} is missing from docs/api.md`);
+    }
+    const tools = toolNames();
+    assert.ok(tools.length >= 9);
+    for (const tool of tools) {
+      assert.equal(apiHtml.includes(`id="tool-${tool}"`), true, `${tool} is missing from site/api.html`);
     }
   });
 
   it("keeps robots, sitemap and llms in sync", () => {
     assert.match(robots, /Sitemap: https:\/\/entitiesmcp\.com\/sitemap\.xml/);
     assert.match(sitemap, /https:\/\/entitiesmcp\.com\/llms\.txt/);
+    assert.match(sitemap, /https:\/\/entitiesmcp\.com\/api\.html/);
     assert.match(llms, /https:\/\/entitiesmcp\.com\/ai-instructions\.md/);
+    assert.match(llms, /https:\/\/entitiesmcp\.com\/api\.html/);
     assert.match(llms, /https:\/\/github\.com\/thoughtful-za\/entities-mcp/);
   });
 
@@ -87,7 +106,11 @@ describe("public site", () => {
     assert.match(readme, /create-collection-group/);
     assert.equal(readme.includes("dynamodb:DeleteTable"), false);
     assert.equal(readme.includes("dynamodb:ListTables"), false);
-    for (const text of [html, markdown, llms, robots, readme]) {
+    assert.match(html, /href="\/api.html"/);
+    assert.match(apiHtml, /href="\/api.html"/);
+    assert.match(readme, /site\/api\.html/);
+    assert.match(apiDocs, /site\/api\.html/);
+    for (const text of [html, apiHtml, markdown, llms, robots, readme, apiDocs]) {
       assert.equal(/[\u2013\u2014]/.test(text), false);
     }
   });

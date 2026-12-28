@@ -546,6 +546,79 @@
   if (motionToggle instanceof HTMLButtonElement) motionToggle.addEventListener("click", syncMotion);
   document.addEventListener("visibilitychange", syncMotion);
 
+  const docsToc = document.querySelector(".docs-toc");
+  if (docsToc instanceof HTMLDetailsElement && window.matchMedia("(max-width: 979px)").matches) {
+    docsToc.open = false;
+  }
+
+  const docsNav = document.querySelector(".docs-toc nav");
+  if (docsNav) {
+    if (CSS.supports("scroll-target-group: auto")) {
+      docsNav.style.scrollTargetGroup = "auto";
+      const syncAriaCurrent = () => {
+        const currentLink = docsNav.querySelector("a:target-current");
+        docsNav.querySelectorAll("a").forEach((link) => {
+          if (link === currentLink) link.setAttribute("aria-current", "true");
+          else link.removeAttribute("aria-current");
+        });
+      };
+      syncAriaCurrent();
+      document.addEventListener("scrollend", syncAriaCurrent);
+    } else {
+      const links = [...docsNav.querySelectorAll("a")];
+      const sections = links
+        .map((link) => document.querySelector(link.getAttribute("href") || ""))
+        .filter((node) => node instanceof HTMLElement);
+      const observer = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          const id = entry.target.getAttribute("id");
+          links.forEach((link) => {
+            const active = link.getAttribute("href") === `#${id}`;
+            link.classList.toggle("target-current", active);
+            if (active) link.setAttribute("aria-current", "true");
+            else link.removeAttribute("aria-current");
+          });
+        });
+      }, { rootMargin: "-20% 0px -70% 0px", threshold: 0 });
+      sections.forEach((section) => observer.observe(section));
+    }
+  }
+
+  let lastCopyMessage = "";
+  document.querySelectorAll(".copy-button").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const block = button.closest(".code-block");
+      const code = block?.querySelector("code");
+      const status = block?.querySelector(".copy-status");
+      const text = code?.innerText ?? "";
+      let ok = false;
+      try {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      } catch {
+        ok = false;
+      }
+      button.removeAttribute("data-copied");
+      button.removeAttribute("data-failed");
+      button.setAttribute(ok ? "data-copied" : "data-failed", "");
+      if (status) {
+        let message = ok ? "Copied" : "Copy failed";
+        if (message === lastCopyMessage) message += "\u00A0";
+        lastCopyMessage = message;
+        status.textContent = "";
+        requestAnimationFrame(() => {
+          status.textContent = message;
+        });
+      }
+      window.setTimeout(() => {
+        button.removeAttribute("data-copied");
+        button.removeAttribute("data-failed");
+        if (status) status.textContent = "";
+      }, 2000);
+    });
+  });
+
   const reveals = document.querySelectorAll(".reveal");
   if (state.reduced) {
     reveals.forEach((node) => node.classList.add("is-visible"));
