@@ -17,7 +17,7 @@ The organizer keeps matching methods as versioned skills for each type. Several 
 ## Instructions
 
 - AI usage instructions: https://entitiesmcp.com/ai-instructions.md
-- API reference: https://entitiesmcp.com/api.html
+- API reference: https://entitiesmcp.com/api
 - Site: https://entitiesmcp.com/
 - Source: https://github.com/thoughtful-za/entities-mcp
 - JSON API: `/v1` on a running server, with the OpenAPI spec at `/v1/openapi.json`

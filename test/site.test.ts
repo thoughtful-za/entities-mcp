@@ -23,6 +23,23 @@ function toolNames(): string[] {
   return [...mcpSource.matchAll(/server\.registerTool\(\s*"([^"]+)"/g)].map((match) => match[1]);
 }
 
+function assertInternalPageLink(ref: string, source: string): void {
+  if (ref.startsWith("#") || ref.startsWith("mailto:")) return;
+  let path = ref;
+  if (ref.startsWith("https://entitiesmcp.com")) {
+    path = new URL(ref).pathname;
+  } else if (/^[a-z][a-z0-9+.-]*:/i.test(ref) || ref.startsWith("//")) {
+    return;
+  } else if (!ref.startsWith("/")) {
+    path = `/${ref.split("#")[0]}`;
+  } else {
+    path = ref.split("#")[0];
+  }
+  if (path === "/" || path === "") return;
+  assert.equal(path.endsWith(".html"), false, `${ref} in ${source} must not end in .html`);
+  assert.equal(path.endsWith("/"), false, `${ref} in ${source} must not end in a trailing slash`);
+}
+
 describe("public site", () => {
   it("lists every MCP tool from the server code", () => {
     const tools = toolNames();
@@ -50,9 +67,9 @@ describe("public site", () => {
   it("keeps robots, sitemap and llms in sync", () => {
     assert.match(robots, /Sitemap: https:\/\/entitiesmcp\.com\/sitemap\.xml/);
     assert.match(sitemap, /https:\/\/entitiesmcp\.com\/llms\.txt/);
-    assert.match(sitemap, /https:\/\/entitiesmcp\.com\/api\.html/);
+    assert.match(sitemap, /https:\/\/entitiesmcp\.com\/api</);
     assert.match(llms, /https:\/\/entitiesmcp\.com\/ai-instructions\.md/);
-    assert.match(llms, /https:\/\/entitiesmcp\.com\/api\.html/);
+    assert.match(llms, /https:\/\/entitiesmcp\.com\/api$/m);
     assert.match(llms, /https:\/\/github\.com\/thoughtful-za\/entities-mcp/);
   });
 
@@ -61,12 +78,31 @@ describe("public site", () => {
     assert.ok(localRefs.length > 0);
     for (const ref of localRefs) {
       const path = ref.split("#")[0];
-      if (path === "/" || path === "") continue;
+      if (path === "/" || path === "" || path === "/api") continue;
       assert.match(path, /^\/[A-Za-z0-9._-]+\.[A-Za-z0-9]+$/, `${ref} must use a full filename with extension`);
     }
     assert.equal(html.includes('href="/index"'), false);
     assert.equal(html.includes('href="/humans"'), false);
     assert.equal(html.includes('href="/ai"'), false);
+  });
+
+  it("keeps internal page links free of .html and trailing slashes", () => {
+    const pages = [
+      ["site/index.html", html],
+      ["site/api.html", apiHtml],
+    ];
+    for (const [name, source] of pages) {
+      const refs = [...source.matchAll(/\b(?:href|src)="([^"]+)"/g)].map((match) => match[1]);
+      for (const ref of refs) {
+        assertInternalPageLink(ref, name);
+      }
+    }
+    for (const loc of [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1])) {
+      assertInternalPageLink(loc, "site/sitemap.xml");
+    }
+    for (const url of [...llms.matchAll(/https:\/\/entitiesmcp\.com[^\s)]*/g)].map((match) => match[0])) {
+      assertInternalPageLink(url, "site/llms.txt");
+    }
   });
 
   it("keeps both reader sections in the HTML and avoids dash punctuation", () => {
@@ -106,8 +142,14 @@ describe("public site", () => {
     assert.match(readme, /create-collection-group/);
     assert.equal(readme.includes("dynamodb:DeleteTable"), false);
     assert.equal(readme.includes("dynamodb:ListTables"), false);
-    assert.match(html, /href="\/api.html"/);
-    assert.match(apiHtml, /href="\/api.html"/);
+    assert.match(html, /href="\/api"/);
+    assert.match(apiHtml, /href="\/api"/);
+    assert.match(apiHtml, /rel="canonical" href="https:\/\/entitiesmcp.com\/api"/);
+    assert.match(apiHtml, /property="og:url" content="https:\/\/entitiesmcp.com\/api"/);
+    assert.match(apiHtml, /href="\/styles.css"/);
+    assert.match(apiHtml, /src="\/site.js"/);
+    assert.match(readme, /https:\/\/entitiesmcp\.com\/api/);
+    assert.match(apiDocs, /https:\/\/entitiesmcp\.com\/api/);
     assert.match(readme, /site\/api\.html/);
     assert.match(apiDocs, /site\/api\.html/);
     assert.match(apiHtml, /\^\[a-z0-9\]\[a-z0-9-\]\{0,62\}\$/);

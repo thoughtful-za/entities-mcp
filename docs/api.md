@@ -1,6 +1,6 @@
 # Entities API
 
-The public reference is [`site/api.html`](../site/api.html). When the website is published, that page is `/api.html`. This file matches that reference.
+The public reference is [`site/api.html`](../site/api.html). When the website is published, that page is https://entitiesmcp.com/api. This file matches that reference.
 
 The server exposes a JSON API under `/v1` next to the MCP endpoint at `/mcp`. Both use the same bearer keys, origin secret, request size limits, record size limits, and per-key rate limits.
 
