@@ -95,7 +95,7 @@ All authorized clients of a deployment share one database. A record stored by on
 
 ![Shared store: three AI agents feed raw data into a glowing cyan iris, and organized summary, facts, and related results come back](docs/images/shared-store.jpg)
 
-### Where this is heading
+### How the organizer works
 
 The organizer keeps matching methods as versioned skills for each type. When a match is unclear, several AIs judge the same records on their own and vote. The vote reduces bias and mistakes. Every original record is kept, so when a better method arrives the saved originals can be organized again.
 

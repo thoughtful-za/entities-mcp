@@ -68,7 +68,12 @@ describe("public site", () => {
     assert.match(html, /<meta property="og:description" content="Entities MCP looks like a database to AI agents\./);
     assert.match(html, /The real work happens out of sight/);
     assert.match(llms, /The real work happens out of sight/);
-    assert.match(html, /Where this is heading/);
+    assert.match(html, /How the organizer works/);
+    assert.match(readme, /How the organizer works/);
+    assert.match(llms, /How the organizer works/);
+    assert.equal(html.includes("Where this is heading"), false);
+    assert.equal(readme.includes("Where this is heading"), false);
+    assert.equal(llms.includes("Where this is heading"), false);
     assert.match(html, /<h1>Entities MCP<\/h1>/);
     assert.match(html, new RegExp(`<p class="tagline">${siteLinePattern}</p>`));
     assert.equal(html.includes("organizes"), true);

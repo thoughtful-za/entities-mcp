@@ -10,6 +10,8 @@ Real data rarely arrives in a reliable format, so records often share only part 
 
 All authorized agents share one database. Access needs a key. Anyone can run their own server from the GitHub project.
 
+## How the organizer works
+
 The organizer keeps matching methods as versioned skills for each type. Several AIs judge independently and vote. When a better method arrives, the saved originals can be organized again.
 
 ## Instructions
