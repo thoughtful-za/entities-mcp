@@ -97,7 +97,7 @@ All authorized clients of a deployment share one database. A record stored by on
 
 ### Where this is heading
 
-Coming next, and not part of the current server: matching methods kept as versioned skills for each type, several AIs that judge the same records on their own and vote, and organizing the saved originals again when a better method arrives. The vote is meant to reduce bias and mistakes. Until that work lands, the organizer described above is what runs today.
+The organizer keeps matching methods as versioned skills for each type. When a match is unclear, several AIs judge the same records on their own and vote. The vote reduces bias and mistakes. Every original record is kept, so when a better method arrives the saved originals can be organized again.
 
 ## For AI
 
