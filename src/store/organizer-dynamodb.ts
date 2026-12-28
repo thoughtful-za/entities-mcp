@@ -517,6 +517,13 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: this.backlogIdPk(id), sk: "META" } }));
   }
 
+  async getBacklog(id: string): Promise<BacklogItem | null> {
+    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: this.backlogIdPk(id), sk: "META" } }));
+    const item = result.Item as BacklogItem | undefined;
+    if (!item?.id) return null;
+    return { id: item.id, enqueuedAt: item.enqueuedAt, reason: item.reason, attempts: item.attempts ?? 0 };
+  }
+
   async listBacklog(limit = 50): Promise<BacklogItem[]> {
     const items: BacklogItem[] = [];
     for (let shard = 0; shard < 16; shard += 1) {
@@ -570,6 +577,19 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     return count;
   }
 
+  async putFailedId(id: string): Promise<void> {
+    await this.putPlain({ pk: "FAILED", sk: id, id });
+  }
+
+  async removeFailedId(id: string): Promise<void> {
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: "FAILED", sk: id } }));
+  }
+
+  async listFailedIds(): Promise<string[]> {
+    const items = await this.query("FAILED", true);
+    return items.map((item) => String(item.id ?? item.sk)).filter(Boolean).sort();
+  }
+
   async hasBacklog(): Promise<boolean> {
     for (let shard = 0; shard < 16; shard += 1) {
       const result = await this.doc.send(
@@ -603,8 +623,104 @@ export class DynamoOrganizerStorage implements OrganizerStorage {
     return ((await this.readChunkable(organizerPk("RUN", id), "META")) as ReprocessRun | null) ?? null;
   }
 
-  async listRuns(): Promise<ReprocessRun[]> {
-    return [];
+  async putActiveChain(chain: import("./organizer-types.js").ActiveChain): Promise<void> {
+    await this.putPlain({ pk: "CHAIN", sk: chain.id, ...chain });
+  }
+
+  async getActiveChain(id: string): Promise<import("./organizer-types.js").ActiveChain | null> {
+    const result = await this.doc.send(new GetCommand({ TableName: this.table, Key: { pk: "CHAIN", sk: id } }));
+    const item = result.Item as import("./organizer-types.js").ActiveChain | undefined;
+    return item?.chainId ? item : null;
+  }
+
+  async listActiveChains(): Promise<import("./organizer-types.js").ActiveChain[]> {
+    const items = await this.query("CHAIN", true);
+    return items.filter((item) => item.chainId).map((item) => item as unknown as import("./organizer-types.js").ActiveChain);
+  }
+
+  async removeActiveChain(id: string): Promise<void> {
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk: "CHAIN", sk: id } }));
+  }
+
+  async claimActiveChain(id: string, chainId: string, sequence: number, owner: string, leaseMs: number): Promise<boolean> {
+    const now = Date.now();
+    try {
+      await this.doc.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: { pk: "CHAIN", sk: id },
+          UpdateExpression: "SET sliceOwner = :owner, sliceExpires = :expires",
+          ConditionExpression: "chainId = :chainId AND #sequence = :sequence AND (attribute_not_exists(sliceOwner) OR sliceExpires < :now)",
+          ExpressionAttributeNames: { "#sequence": "sequence" },
+          ExpressionAttributeValues: {
+            ":owner": owner,
+            ":expires": now + leaseMs,
+            ":chainId": chainId,
+            ":sequence": sequence,
+            ":now": now,
+          },
+        }),
+      );
+      return true;
+    } catch (error) {
+      if (error && typeof error === "object" && "name" in error && (error as { name: string }).name === "ConditionalCheckFailedException") {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  async handoffActiveChain(id: string, chainId: string, sequence: number, owner: string): Promise<boolean> {
+    try {
+      await this.doc.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: { pk: "CHAIN", sk: id },
+          UpdateExpression: "SET #sequence = :next, drainRestarts = :zero, graceUntil = :grace REMOVE sliceOwner, sliceExpires",
+          ConditionExpression: "chainId = :chainId AND #sequence = :sequence AND sliceOwner = :owner",
+          ExpressionAttributeNames: { "#sequence": "sequence" },
+          ExpressionAttributeValues: {
+            ":next": sequence + 1,
+            ":zero": 0,
+            ":grace": Date.now() + 120000,
+            ":chainId": chainId,
+            ":sequence": sequence,
+            ":owner": owner,
+          },
+        }),
+      );
+      return true;
+    } catch (error) {
+      if (error && typeof error === "object" && "name" in error && (error as { name: string }).name === "ConditionalCheckFailedException") {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  async releaseActiveChain(id: string, chainId: string, sequence: number, owner: string, error?: string): Promise<void> {
+    try {
+      await this.doc.send(
+        new UpdateCommand({
+          TableName: this.table,
+          Key: { pk: "CHAIN", sk: id },
+          UpdateExpression: error ? "SET lastError = :error REMOVE sliceOwner, sliceExpires" : "REMOVE sliceOwner, sliceExpires",
+          ConditionExpression: "chainId = :chainId AND #sequence = :sequence AND sliceOwner = :owner",
+          ExpressionAttributeNames: { "#sequence": "sequence" },
+          ExpressionAttributeValues: {
+            ":chainId": chainId,
+            ":sequence": sequence,
+            ":owner": owner,
+            ...(error ? { ":error": error } : {}),
+          },
+        }),
+      );
+    } catch (caught) {
+      if (caught && typeof caught === "object" && "name" in caught && (caught as { name: string }).name === "ConditionalCheckFailedException") {
+        return;
+      }
+      throw caught;
+    }
   }
 
   async tryLock(key: string, owner: string, ttlMs: number): Promise<boolean> {

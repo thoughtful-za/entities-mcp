@@ -26,6 +26,8 @@ interface SnapshotEntry {
   contentHash?: string;
 }
 
+const REPROCESS_PAGE_SIZE = 200;
+
 async function* streamRecords(store: Store, typeName?: string): AsyncGenerator<EntityRecord> {
   const types = typeName ? [await store.resolveType(typeName)].filter(Boolean) : await store.listTypes();
   for (const type of types) {
@@ -33,7 +35,7 @@ async function* streamRecords(store: Store, typeName?: string): AsyncGenerator<E
     let cursor: string | undefined;
     do {
       const page = store.listTypeRecordPage
-        ? await store.listTypeRecordPage(type.name, cursor, 50)
+        ? await store.listTypeRecordPage(type.name, cursor, REPROCESS_PAGE_SIZE)
         : { items: (await store.listTypeRecords?.(type.name)) ?? [], nextCursor: undefined };
       for (const record of page.items) yield record;
       cursor = page.nextCursor;
@@ -42,24 +44,48 @@ async function* streamRecords(store: Store, typeName?: string): AsyncGenerator<E
   }
 }
 
-export async function planSelection(store: Store, selection: ReprocessSelection): Promise<string[]> {
-  const selected = new Set<string>();
-  for await (const record of streamRecords(store, selection.type)) {
-    if (selection.ids?.length && !selection.ids.includes(record.id)) continue;
-    const time = recordTime(record);
-    if (selection.from && time < selection.from) continue;
-    if (selection.to && time > `${selection.to}T23:59:59.999Z` && time > selection.to) continue;
-    if (selection.skillVersionBelow) {
-      const [skillId, version] = selection.skillVersionBelow.split("@");
-      const current = record.organized?.skillVersion ?? "0.0.0";
-      if (skillId && record.organized?.skillId && record.organized.skillId !== skillId) continue;
-      if (compareVersions(current, version ?? "0.0.0") >= 0) continue;
-    }
-    if (!selection.all && !selection.ids && !selection.type && !selection.from && !selection.to && !selection.skillVersionBelow) continue;
-    selected.add(record.id);
+function matchesSelection(record: EntityRecord, selection: ReprocessSelection, typeName?: string): boolean {
+  if (typeName && record.type !== typeName) return false;
+  const time = recordTime(record);
+  if (selection.from && time < selection.from) return false;
+  if (selection.to && time > `${selection.to}T23:59:59.999Z` && time > selection.to) return false;
+  if (selection.skillVersionBelow) {
+    const [skillId, version] = selection.skillVersionBelow.split("@");
+    const current = record.organized?.skillVersion ?? "0.0.0";
+    if (skillId && record.organized?.skillId && record.organized.skillId !== skillId) return false;
+    if (compareVersions(current, version ?? "0.0.0") >= 0) return false;
   }
-  if (selection.all) {
-    for await (const record of streamRecords(store, selection.type)) selected.add(record.id);
+  if (!selection.all && !selection.ids && !selection.type && !selection.from && !selection.to && !selection.skillVersionBelow) return false;
+  return true;
+}
+
+export async function planSelection(
+  store: Store,
+  selection: ReprocessSelection,
+  onProgress?: (scanned: number, selected: number) => void,
+): Promise<string[]> {
+  const selected = new Set<string>();
+  const resolvedType = selection.type ? (await store.resolveType(selection.type))?.name : undefined;
+  if (selection.type && !resolvedType) return [];
+  if (selection.ids?.length) {
+    for (const id of selection.ids) {
+      const record = await store.getEntity(id);
+      if (!record) continue;
+      if (!matchesSelection(record, selection, resolvedType)) continue;
+      selected.add(record.id);
+    }
+    onProgress?.(selection.ids.length, selected.size);
+  } else {
+    let scanned = 0;
+    for await (const record of streamRecords(store, selection.type)) {
+      scanned += 1;
+      if (matchesSelection(record, selection, resolvedType)) selected.add(record.id);
+      if (scanned === 1 || scanned % REPROCESS_PAGE_SIZE === 0) onProgress?.(scanned, selected.size);
+    }
+    if (selection.all) {
+      for await (const record of streamRecords(store, selection.type)) selected.add(record.id);
+    }
+    onProgress?.(scanned, selected.size);
   }
 
   const expanded = new Set(selected);
@@ -117,9 +143,9 @@ export async function startReprocess(
   engine: OrganizerEngine,
   store: Store,
   selection: ReprocessSelection,
-  options: { dryRun?: boolean; background?: boolean } = {},
+  options: { dryRun?: boolean; background?: boolean; onProgress?: (scanned: number, selected: number) => void } = {},
 ): Promise<ReprocessRun> {
-  const ids = await planSelection(store, selection);
+  const ids = await planSelection(store, selection, options.onProgress);
   const records = [];
   for (const id of ids) {
     const record = await store.getEntity(id);
@@ -165,7 +191,7 @@ export async function executeRun(
   engine: OrganizerEngine,
   store: Store,
   runId: string,
-  options: { apply?: boolean } = {},
+  options: { apply?: boolean; remainingTimeMs?: () => number; minRemainingMs?: number } = {},
 ): Promise<ReprocessRun> {
   const run = await store.organizerStore?.getRun(runId);
   if (!run) throw new Error(`Run ${runId} was not found`);
@@ -180,6 +206,17 @@ export async function executeRun(
   const apply = Boolean(options.apply || run.mode === "apply" || run.state === "applying");
   const start = Number(run.cursor ?? 0);
   for (let i = start; i < records.length; i += 1) {
+    const remaining = options.remainingTimeMs?.();
+    if (remaining !== undefined && remaining < (options.minRemainingMs ?? 20000)) {
+      const pausedForTime = {
+        ...((await store.organizerStore?.getRun(runId)) ?? run),
+        cursor: String(i),
+        state: apply ? ("applying" as const) : ("dry-run" as const),
+        updatedAt: new Date().toISOString(),
+      };
+      await store.organizerStore?.putRun(pausedForTime);
+      return pausedForTime;
+    }
     const latest = await store.organizerStore?.getRun(runId);
     if (latest?.state === "paused" || latest?.state === "cancelled") return latest;
     const result = apply
@@ -204,7 +241,7 @@ export async function executeRun(
       cursor: String(i + 1),
       progress: { total: records.length, done: i + 1, modelCalls: (latest?.progress.modelCalls ?? 0) + 1 },
       updatedAt: new Date().toISOString(),
-      state: apply ? "applying" : "preview",
+      state: apply ? "applying" : "dry-run",
     });
   }
 
@@ -262,7 +299,14 @@ export async function applyRun(
 ): Promise<ReprocessRun> {
   const run = await store.organizerStore?.getRun(runId);
   if (!run) throw new Error(`Run ${runId} was not found`);
-  await store.organizerStore?.putRun({ ...run, state: "applying", mode: "apply", cursor: "0", updatedAt: new Date().toISOString() });
+  await store.organizerStore?.putRun({
+    ...run,
+    state: "applying",
+    mode: "apply",
+    cursor: "0",
+    progress: { total: run.progress.total, done: 0, modelCalls: 0 },
+    updatedAt: new Date().toISOString(),
+  });
   if (options.background) {
     const ids = run.snapshotIds ?? Object.keys(await loadSnapshot(store, run));
     await engine.enqueueReprocess(runId, ids);

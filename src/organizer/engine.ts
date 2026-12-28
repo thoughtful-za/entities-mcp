@@ -12,7 +12,8 @@ import { scorePair } from "./match.js";
 import { needsPanel, runPanel } from "./panel.js";
 import { buildAnswerPrompt, ORGANIZER_SYSTEM_PROMPT } from "./prompt.js";
 import type { OrganizerProvider } from "./providers.js";
-import { remainingSearchMs } from "../store/opensearch-deadline.js";
+import { remainingSearchMs, SEARCH_WARMING_MESSAGE } from "../store/opensearch-deadline.js";
+import { invokeWorker, workerFunctionName } from "./invoke.js";
 import type { OrganizerQueue } from "./queue.js";
 import { loadSkillMarkdown, pickSkill, rulesFor, sharedSpec } from "./skills.js";
 import type { ExtractedRecord, LoadedSkill, PairScore } from "./skill-types.js";
@@ -115,10 +116,60 @@ export class OrganizerEngine {
     return Boolean(this.config.organizerQueueUrl);
   }
 
-  async enqueueReprocess(runId: string, ids: string[]): Promise<void> {
+  async enqueueReprocess(runId: string, ids: string[], workerName?: string, chainId?: string, sequence?: number): Promise<void> {
+    const chainKey = `reprocess#${runId}`;
+    let active = await this.internals().getActiveChain(chainKey);
+    if (sequence === undefined) {
+      if (active) throw new Error(`Reprocess run ${runId} already has a background chain`);
+      active = { id: chainKey, chainId: chainId ?? randomUUID(), sequence: 0, kind: "reprocess", runId, drainRestarts: 0, graceUntil: Date.now() + 120000 };
+      await this.internals().putActiveChain(active);
+      sequence = 0;
+      chainId = active.chainId;
+    }
+    const worker = workerFunctionName(workerName);
+    if (worker) {
+      await invokeWorker(worker, { kind: "organizer-reprocess", runId, chainId: chainId ?? active?.chainId, sequence }, this.config.awsRegion);
+      return;
+    }
     for (const id of ids) {
       await this.queue.enqueue({ id, attempt: 0, kind: "reprocess", runId });
     }
+  }
+
+  async enqueueBackfill(options: { concurrency?: number; fresh?: boolean; chainId?: string; worker?: string; sequence?: number } = {}): Promise<void> {
+    let active = await this.internals().getActiveChain("backfill");
+    if (options.sequence === undefined) {
+      if (active) throw new Error("A background backfill chain is already running");
+      active = {
+        id: "backfill",
+        chainId: options.chainId ?? randomUUID(),
+        sequence: 0,
+        kind: "backfill",
+        concurrency: options.concurrency,
+        fresh: options.fresh,
+        drainRestarts: 0,
+        graceUntil: Date.now() + 120000,
+      };
+      await this.internals().putActiveChain(active);
+    }
+    const worker = workerFunctionName(options.worker);
+    if (!worker) throw new Error("Set --worker, ORGANIZER_WORKER_FUNCTION, or AWS_LAMBDA_FUNCTION_NAME for remote backfill");
+    await invokeWorker(
+      worker,
+      {
+        kind: "organizer-backfill",
+        chainId: options.chainId ?? active?.chainId,
+        concurrency: options.concurrency ?? active?.concurrency,
+        fresh: options.sequence === undefined ? options.fresh : false,
+        sequence: options.sequence ?? 0,
+      },
+      this.config.awsRegion,
+    );
+  }
+
+  async backfillStatus(): Promise<{ done: number; complete: boolean }> {
+    const saved = (await this.internals().getCache("backfill:progress")) as { done?: number; complete?: boolean } | null;
+    return { done: Number(saved?.done ?? 0), complete: Boolean(saved?.complete) };
   }
 
   private codeExtract(record: EntityRecord, skill: LoadedSkill): ExtractedRecord {
@@ -157,7 +208,7 @@ export class OrganizerEngine {
       let cursor: string | undefined;
       do {
         const page = this.store.listTypeRecordPage
-          ? await this.store.listTypeRecordPage(type.name, cursor, 50)
+          ? await this.store.listTypeRecordPage(type.name, cursor, 200)
           : { items: (await this.store.listTypeRecords?.(type.name)) ?? [], nextCursor: undefined };
         for (const record of page.items) yield record;
         cursor = page.nextCursor;
@@ -166,33 +217,59 @@ export class OrganizerEngine {
     }
   }
 
-  async backfillIndex(options: { resume?: boolean; fresh?: boolean; concurrency?: number; onProgress?: (done: number, id: string) => void } = {}): Promise<number> {
+  async backfillIndex(
+    options: {
+      resume?: boolean;
+      fresh?: boolean;
+      concurrency?: number;
+      remainingTimeMs?: () => number;
+      minRemainingMs?: number;
+      onProgress?: (done: number, id: string) => void;
+    } = {},
+  ): Promise<number> {
     const progressKey = "backfill:progress";
     if (options.fresh) await this.internals().putCache(progressKey, null);
-    const saved = options.fresh ? null : ((await this.internals().getCache(progressKey)) as { typeName?: string; cursor?: string; done?: number; complete?: boolean } | null);
-    const resume = options.resume !== false && Boolean(saved && !saved.complete && (saved.typeName || saved.cursor || saved.done));
+    const saved = options.fresh ? null : ((await this.internals().getCache(progressKey)) as { typeName?: string; cursor?: string; offset?: number; done?: number; complete?: boolean } | null);
+    if (saved?.complete && options.resume !== false && !options.fresh) return Number(saved.done ?? 0);
+    const resume = options.resume !== false && Boolean(saved && !saved.complete && (saved.typeName || saved.cursor || saved.done || saved.offset));
     let count = resume ? Number(saved?.done ?? 0) : 0;
     const concurrency = Math.max(1, options.concurrency ?? 8);
     const types = (await this.store.listTypes()).map((type) => type.name);
     let started = !resume;
+    const timeLow = () => {
+      const remaining = options.remainingTimeMs?.();
+      return remaining !== undefined && remaining < (options.minRemainingMs ?? 20000);
+    };
     for (const typeName of types) {
       if (!started) {
         if (typeName !== saved?.typeName) continue;
         started = true;
       }
       let cursor = resume && typeName === saved?.typeName ? saved?.cursor : undefined;
+      let offset = resume && typeName === saved?.typeName ? Number(saved?.offset ?? 0) : 0;
       do {
+        if (timeLow()) {
+          await this.internals().putCache(progressKey, { typeName, cursor, offset, done: count, complete: false });
+          return count;
+        }
         const page = this.store.listTypeRecordPage
-          ? await this.store.listTypeRecordPage(typeName, cursor, 50)
+          ? await this.store.listTypeRecordPage(typeName, cursor, 200)
           : { items: (await this.store.listTypeRecords?.(typeName)) ?? [], nextCursor: undefined };
-        for (let index = 0; index < page.items.length; index += concurrency) {
+        for (let index = offset; index < page.items.length; index += concurrency) {
+          if (timeLow()) {
+            await this.internals().putCache(progressKey, { typeName, cursor, offset: index, done: count, complete: false });
+            return count;
+          }
           const batch = page.items.slice(index, index + concurrency);
           await Promise.all(batch.map((record) => this.ensureIndexed(record)));
           count += batch.length;
+          offset = index + batch.length;
+          await this.internals().putCache(progressKey, { typeName, cursor, offset, done: count, complete: false });
           options.onProgress?.(count, batch[batch.length - 1]?.id ?? "");
         }
         cursor = page.nextCursor;
-        await this.internals().putCache(progressKey, { typeName, cursor, done: count });
+        offset = 0;
+        await this.internals().putCache(progressKey, { typeName, cursor, offset, done: count, complete: false });
         if (!this.store.listTypeRecordPage) break;
       } while (cursor);
     }
@@ -836,24 +913,36 @@ export class OrganizerEngine {
     const owner = randomUUID();
     let done = 0;
     let budgetGone = false;
+    const deferred = new Set<string>();
     while (true) {
       const remaining = options.remainingTimeMs?.();
       if (remaining !== undefined && remaining < (options.minRemainingMs ?? 20000)) break;
       const items = await this.internals().claimBacklog(limit, owner, 120000);
       if (items.length === 0) break;
-      for (const item of items) {
+      let progressed = false;
+      let claimedIndex = 0;
+      for (; claimedIndex < items.length; claimedIndex += 1) {
+        const item = items[claimedIndex]!;
         const stillRemaining = options.remainingTimeMs?.();
         if (stillRemaining !== undefined && stillRemaining < (options.minRemainingMs ?? 20000)) {
-          await this.internals().unlock(`CLAIM#${item.id}`, owner);
           break;
+        }
+        if (deferred.has(item.id)) {
+          await this.internals().unlock(`CLAIM#${item.id}`, owner);
+          continue;
         }
         try {
           const result = await this.organizeOne(item.id);
           if (result === "backlogged") {
-            budgetGone = true;
-            break;
+            if (!(await this.hasDailyBudget())) {
+              budgetGone = true;
+              break;
+            }
+            deferred.add(item.id);
+            continue;
           }
           done += 1;
+          progressed = true;
         } catch (error) {
           const attempts = (item.attempts ?? 0) + 1;
           await this.internals().removeBacklog(item.id);
@@ -868,11 +957,16 @@ export class OrganizerEngine {
           } else {
             await this.internals().enqueueBacklog({ ...item, attempts, reason: "retry" });
           }
+          progressed = true;
         } finally {
           await this.internals().unlock(`CLAIM#${item.id}`, owner);
         }
       }
+      for (const leftover of items.slice(claimedIndex)) {
+        await this.internals().unlock(`CLAIM#${leftover.id}`, owner);
+      }
       if (budgetGone) break;
+      if (!progressed && deferred.size > 0) break;
     }
     if (await this.internals().hasBacklog()) {
       await this.scheduleDrainWake(budgetGone ? 900 : 0);
@@ -880,20 +974,60 @@ export class OrganizerEngine {
     return done;
   }
 
-  async recoverFailed(): Promise<number> {
-    let count = 0;
-    for await (const record of this.streamTypeRecords()) {
-      if (record.organizationStatus === "failed" || record.organizationStatus === "pending") {
-        await this.store.saveRecord?.({ ...record, organizationStatus: record.mergedInto ? "merged" : "pending" });
-        await this.internals().enqueueBacklog({
-          id: record.id,
-          enqueuedAt: new Date().toISOString(),
-          reason: record.organizationStatus === "failed" ? "recovered" : "pending",
-        });
-        count += 1;
+  private isSearchWarming(error: unknown): boolean {
+    if (error && typeof error === "object" && "code" in error) {
+      const code = String((error as { code?: unknown }).code ?? "");
+      if (code === "search_unavailable" || code === "search_failed") return true;
+    }
+    return error instanceof Error && error.message.includes(SEARCH_WARMING_MESSAGE);
+  }
+
+  private async saveRecoveredRecord(record: EntityRecord): Promise<void> {
+    if (!this.store.saveRecord) return;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await this.store.saveRecord(record);
+        return;
+      } catch (error) {
+        if (!this.isSearchWarming(error)) throw error;
+        if (attempt === 2) return;
+        await new Promise((resolve) => setTimeout(resolve, 50 * (attempt + 1)));
       }
     }
-    await this.drainBacklog();
+  }
+
+  private async recoverRecord(record: EntityRecord): Promise<boolean> {
+    if (record.organizationStatus !== "failed") {
+      await this.internals().removeFailedId(record.id);
+      return false;
+    }
+    if (await this.internals().getBacklog(record.id)) return false;
+    await this.saveRecoveredRecord({ ...record, organizationStatus: record.mergedInto ? "merged" : "pending" });
+    await this.internals().enqueueBacklog({
+      id: record.id,
+      enqueuedAt: new Date().toISOString(),
+      reason: "recovered",
+    });
+    await this.internals().removeFailedId(record.id);
+    return true;
+  }
+
+  async recoverFailed(options: { scan?: boolean } = {}): Promise<number> {
+    let count = 0;
+    if (options.scan) {
+      for await (const record of this.streamTypeRecords()) {
+        if (await this.recoverRecord(record)) count += 1;
+      }
+      return count;
+    }
+    for (const id of await this.internals().listFailedIds()) {
+      const record = await this.store.getEntity(id);
+      if (!record) {
+        await this.internals().removeFailedId(id);
+        continue;
+      }
+      if (await this.recoverRecord(record)) count += 1;
+    }
     return count;
   }
 
@@ -901,10 +1035,20 @@ export class OrganizerEngine {
     const jobs = await this.queue.drain();
     let done = 0;
     const running: Promise<void>[] = [];
-    const run = async (job: { id: string; attempt: number; kind?: string; runId?: string }) => {
+    const run = async (job: { id: string; attempt: number; kind?: string; runId?: string; concurrency?: number; fresh?: boolean }) => {
       try {
         if (job.kind === "drain") {
           done += await this.drainBacklog();
+          return;
+        }
+        if (job.kind === "backfill") {
+          await this.backfillIndex({ resume: !job.fresh, fresh: job.fresh, concurrency: job.concurrency });
+          const status = await this.backfillStatus();
+          if (!status.complete && workerFunctionName()) {
+            const chain = await this.internals().getActiveChain("backfill");
+            if (chain) await this.enqueueBackfill({ concurrency: job.concurrency, chainId: chain.chainId, sequence: chain.sequence });
+          }
+          done += 1;
           return;
         }
         if (job.kind === "reprocess" && job.runId) {
@@ -919,7 +1063,7 @@ export class OrganizerEngine {
         const attempt = job.attempt + 1;
         if (attempt >= this.config.organizerMaxAttempts) {
           const record = await this.store.getEntity(job.id);
-          if (record && job.kind !== "drain") await this.store.saveRecord?.({ ...record, organizationStatus: "failed" });
+          if (record && job.kind !== "drain" && job.kind !== "backfill") await this.store.saveRecord?.({ ...record, organizationStatus: "failed" });
           await this.queue.deadLetter({ id: job.id, attempt }, error instanceof Error ? error.message : "failed");
         } else {
           await this.queue.enqueue({ id: job.id, attempt, kind: job.kind as "organize" | undefined, runId: job.runId });

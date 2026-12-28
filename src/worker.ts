@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import type { Context, SQSEvent, SQSBatchResponse, SQSRecord } from "aws-lambda";
 import { loadConfig, type AppConfig } from "./config.js";
 import { log, setLogLevel } from "./log.js";
 import { createOrganizer, type OrganizerEngine } from "./organizer/index.js";
+import { allowWorkerSelfInvoke } from "./organizer/invoke.js";
 import { loadShippedSkills } from "./organizer/skills.js";
 
 export { loadShippedSkills };
@@ -16,6 +18,18 @@ interface WorkerJob {
   kind?: string;
   storageId?: string;
   runId?: string;
+  concurrency?: number;
+  fresh?: boolean;
+  chainId?: string;
+}
+
+interface DirectWorkerEvent {
+  kind?: string;
+  runId?: string;
+  chainId?: string;
+  concurrency?: number;
+  fresh?: boolean;
+  sequence?: number;
 }
 
 export interface WorkerBatchOptions {
@@ -45,6 +59,12 @@ export async function processWorkerBatch(
     }
 
     const receiveCount = Number(record.attributes?.ApproximateReceiveCount ?? "1");
+    let jobId: string | undefined;
+    try {
+      jobId = (JSON.parse(record.body) as WorkerJob).id;
+    } catch {
+      jobId = undefined;
+    }
     try {
       await runWithSearchDeadline(config.opensearchWorkerDeadlineMs, () =>
         processWorkerRecord(record, store, organizer, config, options),
@@ -52,11 +72,11 @@ export async function processWorkerBatch(
     } catch (error) {
       const name = error instanceof Error ? error.name : "Error";
       const message = error instanceof Error ? error.message : "failed";
-      log.error("organizer_job_failed", { error: name, message, attempt: receiveCount });
+      log.error("organizer_job_failed", { id: jobId, error: name, message, attempt: receiveCount });
       if (receiveCount >= config.organizerMaxAttempts) {
         try {
           const job = JSON.parse(record.body) as WorkerJob;
-          if (job.id && job.kind !== "index" && job.kind !== "drain") {
+          if (job.id && job.kind !== "index" && job.kind !== "drain" && job.kind !== "backfill") {
             const entity = await store.getEntity(job.id);
             if (entity) await store.saveRecord?.({ ...entity, organizationStatus: "failed" });
           }
@@ -100,6 +120,16 @@ async function processWorkerRecord(
     });
     return;
   }
+  if (job.kind === "backfill") {
+    await runBackfillSlice(organizer, store, {
+      concurrency: job.concurrency,
+      fresh: job.fresh,
+      chainId: job.chainId,
+      remainingTimeMs: options.remainingTimeMs,
+      minRemainingMs: options.minRemainingMs ?? Math.max(20000, config.organizerTimeoutMs),
+    });
+    return;
+  }
   if (job.kind === "reprocess" && job.runId) {
     const { processReprocessJob } = await import("./organizer/reprocess.js");
     await processReprocessJob(organizer, store, job.runId, job.id);
@@ -114,15 +144,184 @@ export async function handlerDrain(store: Store, organizer: OrganizerEngine | nu
   void store;
 }
 
-export async function handler(event: SQSEvent | { kind?: string }, context?: Context): Promise<SQSBatchResponse | { drained: number }> {
+function sliceLeaseMs(remainingTimeMs?: () => number): number {
+  const remaining = remainingTimeMs?.() ?? 15 * 60 * 1000;
+  return Math.max(1000, remaining + 5000);
+}
+
+function chainStalled(chain: { sliceExpires?: number; graceUntil?: number }): boolean {
+  const now = Date.now();
+  if (chain.graceUntil && chain.graceUntil > now) return false;
+  if (chain.sliceExpires && chain.sliceExpires > now) return false;
+  return true;
+}
+
+export async function runBackfillSlice(
+  organizer: OrganizerEngine,
+  store: Store,
+  options: {
+    concurrency?: number;
+    fresh?: boolean;
+    chainId?: string;
+    sequence?: number;
+    remainingTimeMs?: () => number;
+    minRemainingMs?: number;
+  },
+): Promise<{ done: number; complete: boolean; continued: boolean }> {
+  const chain = await store.organizerStore?.getActiveChain("backfill");
+  if (!chain || (options.chainId && chain.chainId !== options.chainId)) {
+    return { done: 0, complete: false, continued: false };
+  }
+  const sequence = options.sequence ?? chain.sequence;
+  const owner = randomUUID();
+  const claimed = await store.organizerStore?.claimActiveChain("backfill", chain.chainId, sequence, owner, sliceLeaseMs(options.remainingTimeMs));
+  if (!claimed) return { done: 0, complete: false, continued: false };
+  try {
+    const fresh = Boolean((options.fresh || chain.fresh) && sequence === 0);
+    const before = fresh ? 0 : (await organizer.backfillStatus()).done;
+    await organizer.backfillIndex({
+      resume: !fresh,
+      fresh,
+      concurrency: options.concurrency ?? chain.concurrency,
+      remainingTimeMs: options.remainingTimeMs,
+      minRemainingMs: options.minRemainingMs,
+    });
+    const after = await organizer.backfillStatus();
+    const progressed = after.done > before;
+    if (!after.complete && progressed) {
+      const handed = await store.organizerStore?.handoffActiveChain("backfill", chain.chainId, sequence, owner);
+      if (handed) {
+        await organizer.enqueueBackfill({
+          concurrency: options.concurrency ?? chain.concurrency,
+          chainId: chain.chainId,
+          sequence: sequence + 1,
+        });
+      }
+      return { ...after, continued: Boolean(handed) };
+    }
+    await store.organizerStore?.removeActiveChain("backfill");
+    return { ...after, continued: false };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "failed";
+    await store.organizerStore?.releaseActiveChain("backfill", chain.chainId, sequence, owner, message);
+    log.error("organizer_chain_failed", { kind: "backfill", sequence, error: message });
+    return { done: 0, complete: false, continued: false };
+  }
+}
+
+export async function runReprocessSlice(
+  organizer: OrganizerEngine,
+  store: Store,
+  runId: string,
+  options: { chainId?: string; sequence?: number; remainingTimeMs?: () => number; minRemainingMs?: number } = {},
+): Promise<void> {
+  const chainKey = `reprocess#${runId}`;
+  const chain = await store.organizerStore?.getActiveChain(chainKey);
+  if (!chain || (options.chainId && chain.chainId !== options.chainId)) return;
+  const sequence = options.sequence ?? chain.sequence;
+  const owner = randomUUID();
+  const claimed = await store.organizerStore?.claimActiveChain(chainKey, chain.chainId, sequence, owner, sliceLeaseMs(options.remainingTimeMs));
+  if (!claimed) return;
+  try {
+    const current = await store.organizerStore?.getRun(runId);
+    if (!current || current.state === "paused" || current.state === "cancelled" || current.state === "preview" || current.state === "done" || current.state === "failed") {
+      await store.organizerStore?.removeActiveChain(chainKey);
+      return;
+    }
+    const { executeRun } = await import("./organizer/reprocess.js");
+    const before = current.progress.done ?? 0;
+    const run = await executeRun(organizer, store, runId, {
+      remainingTimeMs: options.remainingTimeMs,
+      minRemainingMs: options.minRemainingMs,
+    });
+    const finished = run.state === "preview" || run.state === "done" || run.state === "paused" || run.state === "cancelled" || run.state === "failed";
+    if (!finished && (run.progress.done ?? 0) > before) {
+      const handed = await store.organizerStore?.handoffActiveChain(chainKey, chain.chainId, sequence, owner);
+      if (handed) await organizer.enqueueReprocess(runId, run.snapshotIds ?? [], undefined, chain.chainId, sequence + 1);
+      return;
+    }
+    await store.organizerStore?.removeActiveChain(chainKey);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "failed";
+    await store.organizerStore?.releaseActiveChain(chainKey, chain.chainId, sequence, owner, message);
+    log.error("organizer_chain_failed", { kind: "reprocess", runId, sequence, error: message });
+  }
+}
+
+export async function restartStalledChains(organizer: OrganizerEngine, store: Store): Promise<number> {
+  let restarted = 0;
+  for (const chain of (await store.organizerStore?.listActiveChains()) ?? []) {
+    if (!chainStalled(chain)) continue;
+    const restarts = (chain.drainRestarts ?? 0) + 1;
+    if (restarts > 3) {
+      const error = chain.lastError ?? "chain stalled";
+      await store.organizerStore?.removeActiveChain(chain.id);
+      if (chain.kind === "backfill") {
+        const progress = ((await store.organizerStore?.getCache("backfill:progress")) as Record<string, unknown> | null) ?? {};
+        await store.organizerStore?.putCache("backfill:progress", { ...progress, complete: false, failed: true, error });
+      } else if (chain.runId) {
+        const run = await store.organizerStore?.getRun(chain.runId);
+        if (run) {
+          await store.organizerStore?.putRun({ ...run, state: "failed", error, updatedAt: new Date().toISOString() });
+        }
+      }
+      log.error("organizer_chain_abandoned", { kind: chain.kind, runId: chain.runId, sequence: chain.sequence, restarts: chain.drainRestarts ?? 0, error });
+      continue;
+    }
+    await store.organizerStore?.putActiveChain({ ...chain, drainRestarts: restarts, sliceOwner: undefined, sliceExpires: undefined });
+    if (chain.kind === "backfill") {
+      await organizer.enqueueBackfill({ chainId: chain.chainId, concurrency: chain.concurrency, sequence: chain.sequence });
+      restarted += 1;
+      continue;
+    }
+    if (chain.kind === "reprocess" && chain.runId) {
+      const run = await store.organizerStore?.getRun(chain.runId);
+      if (!run || run.state === "paused" || run.state === "cancelled" || run.state === "preview" || run.state === "done" || run.state === "failed") {
+        await store.organizerStore?.removeActiveChain(chain.id);
+        continue;
+      }
+      await organizer.enqueueReprocess(chain.runId, run.snapshotIds ?? [], undefined, chain.chainId, chain.sequence);
+      restarted += 1;
+    }
+  }
+  return restarted;
+}
+
+export async function handler(event: SQSEvent | DirectWorkerEvent, context?: Context): Promise<SQSBatchResponse | { drained: number } | { backfill: number; complete: boolean } | { reprocess: string }> {
   const config = loadConfig({ store: "dynamodb" });
   setLogLevel(config.logLevel);
+  allowWorkerSelfInvoke();
   const store = await createStore(config);
   const organizer = createOrganizer(store, config);
   try {
     const remainingTimeMs = context ? () => context.getRemainingTimeInMillis() : undefined;
     const minRemainingMs = Math.max(20000, config.organizerTimeoutMs);
     if (!("Records" in event) || !Array.isArray(event.Records)) {
+      const direct = event as DirectWorkerEvent;
+      const kind = direct.kind ?? "organizer-drain";
+      if (kind === "organizer-backfill" || kind === "backfill") {
+        if (!organizer) throw new Error("Organizer is off");
+        const result = await runBackfillSlice(organizer, store, {
+          concurrency: direct.concurrency,
+          fresh: direct.fresh,
+          chainId: direct.chainId,
+          sequence: direct.sequence,
+          remainingTimeMs,
+          minRemainingMs,
+        });
+        return { backfill: result.done, complete: result.complete };
+      }
+      if ((kind === "organizer-reprocess" || kind === "reprocess") && direct.runId) {
+        if (!organizer) throw new Error("Organizer is off");
+        await runReprocessSlice(organizer, store, direct.runId, {
+          chainId: direct.chainId,
+          sequence: direct.sequence,
+          remainingTimeMs,
+          minRemainingMs,
+        });
+        return { reprocess: direct.runId };
+      }
+      if (organizer) await restartStalledChains(organizer, store);
       const drained = organizer ? await organizer.drainBacklog(config.organizerBacklogDrain, { remainingTimeMs, minRemainingMs }) : 0;
       return { drained };
     }

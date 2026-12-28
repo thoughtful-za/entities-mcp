@@ -15,12 +15,14 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
   private members = new Map<string, Set<string>>();
   private evidence = new Map<string, EvidenceEntry[]>();
   private backlog = new Map<string, BacklogItem>();
+  private failed = new Set<string>();
   private cache = new Map<string, unknown>();
   private runs = new Map<string, ReprocessRun>();
   private locks = new Map<string, { owner: string; expires: number }>();
   private skills = new Map<string, string>();
   private shares = new Map<string, number>();
   private unmerged = new Set<string>();
+  private chains = new Map<string, import("./organizer-types.js").ActiveChain>();
 
   async ensure(): Promise<void> {}
 
@@ -110,6 +112,11 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
     return [...this.backlog.values()].sort((a, b) => a.enqueuedAt.localeCompare(b.enqueuedAt) || a.id.localeCompare(b.id)).slice(0, limit);
   }
 
+  async getBacklog(id: string): Promise<BacklogItem | null> {
+    const item = this.backlog.get(id);
+    return item ? { ...item } : null;
+  }
+
   async claimBacklog(limit: number, owner: string, ttlMs: number): Promise<BacklogItem[]> {
     const claimed: BacklogItem[] = [];
     for (const item of await this.listBacklog(limit * 2)) {
@@ -125,6 +132,18 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
 
   async hasBacklog(): Promise<boolean> {
     return this.backlog.size > 0;
+  }
+
+  async putFailedId(id: string): Promise<void> {
+    this.failed.add(id);
+  }
+
+  async removeFailedId(id: string): Promise<void> {
+    this.failed.delete(id);
+  }
+
+  async listFailedIds(): Promise<string[]> {
+    return [...this.failed].sort();
   }
 
   async getCache(key: string): Promise<unknown | null> {
@@ -144,8 +163,49 @@ export class MemoryOrganizerStorage implements OrganizerStorage {
     return run ? structuredClone(run) : null;
   }
 
-  async listRuns(): Promise<ReprocessRun[]> {
-    return [...this.runs.values()].map((run) => structuredClone(run));
+  async putActiveChain(chain: import("./organizer-types.js").ActiveChain): Promise<void> {
+    this.chains.set(chain.id, { ...chain });
+  }
+
+  async getActiveChain(id: string): Promise<import("./organizer-types.js").ActiveChain | null> {
+    const chain = this.chains.get(id);
+    return chain ? { ...chain } : null;
+  }
+
+  async listActiveChains(): Promise<import("./organizer-types.js").ActiveChain[]> {
+    return [...this.chains.values()].map((chain) => ({ ...chain }));
+  }
+
+  async removeActiveChain(id: string): Promise<void> {
+    this.chains.delete(id);
+  }
+
+  async claimActiveChain(id: string, chainId: string, sequence: number, owner: string, leaseMs: number): Promise<boolean> {
+    const chain = this.chains.get(id);
+    if (!chain || chain.chainId !== chainId || chain.sequence !== sequence) return false;
+    if (chain.sliceOwner && (chain.sliceExpires ?? 0) > Date.now()) return false;
+    this.chains.set(id, { ...chain, sliceOwner: owner, sliceExpires: Date.now() + leaseMs });
+    return true;
+  }
+
+  async handoffActiveChain(id: string, chainId: string, sequence: number, owner: string): Promise<boolean> {
+    const chain = this.chains.get(id);
+    if (!chain || chain.chainId !== chainId || chain.sequence !== sequence || chain.sliceOwner !== owner) return false;
+    this.chains.set(id, {
+      ...chain,
+      sequence: sequence + 1,
+      sliceOwner: undefined,
+      sliceExpires: undefined,
+      drainRestarts: 0,
+      graceUntil: Date.now() + 120000,
+    });
+    return true;
+  }
+
+  async releaseActiveChain(id: string, chainId: string, sequence: number, owner: string, error?: string): Promise<void> {
+    const chain = this.chains.get(id);
+    if (!chain || chain.chainId !== chainId || chain.sequence !== sequence || chain.sliceOwner !== owner) return;
+    this.chains.set(id, { ...chain, sliceOwner: undefined, sliceExpires: undefined, lastError: error ?? chain.lastError });
   }
 
   async tryLock(key: string, owner: string, ttlMs: number): Promise<boolean> {

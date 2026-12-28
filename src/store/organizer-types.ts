@@ -49,7 +49,8 @@ export interface ReprocessRun {
   id: string;
   createdAt: string;
   updatedAt: string;
-  state: "planned" | "dry-run" | "preview" | "applying" | "paused" | "done" | "cancelled" | "rolled-back";
+  state: "planned" | "dry-run" | "preview" | "applying" | "paused" | "done" | "cancelled" | "rolled-back" | "failed";
+  error?: string;
   selection: unknown;
   cursor?: string;
   progress: { total: number; done: number; modelCalls: number };
@@ -59,6 +60,21 @@ export interface ReprocessRun {
   snapshotIds?: string[];
   mode?: "preview" | "apply";
   shadow?: unknown;
+}
+
+export interface ActiveChain {
+  id: string;
+  chainId: string;
+  sequence: number;
+  kind: "backfill" | "reprocess";
+  runId?: string;
+  concurrency?: number;
+  fresh?: boolean;
+  sliceOwner?: string;
+  sliceExpires?: number;
+  drainRestarts?: number;
+  graceUntil?: number;
+  lastError?: string;
 }
 
 export interface OrganizerStorage {
@@ -77,14 +93,24 @@ export interface OrganizerStorage {
   enqueueBacklog(item: BacklogItem): Promise<void>;
   removeBacklog(id: string): Promise<void>;
   listBacklog(limit?: number): Promise<BacklogItem[]>;
+  getBacklog(id: string): Promise<BacklogItem | null>;
   claimBacklog(limit: number, owner: string, ttlMs: number): Promise<BacklogItem[]>;
   backlogCount(): Promise<number>;
   hasBacklog(): Promise<boolean>;
+  putFailedId(id: string): Promise<void>;
+  removeFailedId(id: string): Promise<void>;
+  listFailedIds(): Promise<string[]>;
   getCache(key: string): Promise<unknown | null>;
   putCache(key: string, value: unknown): Promise<void>;
   putRun(run: ReprocessRun): Promise<void>;
   getRun(id: string): Promise<ReprocessRun | null>;
-  listRuns(): Promise<ReprocessRun[]>;
+  putActiveChain(chain: ActiveChain): Promise<void>;
+  getActiveChain(id: string): Promise<ActiveChain | null>;
+  listActiveChains(): Promise<ActiveChain[]>;
+  removeActiveChain(id: string): Promise<void>;
+  claimActiveChain(id: string, chainId: string, sequence: number, owner: string, leaseMs: number): Promise<boolean>;
+  handoffActiveChain(id: string, chainId: string, sequence: number, owner: string): Promise<boolean>;
+  releaseActiveChain(id: string, chainId: string, sequence: number, owner: string, error?: string): Promise<void>;
   tryLock(key: string, owner: string, ttlMs: number): Promise<boolean>;
   unlock(key: string, owner: string): Promise<void>;
   tryClaimDrainWake(ttlMs: number): Promise<boolean>;

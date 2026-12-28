@@ -20,6 +20,8 @@ export class MongoOrganizerStorage implements OrganizerStorage {
     await this.db.collection("organizer_membership").createIndex({ entityId: 1 });
     await this.db.collection("organizer_backlog").createIndex({ id: 1 }, { unique: true });
     await this.db.collection("organizer_backlog").createIndex({ enqueuedAt: 1, id: 1 });
+    await this.db.collection("organizer_failed").createIndex({ id: 1 }, { unique: true });
+    await this.db.collection("organizer_chains").createIndex({ id: 1 }, { unique: true });
     await this.db.collection("organizer_runs").createIndex({ id: 1 }, { unique: true });
     await this.db.collection("organizer_cache").createIndex({ key: 1 }, { unique: true });
   }
@@ -94,6 +96,10 @@ export class MongoOrganizerStorage implements OrganizerStorage {
     await this.db.collection("organizer_backlog").deleteOne({ id });
   }
 
+  async getBacklog(id: string): Promise<BacklogItem | null> {
+    return this.db.collection<BacklogItem>("organizer_backlog").findOne({ id }, { projection: { _id: 0 } });
+  }
+
   async listBacklog(limit = 50): Promise<BacklogItem[]> {
     return this.db.collection<BacklogItem>("organizer_backlog").find({}, { projection: { _id: 0 } }).sort({ enqueuedAt: 1, id: 1 }).limit(limit).toArray();
   }
@@ -109,6 +115,20 @@ export class MongoOrganizerStorage implements OrganizerStorage {
 
   async backlogCount(): Promise<number> {
     return this.db.collection("organizer_backlog").countDocuments();
+  }
+
+  async putFailedId(id: string): Promise<void> {
+    await this.ensure();
+    await this.db.collection("organizer_failed").updateOne({ id }, { $set: { id } }, { upsert: true });
+  }
+
+  async removeFailedId(id: string): Promise<void> {
+    await this.db.collection("organizer_failed").deleteOne({ id });
+  }
+
+  async listFailedIds(): Promise<string[]> {
+    const rows = await this.db.collection<{ id: string }>("organizer_failed").find({}, { projection: { _id: 0, id: 1 } }).sort({ id: 1 }).toArray();
+    return rows.map((row) => row.id);
   }
 
   async hasBacklog(): Promise<boolean> {
@@ -133,8 +153,50 @@ export class MongoOrganizerStorage implements OrganizerStorage {
     return this.db.collection<ReprocessRun>("organizer_runs").findOne({ id }, { projection: { _id: 0 } });
   }
 
-  async listRuns(): Promise<ReprocessRun[]> {
-    return this.db.collection<ReprocessRun>("organizer_runs").find({}, { projection: { _id: 0 } }).toArray();
+  async putActiveChain(chain: import("./organizer-types.js").ActiveChain): Promise<void> {
+    await this.ensure();
+    await this.db.collection("organizer_chains").updateOne({ id: chain.id }, { $set: chain }, { upsert: true });
+  }
+
+  async getActiveChain(id: string): Promise<import("./organizer-types.js").ActiveChain | null> {
+    return this.db.collection<import("./organizer-types.js").ActiveChain>("organizer_chains").findOne({ id }, { projection: { _id: 0 } });
+  }
+
+  async listActiveChains(): Promise<import("./organizer-types.js").ActiveChain[]> {
+    return this.db.collection<import("./organizer-types.js").ActiveChain>("organizer_chains").find({}, { projection: { _id: 0 } }).toArray();
+  }
+
+  async removeActiveChain(id: string): Promise<void> {
+    await this.db.collection("organizer_chains").deleteOne({ id });
+  }
+
+  async claimActiveChain(id: string, chainId: string, sequence: number, owner: string, leaseMs: number): Promise<boolean> {
+    const now = Date.now();
+    const result = await this.db.collection("organizer_chains").updateOne(
+      {
+        id,
+        chainId,
+        sequence,
+        $or: [{ sliceOwner: { $exists: false } }, { sliceExpires: { $lt: now } }],
+      },
+      { $set: { sliceOwner: owner, sliceExpires: now + leaseMs } },
+    );
+    return result.modifiedCount === 1;
+  }
+
+  async handoffActiveChain(id: string, chainId: string, sequence: number, owner: string): Promise<boolean> {
+    const result = await this.db.collection("organizer_chains").updateOne(
+      { id, chainId, sequence, sliceOwner: owner },
+      { $set: { sequence: sequence + 1, drainRestarts: 0, graceUntil: Date.now() + 120000 }, $unset: { sliceOwner: "", sliceExpires: "" } },
+    );
+    return result.modifiedCount === 1;
+  }
+
+  async releaseActiveChain(id: string, chainId: string, sequence: number, owner: string, error?: string): Promise<void> {
+    await this.db.collection("organizer_chains").updateOne(
+      { id, chainId, sequence, sliceOwner: owner },
+      { $unset: { sliceOwner: "", sliceExpires: "" }, ...(error ? { $set: { lastError: error } } : {}) },
+    );
   }
 
   async tryLock(key: string, owner: string, ttlMs: number): Promise<boolean> {

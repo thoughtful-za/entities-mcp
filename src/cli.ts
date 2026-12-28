@@ -22,8 +22,8 @@ function usage(): never {
   entities-mcp organizer rerun [--id <id>]
   entities-mcp organizer skills list
   entities-mcp organizer backlog drain
-  entities-mcp organizer backlog recover-failed
-  entities-mcp organizer index backfill [--resume] [--fresh]
+  entities-mcp organizer backlog recover-failed [--scan]
+  entities-mcp organizer index backfill [--resume] [--fresh] [--concurrency <n>] [--remote] [--worker <name>]
   entities-mcp organizer reprocess [--type <type>] [--ids a,b] [--from <time>] [--to <time>] [--skill-version-below skill@version] [--all] [--dry-run]
   entities-mcp organizer reprocess --run <id> --apply|--status|--pause|--resume|--cancel|--rollback
 `);
@@ -162,9 +162,22 @@ async function runCli(
     if (group === "organizer" && action === "index") {
       const organizer = createOrganizer(store, config);
       if (!organizer) throw new Error("Organizer is off");
+      if (arg("--worker")) process.env.ORGANIZER_WORKER_FUNCTION = arg("--worker");
+      const concurrency = arg("--concurrency") ? Number(arg("--concurrency")) : undefined;
+      if (concurrency !== undefined && (!Number.isFinite(concurrency) || concurrency < 1)) {
+        throw new Error("--concurrency must be a positive number");
+      }
+      if (hasFlag("--remote")) {
+        const worker = arg("--worker") ?? process.env.ORGANIZER_WORKER_FUNCTION;
+        if (!worker) throw new Error("Set --worker or ORGANIZER_WORKER_FUNCTION for --remote backfill");
+        await organizer.enqueueBackfill({ concurrency, fresh: hasFlag("--fresh"), worker });
+        console.log(`Invoked worker ${worker} for identifier index backfill`);
+        return;
+      }
       const count = await organizer.backfillIndex({
         resume: !hasFlag("--fresh"),
         fresh: hasFlag("--fresh"),
+        concurrency,
         onProgress: (done, id) => {
           if (done === 1 || done % 100 === 0) console.log(`Backfilled ${done} record(s), last ${id}`);
         },
@@ -183,8 +196,7 @@ async function runCli(
       if (!organizer) throw new Error("Organizer is off");
       const backlogAction = process.argv[4];
       if (backlogAction === "recover-failed") {
-        const count = await organizer.recoverFailed();
-        if (!config.organizerQueueUrl) await organizer.processQueue();
+        const count = await organizer.recoverFailed({ scan: hasFlag("--scan") });
         console.log(`Recovered ${count} record(s) into the organizer backlog`);
         return;
       }
@@ -196,6 +208,7 @@ async function runCli(
     if (group === "organizer" && action === "reprocess") {
       const organizer = createOrganizer(store, config);
       if (!organizer) throw new Error("Organizer is off");
+      if (arg("--worker")) process.env.ORGANIZER_WORKER_FUNCTION = arg("--worker");
       const runId = arg("--run");
       if (runId && hasFlag("--status")) {
         console.log(JSON.stringify(await store.organizerStore?.getRun(runId), null, 2));
@@ -205,6 +218,7 @@ async function runCli(
         const run = await store.organizerStore?.getRun(runId);
         if (!run) throw new Error(`Run ${runId} was not found`);
         await store.organizerStore?.putRun({ ...run, state: "paused", updatedAt: new Date().toISOString() });
+        await store.organizerStore?.removeActiveChain(`reprocess#${runId}`);
         console.log(`Paused run ${runId}`);
         return;
       }
@@ -213,10 +227,9 @@ async function runCli(
         if (!existing) throw new Error(`Run ${runId} was not found`);
         const resumeState = existing.mode === "apply" || existing.state === "applying" ? "applying" : "dry-run";
         await store.organizerStore?.putRun({ ...existing, state: resumeState, updatedAt: new Date().toISOString() });
-        if (config.organizerQueueUrl) {
-          const ids = existing.snapshotIds ?? [];
-          await organizer.enqueueReprocess(runId, ids);
-          console.log(JSON.stringify({ runId, state: "queued" }, null, 2));
+        if (arg("--worker") || process.env.ORGANIZER_WORKER_FUNCTION) {
+          await organizer.enqueueReprocess(runId, existing.snapshotIds ?? [], arg("--worker"));
+          console.log(JSON.stringify({ runId, state: "invoked" }, null, 2));
           return;
         }
         const run = await executeRun(organizer, store, runId, { apply: resumeState === "applying" });
@@ -227,6 +240,7 @@ async function runCli(
         const run = await store.organizerStore?.getRun(runId);
         if (!run) throw new Error(`Run ${runId} was not found`);
         await store.organizerStore?.putRun({ ...run, state: "cancelled", updatedAt: new Date().toISOString() });
+        await store.organizerStore?.removeActiveChain(`reprocess#${runId}`);
         console.log(`Cancelled run ${runId}`);
         return;
       }
@@ -235,7 +249,7 @@ async function runCli(
         return;
       }
       if (runId && hasFlag("--apply")) {
-        console.log(JSON.stringify(await applyRun(organizer, store, runId, { background: Boolean(config.organizerQueueUrl) }), null, 2));
+        console.log(JSON.stringify(await applyRun(organizer, store, runId, { background: Boolean(arg("--worker") || process.env.ORGANIZER_WORKER_FUNCTION) }), null, 2));
         return;
       }
       const ids = arg("--ids")?.split(",").map((item) => item.trim()).filter(Boolean);
@@ -250,7 +264,13 @@ async function runCli(
           skillVersionBelow: arg("--skill-version-below"),
           all: hasFlag("--all"),
         },
-        { dryRun: true, background: Boolean(config.organizerQueueUrl) },
+        {
+          dryRun: true,
+          background: Boolean(arg("--worker") || process.env.ORGANIZER_WORKER_FUNCTION),
+          onProgress: (scanned, selected) => {
+            console.log(`Selected ${selected} of ${scanned} scanned record(s)`);
+          },
+        },
       );
       console.log(JSON.stringify({ runId: run.id, state: run.state, preview: run.preview, progress: run.progress }, null, 2));
       return;
